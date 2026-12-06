@@ -1,12 +1,12 @@
 use eframe::egui::{
-    self, Align2, Button, Color32, CursorIcon, FontId, Frame, Key, Margin, PointerButton, Pos2,
-    Rect, RichText, Sense, Stroke, Theme, Ui, Vec2,
+    self, Align2, Button, Color32, CursorIcon, Event, FontId, Frame, Key, Margin, PointerButton,
+    Pos2, Rect, RichText, Sense, Stroke, Theme, Ui, Vec2,
 };
 
 use crate::{
     canvas::Camera,
     editor::{EditorAction, NoteEditor},
-    items::{ACCENT, NoteKind, TextNote},
+    items::{ACCENT, Item, NoteKind, TextNote, paint_ink},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -14,6 +14,7 @@ enum Tool {
     Select,
     Text,
     Latex,
+    Pen,
 }
 
 impl Tool {
@@ -21,13 +22,14 @@ impl Tool {
         match self {
             Self::Select => "Double-cliquez sur une note pour la modifier",
             Self::Latex => "Cliquez sur le tableau pour ajouter une formule",
+            Self::Pen => "Glissez pour dessiner à main levée",
             Self::Text => "Cliquez sur le tableau pour écrire",
         }
     }
 
     fn note_kind(self) -> Option<NoteKind> {
         match self {
-            Self::Select => None,
+            Self::Select | Self::Pen => None,
             Self::Text => Some(NoteKind::Text),
             Self::Latex => Some(NoteKind::Latex),
         }
@@ -74,7 +76,8 @@ pub struct NotesGraph {
     dark: bool,
     pan: Option<(PointerButton, Pos2)>,
     viewport: Rect,
-    notes: Vec<TextNote>,
+    items: Vec<Item>,
+    ink: Option<Vec<Pos2>>,
     tool: Tool,
     editor: Option<NoteEditor>,
 }
@@ -86,7 +89,8 @@ impl Default for NotesGraph {
             dark: true,
             pan: None,
             viewport: Rect::NOTHING,
-            notes: Vec::new(),
+            items: Vec::new(),
+            ink: None,
             tool: Tool::Select,
             editor: None,
         }
@@ -124,6 +128,7 @@ impl NotesGraph {
                         (Tool::Select, "Sélection"),
                         (Tool::Text, "Texte"),
                         (Tool::Latex, "LaTeX"),
+                        (Tool::Pen, "Stylo"),
                     ] {
                         let selected = self.tool == tool;
                         let mut button = Button::new(label)
@@ -199,20 +204,34 @@ impl NotesGraph {
     fn show_canvas(&mut self, ui: &mut Ui, palette: Palette) {
         let (response, painter) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
         self.viewport = response.rect;
-        let navigating = self.editor.is_none() && self.handle_navigation(ui, &response);
+        let navigating =
+            self.editor.is_none() && self.ink.is_none() && self.handle_navigation(ui, &response);
+        if !navigating && self.editor.is_none() && self.tool == Tool::Pen {
+            self.handle_ink(ui, &response);
+        }
         self.camera
             .paint_grid(&painter, self.viewport, palette.canvas, palette.dots);
 
         let pointer = response.interact_pointer_pos();
         let mut hit = None;
-        for (index, note) in self.notes.iter_mut().enumerate() {
-            let bounds = note.paint(&painter, self.camera, self.viewport, palette);
-            if pointer.is_some_and(|position| bounds.contains(position)) {
-                hit = Some(index);
+        for (index, item) in self.items.iter_mut().enumerate() {
+            match item {
+                Item::Note(note) => {
+                    let bounds = note.paint(&painter, self.camera, self.viewport, palette);
+                    if pointer.is_some_and(|position| bounds.contains(position)) {
+                        hit = Some(index);
+                    }
+                }
+                Item::Ink(points) => {
+                    paint_ink(points, &painter, self.camera, self.viewport, palette.ink)
+                }
             }
         }
+        if let Some(points) = &self.ink {
+            paint_ink(points, &painter, self.camera, self.viewport, palette.ink);
+        }
 
-        if self.notes.is_empty() {
+        if self.items.is_empty() && self.ink.is_none() {
             let middle = self.viewport.center();
             painter.text(
                 middle - Vec2::new(0.0, 15.0),
@@ -224,7 +243,7 @@ impl NotesGraph {
             painter.text(
                 middle + Vec2::new(0.0, 19.0),
                 Align2::CENTER_CENTER,
-                "Choisissez Texte ou LaTeX, puis cliquez sur le tableau.",
+                "Choisissez un outil pour écrire ou dessiner.",
                 FontId::proportional(15.0),
                 palette.muted,
             );
@@ -235,9 +254,12 @@ impl NotesGraph {
             if kind.is_some() {
                 response.clone().on_hover_cursor(CursorIcon::Crosshair);
             }
-            if (kind.is_some() && response.clicked()) || response.double_clicked() {
-                if let Some(index) = hit {
-                    let note = &self.notes[index];
+            if (kind.is_some() && response.clicked())
+                || (self.tool == Tool::Select && response.double_clicked())
+            {
+                if let Some(index) = hit
+                    && let Item::Note(note) = &self.items[index]
+                {
                     self.editor = Some(NoteEditor::new(
                         Some(index),
                         note.position,
@@ -283,13 +305,62 @@ impl NotesGraph {
                     return;
                 }
                 if let Some(index) = editor.index {
-                    self.notes[index] = note;
+                    self.items[index] = Item::Note(note);
                 } else {
-                    self.notes.push(note);
+                    self.items.push(Item::Note(note));
                 }
                 self.editor = None;
                 ctx.request_repaint();
             }
+        }
+    }
+
+    fn handle_ink(&mut self, ui: &Ui, response: &egui::Response) {
+        response.clone().on_hover_cursor(CursorIcon::Crosshair);
+        ui.input(|input| {
+            if !input.focused || input.key_pressed(Key::Escape) {
+                self.ink = None;
+                return;
+            }
+
+            for event in &input.events {
+                match *event {
+                    Event::PointerButton {
+                        pos,
+                        button: PointerButton::Primary,
+                        pressed: true,
+                        ..
+                    } if response.contains_pointer() && self.viewport.contains(pos) => {
+                        self.ink = Some(vec![self.camera.to_world(pos, self.viewport)]);
+                    }
+                    Event::PointerMoved(pos) if self.ink.is_some() => {
+                        self.extend_ink(pos);
+                    }
+                    Event::PointerButton {
+                        pos,
+                        button: PointerButton::Primary,
+                        pressed: false,
+                        ..
+                    } if self.ink.is_some() => {
+                        self.extend_ink(pos);
+                        if let Some(points) = self.ink.take() {
+                            self.items.push(Item::Ink(points));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        });
+    }
+
+    fn extend_ink(&mut self, screen: Pos2) {
+        let world = self.camera.to_world(screen, self.viewport);
+        if let Some(points) = &mut self.ink
+            && points
+                .last()
+                .is_none_or(|last| last.distance(world) * self.camera.zoom >= 0.75)
+        {
+            points.push(world);
         }
     }
 

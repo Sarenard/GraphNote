@@ -1,4 +1,4 @@
-use eframe::egui::{Color32, FontId, Painter, Pos2, Rect, Stroke, StrokeKind, Vec2};
+use eframe::egui::{Color32, FontId, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2};
 
 use crate::{app::Palette, canvas::Camera, formula::Formula};
 
@@ -101,3 +101,25 @@ fn paint_card(painter: &Painter, bounds: Rect, palette: Palette) {
 }
 
 pub const ACCENT: Color32 = Color32::from_rgb(79, 156, 133);
+
+pub enum Item {
+    Note(TextNote),
+    Ink(Vec<Pos2>),
+}
+
+pub fn paint_ink(points: &[Pos2], painter: &Painter, camera: Camera, viewport: Rect, ink: Color32) {
+    let width = (2.6 * camera.zoom).max(0.9);
+    match points {
+        [] => {}
+        [single] => {
+            painter.circle_filled(camera.to_screen(*single, viewport), width * 0.5, ink);
+        }
+        _ => {
+            let path = points
+                .iter()
+                .map(|&point| camera.to_screen(point, viewport))
+                .collect();
+            painter.add(Shape::line(path, Stroke::new(width, ink)));
+        }
+    }
+}
