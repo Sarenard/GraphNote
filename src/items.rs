@@ -80,14 +80,9 @@ impl TextNote {
             }
         }
 
-        let width = 266.0 * camera.zoom;
         let font = FontId::proportional(17.0 * camera.zoom);
-        let text = painter.layout(
-            self.source.clone(),
-            font,
-            palette.ink,
-            width - 2.0 * padding,
-        );
+        let text = painter.layout(self.source.clone(), font, palette.ink, 512.0 * camera.zoom);
+        let width = (text.size().x + 2.0 * padding).max(64.0 * camera.zoom);
         let height = (text.size().y + 2.0 * padding).max(56.0 * camera.zoom);
         let bounds = Rect::from_min_size(start, Vec2::new(width, height));
         if viewport.intersects(bounds) {
