@@ -8,7 +8,8 @@ use crate::{
     editor::{EditorAction, NoteEditor},
     items::{ACCENT, Drawing, Item, NoteKind, TextNote},
     selection::{Selection, hit_test},
-    waypoints::{self, Waypoint, WaypointAction, WaypointEditor},
+    storage::{Board, Storage},
+    waypoints::{self, WaypointAction, WaypointEditor},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -76,43 +77,48 @@ impl Palette {
 }
 
 pub struct NotesGraph {
-    camera: Camera,
-    dark: bool,
+    board: Board,
+    storage: Storage,
     pan: Option<(PointerButton, Pos2)>,
     viewport: Rect,
-    items: Vec<Item>,
     drawing: Option<Drawing>,
     selection: Selection,
     tool: Tool,
     editor: Option<NoteEditor>,
-    waypoints: Vec<Waypoint>,
     waypoints_visible: bool,
     waypoint_editor: Option<WaypointEditor>,
+    close_warning: bool,
+    discard_changes: bool,
 }
 
 impl NotesGraph {
-    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        cc.egui_ctx.set_theme(Theme::Dark);
+    pub fn new(cc: &eframe::CreationContext<'_>, storage: Storage, board: Board) -> Self {
+        cc.egui_ctx.set_theme(if board.dark {
+            Theme::Dark
+        } else {
+            Theme::Light
+        });
         Self {
-            camera: Camera::default(),
-            dark: true,
+            board,
+            storage,
             pan: None,
             viewport: Rect::NOTHING,
-            items: Vec::new(),
             drawing: None,
             selection: Selection::default(),
             tool: Tool::Select,
             editor: None,
-            waypoints: Vec::new(),
             waypoints_visible: true,
             waypoint_editor: None,
+            close_warning: false,
+            discard_changes: false,
         }
     }
 }
 
 impl eframe::App for NotesGraph {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        let palette = Palette::new(self.dark);
+        let (camera, dark) = (self.board.camera, self.board.dark);
+        let palette = Palette::new(dark);
         self.show_toolbar(ctx, palette);
         self.show_status(ctx, palette);
         self.show_waypoints(ctx, palette);
@@ -121,6 +127,20 @@ impl eframe::App for NotesGraph {
             .show(ctx, |ui| self.show_canvas(ui, palette));
         self.show_editor(ctx, palette);
         self.show_waypoint_editor(ctx);
+        if self.board.camera != camera || self.board.dark != dark {
+            self.storage.changed();
+        }
+        self.storage.autosave(ctx, &self.board);
+        self.handle_close(ctx);
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        if !self.discard_changes
+            && !self.storage.flush(&self.board)
+            && let Some(error) = &self.storage.error
+        {
+            eprintln!("{error}");
+        }
     }
 }
 
@@ -162,14 +182,18 @@ impl NotesGraph {
                         }
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let label = if self.dark {
+                        let label = if self.board.dark {
                             "Mode clair"
                         } else {
                             "Mode sombre"
                         };
                         if ui.button(label).clicked() {
-                            self.dark = !self.dark;
-                            ctx.set_theme(if self.dark { Theme::Dark } else { Theme::Light });
+                            self.board.dark = !self.board.dark;
+                            ctx.set_theme(if self.board.dark {
+                                Theme::Dark
+                            } else {
+                                Theme::Light
+                            });
                             ctx.request_repaint();
                         }
                         if ui
@@ -204,18 +228,22 @@ impl NotesGraph {
                             .on_hover_text("Recentrer le tableau et rétablir le zoom")
                             .clicked()
                         {
-                            self.camera = Camera::default();
+                            self.board.camera = Camera::default();
                         }
                         if ui.button("+").on_hover_text("Zoom avant").clicked() {
                             self.zoom_at_center(1.25);
                         }
                         ui.label(
-                            RichText::new(format!("{:.0} %", self.camera.zoom * 100.0))
+                            RichText::new(format!("{:.0} %", self.board.camera.zoom * 100.0))
                                 .monospace()
                                 .color(palette.ink),
                         );
                         if ui.button("−").on_hover_text("Zoom arrière").clicked() {
                             self.zoom_at_center(0.8);
+                        }
+                        if let Some(error) = &self.storage.error {
+                            ui.colored_label(ui.visuals().error_fg_color, "Sauvegarde en échec")
+                                .on_hover_text(error);
                         }
                     });
                 });
@@ -232,19 +260,20 @@ impl NotesGraph {
             .width_range(190.0..=340.0)
             .frame(chrome(palette, Margin::same(13)))
             .show(ctx, |ui| {
-                waypoints::show_list(ui, &self.waypoints, self.camera, palette)
+                waypoints::show_list(ui, &self.board.waypoints, self.board.camera, palette)
             })
             .inner;
         match action {
             Some(WaypointAction::Add) => {
-                self.waypoint_editor = Some(WaypointEditor::new(None, String::new(), self.camera));
+                self.waypoint_editor =
+                    Some(WaypointEditor::new(None, String::new(), self.board.camera));
             }
             Some(WaypointAction::Go(index)) => {
-                self.camera = self.waypoints[index].camera;
+                self.board.camera = self.board.waypoints[index].camera;
                 self.selection.clear();
             }
             Some(WaypointAction::Rename(index)) => {
-                let waypoint = &self.waypoints[index];
+                let waypoint = &self.board.waypoints[index];
                 self.waypoint_editor = Some(WaypointEditor::new(
                     Some(index),
                     waypoint.name.clone(),
@@ -252,7 +281,8 @@ impl NotesGraph {
                 ));
             }
             Some(WaypointAction::Remove(index)) => {
-                self.waypoints.remove(index);
+                self.board.waypoints.remove(index);
+                self.storage.changed();
                 ctx.request_repaint();
             }
             None => {}
@@ -277,10 +307,11 @@ impl NotesGraph {
                 } = editor;
                 waypoint.name = waypoint.name.trim().to_owned();
                 if let Some(index) = index {
-                    self.waypoints[index] = waypoint;
+                    self.board.waypoints[index] = waypoint;
                 } else {
-                    self.waypoints.push(waypoint);
+                    self.board.waypoints.push(waypoint);
                 }
+                self.storage.changed();
                 ctx.request_repaint();
             }
         }
@@ -288,7 +319,8 @@ impl NotesGraph {
 
     fn zoom_at_center(&mut self, factor: f32) {
         if self.viewport.is_positive() {
-            self.camera
+            self.board
+                .camera
                 .zoom_at(factor, self.viewport.center(), self.viewport);
         }
     }
@@ -296,7 +328,8 @@ impl NotesGraph {
     fn show_canvas(&mut self, ui: &mut Ui, palette: Palette) {
         let (response, painter) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
         self.viewport = response.rect;
-        let modal_open = self.editor.is_some() || self.waypoint_editor.is_some();
+        let modal_open =
+            self.editor.is_some() || self.waypoint_editor.is_some() || self.close_warning;
         let navigating = !modal_open
             && self.drawing.is_none()
             && !self.selection.is_dragging()
@@ -306,19 +339,25 @@ impl NotesGraph {
         }
         let selecting = !navigating && !modal_open && self.tool == Tool::Select;
         let selection_count = self.selection.len();
-        if selecting {
-            self.selection.translate(ui, self.camera, &mut self.items);
+        if selecting
+            && self
+                .selection
+                .translate(ui, self.board.camera, &mut self.board.items)
+        {
+            self.storage.changed();
         }
-        self.camera
+        self.board
+            .camera
             .paint_grid(&painter, self.viewport, palette.canvas, palette.dots);
 
         let geometry: Vec<_> = self
+            .board
             .items
             .iter_mut()
-            .map(|item| item.paint(&painter, self.camera, self.viewport, palette))
+            .map(|item| item.paint(&painter, self.board.camera, self.viewport, palette))
             .collect();
         if let Some(drawing) = &self.drawing {
-            drawing.paint(&painter, self.camera, self.viewport, palette.ink);
+            drawing.paint(&painter, self.board.camera, self.viewport, palette.ink);
         }
         if selecting {
             self.selection.update(ui, &response, &geometry);
@@ -328,7 +367,7 @@ impl NotesGraph {
         }
         self.selection.paint(&painter, &geometry);
 
-        if self.items.is_empty() && self.drawing.is_none() {
+        if self.board.items.is_empty() && self.drawing.is_none() {
             let middle = self.viewport.center();
             painter.text(
                 middle - Vec2::new(0.0, 15.0),
@@ -356,7 +395,7 @@ impl NotesGraph {
             {
                 let pointer = response.interact_pointer_pos();
                 if let Some(index) = pointer.and_then(|position| hit_test(&geometry, position))
-                    && let Item::Note(note) = &self.items[index]
+                    && let Item::Note(note) = &self.board.items[index]
                 {
                     self.editor = Some(NoteEditor::new(
                         Some(index),
@@ -365,7 +404,7 @@ impl NotesGraph {
                         note.kind,
                     ));
                 } else if let (Some(kind), Some(position)) = (kind, pointer) {
-                    let world = self.camera.to_world(position, self.viewport);
+                    let world = self.board.camera.to_world(position, self.viewport);
                     self.editor = Some(NoteEditor::new(None, world, String::new(), kind));
                 }
             }
@@ -403,11 +442,12 @@ impl NotesGraph {
                     return;
                 }
                 if let Some(index) = editor.index {
-                    self.items[index] = Item::Note(note);
+                    self.board.items[index] = Item::Note(note);
                 } else {
-                    self.items.push(Item::Note(note));
+                    self.board.items.push(Item::Note(note));
                 }
                 self.editor = None;
+                self.storage.changed();
                 ctx.request_repaint();
             }
         }
@@ -429,7 +469,7 @@ impl NotesGraph {
                         pressed: true,
                         ..
                     } if response.contains_pointer() && self.viewport.contains(pos) => {
-                        let point = self.camera.to_world(pos, self.viewport);
+                        let point = self.board.camera.to_world(pos, self.viewport);
                         self.drawing = Some(if self.tool == Tool::Arrow {
                             Drawing::Arrow {
                                 start: point,
@@ -441,8 +481,10 @@ impl NotesGraph {
                     }
                     Event::PointerMoved(pos) => {
                         if let Some(drawing) = &mut self.drawing {
-                            drawing
-                                .extend(self.camera.to_world(pos, self.viewport), self.camera.zoom);
+                            drawing.extend(
+                                self.board.camera.to_world(pos, self.viewport),
+                                self.board.camera.zoom,
+                            );
                         }
                     }
                     Event::PointerButton {
@@ -452,10 +494,13 @@ impl NotesGraph {
                         ..
                     } => {
                         if let Some(mut drawing) = self.drawing.take() {
-                            drawing
-                                .extend(self.camera.to_world(pos, self.viewport), self.camera.zoom);
-                            if drawing.is_visible(self.camera.zoom) {
-                                self.items.push(Item::Drawing(drawing));
+                            drawing.extend(
+                                self.board.camera.to_world(pos, self.viewport),
+                                self.board.camera.zoom,
+                            );
+                            if drawing.is_visible(self.board.camera.zoom) {
+                                self.board.items.push(Item::Drawing(drawing));
+                                self.storage.changed();
                             }
                         }
                     }
@@ -463,6 +508,44 @@ impl NotesGraph {
                 }
             }
         });
+    }
+
+    fn handle_close(&mut self, ctx: &egui::Context) {
+        if !self.discard_changes
+            && ctx.input(|input| input.viewport().close_requested())
+            && !self.storage.flush(&self.board)
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.close_warning = true;
+        }
+        if !self.close_warning {
+            return;
+        }
+
+        let Some(error) = self.storage.error.as_deref() else {
+            self.close_warning = false;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        };
+        let dialog = egui::Modal::new(egui::Id::new("save_error")).show(ctx, |ui| {
+            ui.set_width(410.0);
+            ui.heading("Sauvegarde en échec");
+            ui.label(error);
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                let keep_open = ui.button("Continuer le travail").clicked();
+                let discard = ui.button("Quitter sans enregistrer").clicked();
+                (keep_open, discard)
+            })
+            .inner
+        });
+        if dialog.inner.1 {
+            self.discard_changes = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+        if dialog.inner.0 || dialog.should_close() {
+            self.close_warning = false;
+        }
     }
 
     fn handle_navigation(&mut self, ui: &Ui, response: &egui::Response) -> bool {
@@ -473,7 +556,7 @@ impl NotesGraph {
             let pointer = &input.pointer;
             if let Some((button, previous)) = self.pan {
                 if let Some(position) = pointer.interact_pos() {
-                    self.camera.pan(position - previous);
+                    self.board.camera.pan(position - previous);
                     self.pan = Some((button, position));
                 }
                 if !pointer.button_down(button) || !input.focused {
@@ -505,7 +588,7 @@ impl NotesGraph {
                     (input.raw_scroll_delta.y * 0.002).exp()
                 };
                 if factor != 1.0 {
-                    self.camera.zoom_at(factor, position, response.rect);
+                    self.board.camera.zoom_at(factor, position, response.rect);
                 }
             }
         });

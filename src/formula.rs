@@ -20,13 +20,14 @@ impl Formula {
             .map_err(|error| error.to_string())?;
         let size = Vec2::new(tree.size().width(), tree.size().height());
         let max_side = size.x.max(size.y);
-        if max_side > 4096.0 {
+        let texture_limit = ctx.input(|input| input.max_texture_side.min(4096)) as f32;
+        if max_side > texture_limit {
             return Err("La formule est trop grande.".into());
         }
 
-        let scale = (4096.0 / max_side).min(3.0);
-        let width = (size.x * scale).ceil() as u32;
-        let height = (size.y * scale).ceil() as u32;
+        let scale = (texture_limit / max_side).min(3.0);
+        let width = (size.x * scale).ceil().min(texture_limit) as u32;
+        let height = (size.y * scale).ceil().min(texture_limit) as u32;
         let mut pixels = tiny_skia::Pixmap::new(width, height)
             .ok_or("Impossible de préparer l’image de la formule.")?;
         resvg::render(

@@ -4,6 +4,7 @@ use eframe::egui::{
 
 use crate::{app::Palette, canvas::Camera, editor::EditorAction};
 
+#[derive(serde::Deserialize, serde::Serialize)]
 pub struct Waypoint {
     pub name: String,
     pub camera: Camera,

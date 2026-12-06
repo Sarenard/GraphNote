@@ -1,6 +1,6 @@
 use eframe::egui::{Color32, Painter, Pos2, Rect, Stroke, Vec2};
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct Camera {
     pub center: Pos2,
     pub zoom: f32,
@@ -16,6 +16,10 @@ impl Default for Camera {
 }
 
 impl Camera {
+    pub fn is_valid(self) -> bool {
+        self.center.x.is_finite() && self.center.y.is_finite() && (0.08..=8.0).contains(&self.zoom)
+    }
+
     pub fn to_screen(self, world: Pos2, viewport: Rect) -> Pos2 {
         viewport.center() + (world - self.center) * self.zoom
     }

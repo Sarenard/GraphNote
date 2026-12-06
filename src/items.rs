@@ -2,16 +2,18 @@ use eframe::egui::{Color32, FontId, Painter, Pos2, Rect, Shape, Stroke, StrokeKi
 
 use crate::{app::Palette, canvas::Camera, formula::Formula};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 pub enum NoteKind {
     Text,
     Latex,
 }
 
+#[derive(serde::Deserialize, serde::Serialize)]
 pub struct TextNote {
     pub position: Pos2,
     pub source: String,
     pub kind: NoteKind,
+    #[serde(skip)]
     formula: Option<(Color32, Result<Formula, String>)>,
 }
 
@@ -102,12 +104,28 @@ fn paint_card(painter: &Painter, bounds: Rect, palette: Palette) {
 
 pub const ACCENT: Color32 = Color32::from_rgb(79, 156, 133);
 
+#[derive(serde::Deserialize, serde::Serialize)]
 pub enum Item {
     Note(TextNote),
     Drawing(Drawing),
 }
 
 impl Item {
+    pub fn is_valid(&self) -> bool {
+        let finite = |point: &Pos2| point.x.is_finite() && point.y.is_finite();
+        match self {
+            Self::Note(note) => {
+                finite(&note.position)
+                    && !note.source.trim().is_empty()
+                    && (note.kind != NoteKind::Latex || note.source.chars().count() <= 4096)
+            }
+            Self::Drawing(Drawing::Freehand(points)) => {
+                !points.is_empty() && points.iter().all(finite)
+            }
+            Self::Drawing(Drawing::Arrow { start, end }) => finite(start) && finite(end),
+        }
+    }
+
     pub fn paint(
         &mut self,
         painter: &Painter,
@@ -204,6 +222,7 @@ impl ItemGeometry {
     }
 }
 
+#[derive(serde::Deserialize, serde::Serialize)]
 pub enum Drawing {
     Freehand(Vec<Pos2>),
     Arrow { start: Pos2, end: Pos2 },

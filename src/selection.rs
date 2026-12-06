@@ -43,23 +43,28 @@ impl Selection {
         self.drag.is_some()
     }
 
-    pub fn translate(&mut self, ui: &Ui, camera: Camera, items: &mut Vec<Item>) {
+    pub fn translate(&mut self, ui: &Ui, camera: Camera, items: &mut Vec<Item>) -> bool {
         ui.input(|input| {
             if input.key_pressed(Key::Escape) {
-                if let Some(Drag::Move { start, last }) = self.drag {
+                let mut changed = false;
+                if let Some(Drag::Move { start, last }) = self.drag
+                    && start != last
+                {
                     for &index in &self.indices {
                         items[index].translate((start - last) / camera.zoom);
                     }
+                    changed = true;
                 }
                 self.clear();
-                return;
+                return changed;
             }
             if !input.focused {
                 self.drag = None;
-                return;
+                return false;
             }
             if let Some(Drag::Move { start, last }) = &mut self.drag
                 && let Some(position) = input.pointer.interact_pos()
+                && position != *last
                 && (*start != *last || start.distance(position) >= DRAG_THRESHOLD)
             {
                 let delta = (position - *last) / camera.zoom;
@@ -67,8 +72,10 @@ impl Selection {
                     items[index].translate(delta);
                 }
                 *last = position;
+                return true;
             }
             if self.drag.is_none()
+                && !self.indices.is_empty()
                 && (input.key_pressed(Key::Delete) || input.key_pressed(Key::Backspace))
             {
                 let mut index = 0;
@@ -78,8 +85,10 @@ impl Selection {
                     keep
                 });
                 self.clear();
+                return true;
             }
-        });
+            false
+        })
     }
 
     pub fn update(&mut self, ui: &Ui, response: &Response, geometry: &[ItemGeometry]) {
