@@ -59,18 +59,23 @@ mod linux {
         }
 
         let command = desktop_command(executable)?;
+        let theme = data.join("icons/hicolor");
+        let icon = theme.join(format!("scalable/apps/{APP_ID}.svg"));
+        let icon_path = icon
+            .to_str()
+            .filter(|path| !path.chars().any(char::is_control))
+            .ok_or_else(|| io::Error::other("Chemin de l’icône incompatible avec le lanceur"))?
+            .replace('\\', r"\\");
         let launcher = format!(
             "{MANAGED_HEADER}[Desktop Entry]\n\
              Type=Application\n\
              Name=NotesGraph\n\
              Exec={command}\n\
-             Icon={APP_ID}\n\
+             Icon={icon_path}\n\
              StartupWMClass={APP_ID}\n\
              Categories=Office;\n"
         );
 
-        let theme = data.join("icons/hicolor");
-        let icon = theme.join(format!("scalable/apps/{APP_ID}.svg"));
         let svg = format!("{PEN_SVG}\n<!--\n{ICON_LICENSE}-->\n");
         let previous_icon = read_if_present(&icon)?;
         if previous_icon.as_deref() != Some(svg.as_bytes()) {
@@ -143,10 +148,10 @@ mod linux {
             let desktop = directory.path().join("applications/notesgraph.desktop");
             let launcher = fs::read_to_string(&desktop).unwrap();
             assert!(launcher.contains("Exec=\"/tmp/NotesGraph avec espaces/notesgraph\""));
-            assert!(launcher.contains("\nIcon=notesgraph\n"));
             let icon = directory
                 .path()
                 .join("icons/hicolor/scalable/apps/notesgraph.svg");
+            assert!(launcher.contains(&format!("\nIcon={}\n", icon.display())));
             let svg = fs::read_to_string(icon).unwrap();
             assert!(svg.starts_with(PEN_SVG));
             resvg::usvg::Tree::from_str(&svg, &resvg::usvg::Options::default()).unwrap();

@@ -3,6 +3,11 @@ mod board;
 mod document;
 
 fn main() -> std::process::ExitCode {
+    #[cfg(target_os = "linux")]
+    if let Err(error) = app::desktop::register() {
+        eprintln!("NotesGraph : impossible d’associer l’icône au lanceur. {error}");
+    }
+
     let (storage, document) = match document::storage::Storage::open() {
         Ok(opened) => opened,
         Err(error) => {
@@ -10,11 +15,6 @@ fn main() -> std::process::ExitCode {
             return std::process::ExitCode::FAILURE;
         }
     };
-    #[cfg(target_os = "linux")]
-    if let Err(error) = app::desktop::register() {
-        eprintln!("NotesGraph : impossible d’associer l’icône au lanceur. {error}");
-    }
-
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_inner_size([1180.0, 760.0])
