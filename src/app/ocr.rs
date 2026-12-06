@@ -176,7 +176,9 @@ fn write_crop(mut output: impl Write, image: &ColorImage, crop: Rect) -> io::Res
     }
     for y in top..bottom {
         for (pair, &pixel) in row[padding..width - padding]
-            .chunks_exact_mut(2)
+            .as_chunks_mut::<2>()
+            .0
+            .iter_mut()
             .zip(&pixels[y * screen_width + left..y * screen_width + right])
         {
             let value = luminance(pixel);

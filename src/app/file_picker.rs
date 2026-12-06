@@ -109,7 +109,7 @@ impl FilePicker {
         });
         match entries {
             Ok(entries) => {
-                if self.selected.take().is_some() && !self.mode.creates_file() {
+                if self.selected.take().is_some() {
                     self.name.clear();
                 }
                 self.directory = directory;
@@ -127,7 +127,7 @@ impl FilePicker {
             .unwrap_or_else(|| self.directory.join(self.name.trim()));
         if path.is_dir() {
             self.open_directory(path);
-            if self.selected.is_none() && !self.mode.creates_file() {
+            if self.error.is_none() {
                 self.name.clear();
             }
             return Ok(Pick::Pending);

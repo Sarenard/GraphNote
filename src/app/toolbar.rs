@@ -42,7 +42,7 @@ impl NotesGraph {
         egui::TopBottomPanel::top("toolbar")
             .frame(chrome(palette, Margin::symmetric(16, 10)))
             .show(ctx, |ui| {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.label(
                         RichText::new("NotesGraph")
                             .size(21.0)
@@ -80,6 +80,9 @@ impl NotesGraph {
                             self.selection.clear();
                             self.tool = tool;
                         }
+                    }
+                    if ui.available_width() < 260.0 {
+                        ui.end_row();
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let label = if self.document.dark {
