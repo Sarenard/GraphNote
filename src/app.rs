@@ -1,9 +1,28 @@
 use eframe::egui::{
-    self, Color32, CursorIcon, Frame, Key, Margin, PointerButton, Pos2, Rect, RichText, Sense,
-    Stroke, Theme, Ui, Vec2,
+    self, Align2, Button, Color32, CursorIcon, FontId, Frame, Key, Margin, PointerButton, Pos2,
+    Rect, RichText, Sense, Stroke, Theme, Ui, Vec2,
 };
 
-use crate::canvas::Camera;
+use crate::{
+    canvas::Camera,
+    editor::{EditorAction, NoteEditor},
+    items::{ACCENT, TextNote},
+};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tool {
+    Select,
+    Text,
+}
+
+impl Tool {
+    fn hint(self) -> &'static str {
+        match self {
+            Self::Select => "Double-cliquez sur une note pour la modifier",
+            Self::Text => "Cliquez sur le tableau pour écrire",
+        }
+    }
+}
 
 #[derive(Clone, Copy)]
 pub struct Palette {
@@ -45,6 +64,9 @@ pub struct NotesGraph {
     dark: bool,
     pan: Option<(PointerButton, Pos2)>,
     viewport: Rect,
+    notes: Vec<TextNote>,
+    tool: Tool,
+    editor: Option<NoteEditor>,
 }
 
 impl Default for NotesGraph {
@@ -54,6 +76,9 @@ impl Default for NotesGraph {
             dark: true,
             pan: None,
             viewport: Rect::NOTHING,
+            notes: Vec::new(),
+            tool: Tool::Select,
+            editor: None,
         }
     }
 }
@@ -66,6 +91,7 @@ impl eframe::App for NotesGraph {
         egui::CentralPanel::default()
             .frame(Frame::NONE)
             .show(ctx, |ui| self.show_canvas(ui, palette));
+        self.show_editor(ctx);
     }
 }
 
@@ -81,6 +107,23 @@ impl NotesGraph {
                             .strong()
                             .color(palette.ink),
                     );
+                    ui.add_space(16.0);
+                    ui.separator();
+                    ui.add_space(8.0);
+                    for (tool, label) in [(Tool::Select, "Sélection"), (Tool::Text, "Texte")] {
+                        let selected = self.tool == tool;
+                        let mut button = Button::new(label)
+                            .selected(selected)
+                            .min_size(Vec2::new(0.0, 30.0));
+                        if selected {
+                            button = button
+                                .stroke(Stroke::new(1.0_f32, ACCENT))
+                                .fill(palette.canvas);
+                        }
+                        if ui.add(button).on_hover_text(tool.hint()).clicked() {
+                            self.tool = tool;
+                        }
+                    }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let label = if self.dark {
                             "Mode clair"
@@ -102,8 +145,11 @@ impl NotesGraph {
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(
-                        RichText::new("Espace + glisser pour naviguer  ·  Molette pour zoomer")
-                            .color(palette.muted),
+                        RichText::new(format!(
+                            "{}  ·  Espace + glisser  ·  Molette pour zoomer",
+                            self.tool.hint()
+                        ))
+                        .color(palette.muted),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui
@@ -139,15 +185,86 @@ impl NotesGraph {
     fn show_canvas(&mut self, ui: &mut Ui, palette: Palette) {
         let (response, painter) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
         self.viewport = response.rect;
-        self.handle_navigation(ui, &response);
+        let navigating = self.editor.is_none() && self.handle_navigation(ui, &response);
         self.camera
             .paint_grid(&painter, self.viewport, palette.canvas, palette.dots);
+
+        let pointer = response.interact_pointer_pos();
+        let mut hit = None;
+        for (index, note) in self.notes.iter().enumerate() {
+            let bounds = note.paint(&painter, self.camera, self.viewport, palette);
+            if pointer.is_some_and(|position| bounds.contains(position)) {
+                hit = Some(index);
+            }
+        }
+
+        if self.notes.is_empty() {
+            let middle = self.viewport.center();
+            painter.text(
+                middle - Vec2::new(0.0, 15.0),
+                Align2::CENTER_CENTER,
+                "Votre tableau est vide",
+                FontId::proportional(25.0),
+                palette.ink,
+            );
+            painter.text(
+                middle + Vec2::new(0.0, 19.0),
+                Align2::CENTER_CENTER,
+                "Choisissez Texte, puis cliquez sur le tableau.",
+                FontId::proportional(15.0),
+                palette.muted,
+            );
+        }
+
+        if !navigating && self.editor.is_none() {
+            if self.tool == Tool::Text {
+                response.clone().on_hover_cursor(CursorIcon::Crosshair);
+            }
+            if self.tool == Tool::Text && response.clicked() || response.double_clicked() {
+                if let Some(index) = hit {
+                    let note = &self.notes[index];
+                    self.editor = Some(NoteEditor::new(
+                        Some(index),
+                        note.position,
+                        note.source.clone(),
+                    ));
+                } else if self.tool == Tool::Text
+                    && let Some(position) = pointer
+                {
+                    let world = self.camera.to_world(position, self.viewport);
+                    self.editor = Some(NoteEditor::new(None, world, String::new()));
+                }
+            }
+        }
     }
 
-    fn handle_navigation(&mut self, ui: &Ui, response: &egui::Response) {
+    fn show_editor(&mut self, ctx: &egui::Context) {
+        let Some(editor) = &mut self.editor else {
+            return;
+        };
+        match editor.show(ctx) {
+            EditorAction::Pending => {}
+            EditorAction::Cancel => self.editor = None,
+            EditorAction::Save => {
+                let note = TextNote {
+                    position: editor.position,
+                    source: std::mem::take(&mut editor.source),
+                };
+                if let Some(index) = editor.index {
+                    self.notes[index] = note;
+                } else {
+                    self.notes.push(note);
+                }
+                self.editor = None;
+            }
+        }
+    }
+
+    fn handle_navigation(&mut self, ui: &Ui, response: &egui::Response) -> bool {
         let space =
             !ui.ctx().wants_keyboard_input() && ui.input(|input| input.key_down(Key::Space));
 
+        let was_panning = self.pan.is_some();
         ui.input(|input| {
             let pointer = &input.pointer;
             if let Some((button, previous)) = self.pan {
@@ -194,12 +311,13 @@ impl NotesGraph {
         } else if space {
             response.clone().on_hover_cursor(CursorIcon::Grab);
         }
+        was_panning || self.pan.is_some() || space
     }
 }
 
 fn chrome(palette: Palette, margin: Margin) -> Frame {
     Frame::NONE
         .fill(palette.chrome)
-        .stroke(Stroke::new(1.0, palette.border))
+        .stroke(Stroke::new(1.0_f32, palette.border))
         .inner_margin(margin)
 }

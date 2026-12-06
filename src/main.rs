@@ -1,5 +1,7 @@
 mod app;
 mod canvas;
+mod editor;
+mod items;
 
 fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {

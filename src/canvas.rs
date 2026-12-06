@@ -1,4 +1,4 @@
-use eframe::egui::{Color32, Painter, Pos2, Rect, Stroke, Vec2, pos2};
+use eframe::egui::{Color32, Painter, Pos2, Rect, Stroke, Vec2};
 
 #[derive(Clone, Copy, PartialEq)]
 pub struct Camera {
@@ -55,7 +55,7 @@ impl Camera {
             }
         }
 
-        let marker = Stroke::new(1.0, dots);
+        let marker = Stroke::new(1.0_f32, dots);
         painter.hline(origin.x - 6.0..=origin.x + 6.0, origin.y, marker);
         painter.vline(origin.x, origin.y - 6.0..=origin.y + 6.0, marker);
     }
