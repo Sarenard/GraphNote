@@ -3,6 +3,7 @@ use std::{
     ops::{Add, Mul, Sub},
 };
 
+use egui::Vec2;
 use num_bigint::{BigInt, Sign};
 use num_rational::BigRational;
 use num_traits::ToPrimitive;
@@ -342,5 +343,19 @@ impl WorldPoint {
             x: &self.x - &other.x,
             y: &self.y - &other.y,
         }
+    }
+
+    pub fn direction(&self) -> Vec2 {
+        let exponent = [&self.x, &self.y]
+            .into_iter()
+            .filter(|coordinate| coordinate.significand.sign() != Sign::NoSign)
+            .map(|coordinate| coordinate.exponent + coordinate.significand.bits() as i32 - 1)
+            .max()
+            .unwrap_or_default();
+        Vec2::new(
+            self.x.scaled(-exponent) as f32,
+            self.y.scaled(-exponent) as f32,
+        )
+        .normalized()
     }
 }

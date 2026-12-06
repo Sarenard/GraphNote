@@ -2,6 +2,9 @@
 
 # Fait
 
+Quand on zoome bcp maintenant ça conserve en effet les brush, mais pas tous : parfois certains trucs depop, et donc on passe d'une ligne à un disque. fix ça.
+Le zoom extrème autour de certains dessins bug encore : parfois ça fait agrandir le brush. fixe ça.
+
 appuyer sur ctrl a fait crash
 thread 'main' (709340) panicked at /home/sarah/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/epaint-0.33.3/src/mutex.rs:81:17:
 DEBUG PANIC: Failed to acquire RwLock read after 10s. Deadlock?

@@ -1,6 +1,6 @@
 use std::{cell::OnceCell, sync::OnceLock};
 
-use egui::{Color32, Painter, Pos2, Rect, Shape, Stroke};
+use egui::{Color32, Painter, Pos2, Rect};
 
 use super::{ItemGeometry, ItemPosition, brush};
 use crate::board::{
@@ -198,52 +198,41 @@ impl Drawing {
         ink: Color32,
     ) -> ItemGeometry {
         let ink = self.color.unwrap_or(ink);
-        let world_width = self.world_width();
-        let screen_width = camera.zoom.screen_length(world_width);
-        if screen_width > (4.0 * viewport.size().max_elem()).max(4096.0)
-            && let DrawingPath::Freehand(points) = &self.path
-        {
-            return brush::paint(painter, camera, viewport, points, world_width, ink);
-        }
-        let width = screen_width.clamp(0.25, 100_000.0);
-        let stroke = Stroke::new(width, ink);
-        let clip = viewport.expand(width * 0.5 + 8.0);
-        let runs = match &self.path {
-            DrawingPath::Freehand(points) => screen_runs(points, camera, viewport, clip),
+        let width = self.world_width();
+        let screen_width = camera.zoom.screen_length(width);
+        let shaft;
+        let head;
+        let paths: &[&[WorldPoint]] = match &self.path {
+            DrawingPath::Freehand(points) => &[points],
             DrawingPath::Arrow { start, end } => {
-                let start_screen = camera.to_screen(start, viewport);
-                let tip = camera.to_screen(end, viewport);
-                let mut runs = camera
-                    .clip_segment(start, end, [start_screen, tip], viewport, clip)
-                    .map(|pair| vec![pair.to_vec()])
-                    .unwrap_or_default();
-                if clip.expand(128.0).contains(tip) {
-                    let shaft = runs.first().map_or(start_screen, |shaft| shaft[0]);
-                    let line = tip - shaft;
-                    let wing = camera
-                        .zoom
-                        .screen_length(&Coordinate::from_float(14.0))
-                        .min(line.length() * 0.45)
-                        .min(128.0);
-                    let direction = line.normalized();
-                    let base = tip - direction * wing;
-                    let offset = direction.rot90() * (wing * 0.55);
-                    runs.push(vec![base + offset, tip, base - offset]);
-                }
-                runs
+                let delta = end.difference(start);
+                let direction = delta.direction();
+                let length = camera.zoom.screen_delta(&delta).length();
+                let wing = camera
+                    .zoom
+                    .screen_length(&Coordinate::from_float(14.0))
+                    .min(length * 0.45)
+                    .min(128.0);
+                let base = -direction * wing;
+                let side = direction.rot90() * (wing * 0.55);
+                let left = end.offset(&camera.zoom.world_delta(base + side));
+                let right = end.offset(&camera.zoom.world_delta(base - side));
+                shaft = [start.clone(), end.clone()];
+                head = [left, end.clone(), right];
+                &[&shaft, &head]
             }
         };
-        for run in &runs {
-            match run.as_slice() {
-                [single] => {
-                    painter.circle_filled(*single, width * 0.5, ink);
-                }
-                _ => {
-                    painter.add(Shape::line(run.clone(), stroke));
-                }
-            }
+        if screen_width > (4.0 * viewport.size().max_elem()).max(4096.0) {
+            return brush::paint(painter, camera, viewport, paths, width, ink);
         }
-        ItemGeometry::path(runs, width)
+        let clip = viewport.expand(screen_width * 0.5 + 1.0 / painter.pixels_per_point());
+        let runs: Vec<_> = paths
+            .iter()
+            .flat_map(|points| screen_runs(points, camera, viewport, clip))
+            .collect();
+        let geometry = ItemGeometry::path(runs, screen_width);
+        geometry.paint_brush(painter, ink);
+        geometry
     }
 }
 
@@ -281,4 +270,64 @@ fn screen_runs(
         projected = next;
     }
     runs
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{Context, LayerId, RawInput, Vec2, pos2};
+
+    #[test]
+    fn a_reversing_trail_keeps_its_shaft_and_radius_across_the_large_brush_transition() {
+        let viewport = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0));
+        let ctx = Context::default();
+        let mut drawing = Drawing::new(
+            DrawingPath::Freehand(vec![
+                WorldPoint::from_units(-2.0, 0.0),
+                WorldPoint::from_units(2.0, 0.0),
+                WorldPoint::from_units(2.0, 0.0),
+                WorldPoint::from_units(-2.0, 0.0),
+            ]),
+            None,
+        );
+        drawing.set_width(Coordinate::from_float(2.0));
+        for zoom in [2047.0, 2049.0, 1_000_000.0] {
+            let mut camera = Camera {
+                center: WorldPoint::from_units(0.125, 1.0),
+                ..Camera::default()
+            };
+            camera.zoom_at(zoom, viewport.center(), viewport);
+            let output = ctx.run(RawInput::default(), |ctx| {
+                let painter = Painter::new(ctx.clone(), LayerId::background(), viewport);
+                drawing.paint(&painter, &camera, viewport, Color32::WHITE);
+            });
+            for x in [20.0, viewport.center().x, viewport.right() - 20.0] {
+                let at = |y| {
+                    let point = pos2(x, y);
+                    output.shapes.iter().any(|entry| {
+                        if let egui::Shape::Path(path) = &entry.shape {
+                            path.points
+                                .iter()
+                                .zip(path.points.iter().cycle().skip(1))
+                                .all(|(&from, &to)| {
+                                    let edge = to - from;
+                                    let ray = point - from;
+                                    edge.x * ray.y >= edge.y * ray.x
+                                })
+                        } else {
+                            false
+                        }
+                    })
+                };
+                assert!(
+                    at(viewport.center().y - 2.0),
+                    "trait interrompu au zoom {zoom}"
+                );
+                assert!(
+                    !at(viewport.center().y + 2.0),
+                    "trait élargi au zoom {zoom}"
+                );
+            }
+        }
+    }
 }

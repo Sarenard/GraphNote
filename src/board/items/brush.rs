@@ -1,4 +1,4 @@
-use egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, pos2};
+use egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, Vec2, pos2};
 use num_rational::BigRational;
 use num_traits::{One, ToPrimitive, Zero};
 
@@ -12,7 +12,7 @@ pub(super) fn paint(
     painter: &Painter,
     camera: &Camera,
     viewport: Rect,
-    points: &[WorldPoint],
+    paths: &[&[WorldPoint]],
     width: &Coordinate,
     ink: Color32,
 ) -> ItemGeometry {
@@ -52,16 +52,69 @@ pub(super) fn paint(
         fills_view && ink.is_opaque()
     };
 
-    if let [point] = points {
-        paint_segment(point, point);
-    } else {
-        for pair in points.windows(2) {
-            if paint_segment(&pair[0], &pair[1]) {
-                break;
-            }
+    for points in paths {
+        let covers_view = match points {
+            [point] => paint_segment(point, point),
+            points => points
+                .windows(2)
+                .any(|pair| paint_segment(&pair[0], &pair[1])),
+        };
+        if covers_view {
+            break;
         }
     }
     ItemGeometry::footprints(polygons)
+}
+
+pub(super) fn paint_projected(painter: &Painter, runs: &[Vec<Pos2>], width: f32, ink: Color32) {
+    let radius = width * 0.5;
+    let physical_radius = radius * painter.pixels_per_point();
+    if physical_radius < 0.5 {
+        for run in runs {
+            if let [point] = run.as_slice() {
+                painter.circle_filled(*point, radius, ink);
+            }
+            for segment in run.windows(2) {
+                if segment[0] == segment[1] {
+                    painter.circle_filled(segment[0], radius, ink);
+                } else {
+                    painter.line_segment([segment[0], segment[1]], Stroke::new(width, ink));
+                }
+            }
+        }
+        return;
+    }
+
+    // Use round caps and joins at every scale. The arc error stays below 1/8 pixel.
+    let steps = (std::f32::consts::PI * physical_radius.sqrt())
+        .ceil()
+        .max(4.0) as usize;
+    for run in runs {
+        if let [point] = run.as_slice() {
+            if physical_radius <= 12.0 {
+                painter.circle_filled(*point, radius, ink);
+            } else {
+                painter.add(projected_capsule(*point, *point, radius, steps, ink));
+            }
+        }
+        for pair in run.windows(2) {
+            painter.add(projected_capsule(pair[0], pair[1], radius, steps, ink));
+        }
+    }
+}
+
+fn projected_capsule(start: Pos2, end: Pos2, radius: f32, steps: usize, color: Color32) -> Shape {
+    let direction = end - start;
+    let angle = direction.y.atan2(direction.x) - std::f32::consts::FRAC_PI_2;
+    let sweep = std::f32::consts::PI / steps as f32;
+    let mut outline = Vec::with_capacity(2 * (steps + 1));
+    for (center, base) in [(end, angle), (start, angle + std::f32::consts::PI)] {
+        for index in 0..=steps {
+            let normal = Vec2::angled(base + index as f32 * sweep);
+            outline.push(center + normal * radius);
+        }
+    }
+    Shape::convex_polygon(outline, color, Stroke::NONE)
 }
 
 struct Capsule {
@@ -250,7 +303,7 @@ fn convex_hull(mut points: Vec<Pos2>) -> Vec<Pos2> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use egui::{Context, LayerId, RawInput, Vec2};
+    use egui::{Context, LayerId, RawInput};
 
     #[test]
     fn huge_pen_cap_remains_visible_beside_its_offscreen_centre() {
@@ -274,7 +327,14 @@ mod tests {
                     WorldPoint::from_units(0.0, 1.0),
                 ],
             ] {
-                let shape = paint(&painter, &camera, viewport, &stroke, &width, Color32::WHITE);
+                let shape = paint(
+                    &painter,
+                    &camera,
+                    viewport,
+                    &[&stroke],
+                    &width,
+                    Color32::WHITE,
+                );
                 assert!(shape.contains(viewport.center() - Vec2::new(2.0, 0.0)));
                 assert!(!shape.contains(viewport.center() + Vec2::new(2.0, 0.0)));
             }

@@ -1,4 +1,6 @@
-use egui::{Pos2, Rect, Vec2};
+use egui::{Color32, Painter, Pos2, Rect, Vec2};
+
+use super::brush;
 
 pub struct ItemGeometry {
     pub bounds: Rect,
@@ -12,6 +14,14 @@ pub(super) enum ShapeHit {
 }
 
 impl ItemGeometry {
+    pub(super) fn paint_brush(&self, painter: &Painter, ink: Color32) {
+        if self.bounds.size().max_elem() * painter.pixels_per_point() >= 1.0
+            && let ShapeHit::Path { runs, width } = &self.shape
+        {
+            brush::paint_projected(painter, runs, *width, ink);
+        }
+    }
+
     pub(super) fn path(runs: Vec<Vec<Pos2>>, width: f32) -> Self {
         let bounds = runs.iter().fold(Rect::NOTHING, |bounds, run| {
             bounds.union(Rect::from_points(run))
