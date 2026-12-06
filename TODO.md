@@ -2,6 +2,8 @@
 
 # Fait
 
+Adapter la taille du stylo automatiquement avec le niveau de Zoom (ET avoir une façon de le choisir soi même, ctrl+clic molette?)
+
 Rajoute une façon de prendre des notes en couleur différentes (avec un sélectionneur de couleurs en haut, des couleurs de base et une façon d'en choisir de façon custom).
 
 Pouvoir faire en sorte que le mode latex supporte du texte avec des formules dedans genre "Coucou $1+1=2$".

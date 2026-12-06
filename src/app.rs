@@ -191,6 +191,7 @@ pub struct NotesGraph {
     selection: Selection,
     tool: Tool,
     ink: Option<Color32>,
+    brush_width: f32,
     editor: Option<NoteEditor>,
     link_editor: Option<LinkEditor>,
     browser: Option<CanvasBrowser>,
@@ -220,6 +221,7 @@ impl NotesGraph {
             selection: Selection::default(),
             tool: Tool::Select,
             ink: None,
+            brush_width: 2.6,
             editor: None,
             link_editor: None,
             browser: None,
@@ -474,6 +476,17 @@ impl NotesGraph {
                         });
                     });
                     self.show_ink_picker(ui, available, palette.ink);
+                    if matches!(self.tool, Tool::Pen | Tool::Arrow) {
+                        ui.add_enabled(
+                            available,
+                            egui::DragValue::new(&mut self.brush_width)
+                                .range(0.5..=64.0)
+                                .speed(0.25)
+                                .fixed_decimals(1)
+                                .suffix(" px"),
+                        )
+                        .on_hover_text("Épaisseur du prochain trait à l’écran · Ctrl + molette");
+                    }
                     ui.separator();
                     let trail = self.document.ancestry();
                     let width = (ui.available_width() - 70.0) / trail.len().min(3) as f32;
@@ -989,6 +1002,9 @@ impl NotesGraph {
                                 self.ink,
                             ),
                         });
+                        if let Some(gesture) = &mut self.drawing {
+                            gesture.drawing.width = Some(self.brush_width / camera.zoom);
+                        }
                     }
                     Event::PointerMoved(pos) => {
                         if let Some(drawing) = &mut self.drawing {
@@ -1404,6 +1420,15 @@ impl NotesGraph {
                 && response.hovered()
                 && let Some(position) = pointer.hover_pos()
             {
+                if matches!(self.tool, Tool::Pen | Tool::Arrow)
+                    && input.modifiers.ctrl
+                    && input.raw_scroll_delta.y != 0.0
+                {
+                    let factor = (input.raw_scroll_delta.y * 0.002).exp();
+                    self.brush_width = (self.brush_width * factor).clamp(0.5, 64.0);
+                    ui.ctx().request_repaint();
+                    return;
+                }
                 let zoom = input.zoom_delta();
                 let factor = if zoom != 1.0 {
                     zoom

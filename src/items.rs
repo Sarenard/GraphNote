@@ -359,6 +359,8 @@ pub struct Drawing {
     pub path: DrawingPath,
     #[serde(skip_serializing_if = "Option::is_none")]
     color: Option<Color32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub width: Option<f32>,
 }
 
 #[derive(serde::Deserialize)]
@@ -368,6 +370,8 @@ enum SavedDrawing {
         path: DrawingPath,
         #[serde(default)]
         color: Option<Color32>,
+        #[serde(default)]
+        width: Option<f32>,
     },
     Legacy(DrawingPath),
 }
@@ -375,7 +379,7 @@ enum SavedDrawing {
 impl From<SavedDrawing> for Drawing {
     fn from(saved: SavedDrawing) -> Self {
         match saved {
-            SavedDrawing::Styled { path, color } => Self::new(path, color),
+            SavedDrawing::Styled { path, color, width } => Self { path, color, width },
             SavedDrawing::Legacy(path) => Self::new(path, None),
         }
     }
@@ -383,10 +387,20 @@ impl From<SavedDrawing> for Drawing {
 
 impl Drawing {
     pub fn new(path: DrawingPath, color: Option<Color32>) -> Self {
-        Self { path, color }
+        Self {
+            path,
+            color,
+            width: None,
+        }
     }
 
     fn is_valid(&self) -> bool {
+        if self
+            .width
+            .is_some_and(|width| !width.is_finite() || width <= 0.0)
+        {
+            return false;
+        }
         let finite = |point: &Pos2| point.x.is_finite() && point.y.is_finite();
         match &self.path {
             DrawingPath::Freehand(points) => !points.is_empty() && points.iter().all(finite),
@@ -458,7 +472,7 @@ impl Drawing {
         ink: Color32,
     ) -> ItemGeometry {
         let ink = self.color.unwrap_or(ink);
-        let stroke = Stroke::new((2.6 * camera.zoom).max(0.9), ink);
+        let stroke = Stroke::new((self.width.unwrap_or(2.6) * camera.zoom).max(0.25), ink);
         let screen = |point| camera.to_screen(point, viewport);
         let points = match &self.path {
             DrawingPath::Freehand(points) => {
