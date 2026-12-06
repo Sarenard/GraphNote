@@ -1,6 +1,8 @@
+use std::{io, path::PathBuf};
+
 use eframe::egui::{
-    self, Align2, Button, Color32, CursorIcon, Event, FontId, Frame, Key, Margin, PointerButton,
-    Pos2, Rect, RichText, Sense, Stroke, Theme, Ui, Vec2,
+    self, Align2, Button, Color32, CursorIcon, Event, FontId, Frame, Key, Margin, Modifiers,
+    PointerButton, Pos2, Rect, RichText, Sense, Stroke, Theme, Ui, Vec2,
 };
 
 use crate::{
@@ -8,7 +10,7 @@ use crate::{
     editor::{EditorAction, NoteEditor},
     items::{ACCENT, Drawing, Item, NoteKind, TextNote},
     selection::{Selection, hit_test},
-    storage::{Board, Storage},
+    storage::{Board, EXTENSION, Storage},
     waypoints::{self, WaypointAction, WaypointEditor},
 };
 
@@ -37,6 +39,35 @@ impl Tool {
             Self::Select | Self::Pen | Self::Arrow => None,
             Self::Text => Some(NoteKind::Text),
             Self::Latex => Some(NoteKind::Latex),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum FileAction {
+    New,
+    Open,
+    Save,
+    SaveAs,
+}
+
+impl FileAction {
+    fn label(self) -> &'static str {
+        match self {
+            Self::New => "Nouveau…",
+            Self::Open => "Ouvrir…",
+            Self::Save => "Enregistrer",
+            Self::SaveAs => "Enregistrer sous…",
+        }
+    }
+
+    fn shortcut(self) -> egui::KeyboardShortcut {
+        let command = Modifiers::COMMAND;
+        match self {
+            Self::New => egui::KeyboardShortcut::new(command, Key::N),
+            Self::Open => egui::KeyboardShortcut::new(command, Key::O),
+            Self::Save => egui::KeyboardShortcut::new(command, Key::S),
+            Self::SaveAs => egui::KeyboardShortcut::new(command | Modifiers::SHIFT, Key::S),
         }
     }
 }
@@ -87,6 +118,7 @@ pub struct NotesGraph {
     editor: Option<NoteEditor>,
     waypoints_visible: bool,
     waypoint_editor: Option<WaypointEditor>,
+    file_error: Option<String>,
     close_warning: bool,
     discard_changes: bool,
 }
@@ -98,7 +130,7 @@ impl NotesGraph {
         } else {
             Theme::Light
         });
-        Self {
+        let app = Self {
             board,
             storage,
             pan: None,
@@ -109,17 +141,20 @@ impl NotesGraph {
             editor: None,
             waypoints_visible: true,
             waypoint_editor: None,
+            file_error: None,
             close_warning: false,
             discard_changes: false,
-        }
+        };
+        app.update_title(&cc.egui_ctx);
+        app
     }
 }
 
 impl eframe::App for NotesGraph {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         let (camera, dark) = (self.board.camera, self.board.dark);
         let palette = Palette::new(dark);
-        self.show_toolbar(ctx, palette);
+        let file_action = self.show_toolbar(ctx, palette);
         self.show_status(ctx, palette);
         self.show_waypoints(ctx, palette);
         egui::CentralPanel::default()
@@ -130,7 +165,14 @@ impl eframe::App for NotesGraph {
         if self.board.camera != camera || self.board.dark != dark {
             self.storage.changed();
         }
+        if let Some(action) = file_action {
+            if let Err(error) = self.handle_file_action(ctx, frame, action) {
+                self.file_error = Some(error.to_string());
+            }
+            ctx.request_repaint();
+        }
         self.storage.autosave(ctx, &self.board);
+        self.show_file_error(ctx);
         self.handle_close(ctx);
     }
 
@@ -145,7 +187,25 @@ impl eframe::App for NotesGraph {
 }
 
 impl NotesGraph {
-    fn show_toolbar(&mut self, ctx: &egui::Context, palette: Palette) {
+    fn show_toolbar(&mut self, ctx: &egui::Context, palette: Palette) -> Option<FileAction> {
+        let mut action = None;
+        let actions = [
+            FileAction::New,
+            FileAction::Open,
+            FileAction::SaveAs,
+            FileAction::Save,
+        ];
+        if !self.modal_open()
+            && !self.selection.is_dragging()
+            && self.drawing.is_none()
+            && self.pan.is_none()
+        {
+            action = ctx.input_mut(|input| {
+                actions
+                    .into_iter()
+                    .find(|action| input.consume_shortcut(&action.shortcut()))
+            });
+        }
         egui::TopBottomPanel::top("toolbar")
             .frame(chrome(palette, Margin::symmetric(16, 10)))
             .show(ctx, |ui| {
@@ -203,9 +263,27 @@ impl NotesGraph {
                             self.waypoints_visible = !self.waypoints_visible;
                             ctx.request_repaint();
                         }
+                        ui.menu_button("Fichier", |ui| {
+                            for choice in [
+                                FileAction::New,
+                                FileAction::Open,
+                                FileAction::Save,
+                                FileAction::SaveAs,
+                            ] {
+                                let shortcut = ctx.format_shortcut(&choice.shortcut());
+                                if ui
+                                    .add(Button::new(choice.label()).shortcut_text(shortcut))
+                                    .clicked()
+                                {
+                                    action = Some(choice);
+                                    ui.close();
+                                }
+                            }
+                        });
                     });
                 });
             });
+        action
     }
 
     fn show_status(&mut self, ctx: &egui::Context, palette: Palette) {
@@ -328,8 +406,7 @@ impl NotesGraph {
     fn show_canvas(&mut self, ui: &mut Ui, palette: Palette) {
         let (response, painter) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
         self.viewport = response.rect;
-        let modal_open =
-            self.editor.is_some() || self.waypoint_editor.is_some() || self.close_warning;
+        let modal_open = self.modal_open();
         let navigating = !modal_open
             && self.drawing.is_none()
             && !self.selection.is_dragging()
@@ -510,6 +587,131 @@ impl NotesGraph {
         });
     }
 
+    fn modal_open(&self) -> bool {
+        self.editor.is_some()
+            || self.waypoint_editor.is_some()
+            || self.file_error.is_some()
+            || self.close_warning
+    }
+
+    fn update_title(&self, ctx: &egui::Context) {
+        let name = self
+            .storage
+            .path()
+            .file_stem()
+            .unwrap_or_default()
+            .to_string_lossy();
+        ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!("{name} — NotesGraph")));
+    }
+
+    fn handle_file_action(
+        &mut self,
+        ctx: &egui::Context,
+        frame: &eframe::Frame,
+        action: FileAction,
+    ) -> io::Result<()> {
+        if matches!(action, FileAction::Save) {
+            self.storage.changed();
+            return self.flush_current();
+        }
+
+        let dialog = rfd::FileDialog::new()
+            .set_parent(frame)
+            .set_title(action.label())
+            .add_filter("Tableau NotesGraph", &[EXTENSION]);
+        let dialog = if let Some(folder) = self.storage.path().parent() {
+            dialog.set_directory(folder)
+        } else {
+            dialog
+        };
+
+        match action {
+            FileAction::Open => {
+                let Some(path) = dialog.pick_file() else {
+                    return Ok(());
+                };
+                let path = Storage::canonical_path(&path)?;
+                if path != self.storage.path() {
+                    let (storage, board) = Storage::open_file(path)?;
+                    self.flush_current()?;
+                    self.switch_board(ctx, storage, board);
+                }
+            }
+            FileAction::New => {
+                let Some(path) = dialog
+                    .set_file_name("Nouveau tableau.notesgraph")
+                    .save_file()
+                else {
+                    return Ok(());
+                };
+                let (path, _) = save_destination(path)?;
+                if path == self.storage.path() {
+                    return Err(io::Error::other("Choisissez un nouveau nom de fichier."));
+                }
+                self.flush_current()?;
+                let board = Board::default();
+                let storage = Storage::save_as(path, &board, false)?;
+                self.switch_board(ctx, storage, board);
+            }
+            FileAction::SaveAs => {
+                let Some(path) = dialog.set_file_name("Copie.notesgraph").save_file() else {
+                    return Ok(());
+                };
+                let (path, replace) = save_destination(path)?;
+                if path == self.storage.path() {
+                    self.storage.changed();
+                    self.flush_current()?;
+                } else {
+                    self.storage = Storage::save_as(path, &self.board, replace)?;
+                    self.update_title(ctx);
+                }
+            }
+            FileAction::Save => {}
+        }
+        Ok(())
+    }
+
+    fn flush_current(&mut self) -> io::Result<()> {
+        if self.storage.flush(&self.board) {
+            Ok(())
+        } else {
+            Err(io::Error::other(
+                self.storage.error.clone().unwrap_or_default(),
+            ))
+        }
+    }
+
+    fn switch_board(&mut self, ctx: &egui::Context, storage: Storage, board: Board) {
+        self.storage = storage;
+        self.board = board;
+        self.pan = None;
+        self.drawing = None;
+        self.selection.clear();
+        self.tool = Tool::Select;
+        ctx.set_theme(if self.board.dark {
+            Theme::Dark
+        } else {
+            Theme::Light
+        });
+        self.update_title(ctx);
+    }
+
+    fn show_file_error(&mut self, ctx: &egui::Context) {
+        let Some(error) = &self.file_error else {
+            return;
+        };
+        let dialog = egui::Modal::new(egui::Id::new("file_error")).show(ctx, |ui| {
+            ui.set_width(410.0);
+            ui.heading("Fichier de tableau");
+            ui.label(error);
+            ui.add_space(8.0);
+            ui.button("Fermer").clicked()
+        });
+        if dialog.inner || dialog.should_close() {
+            self.file_error = None;
+        }
+    }
+
     fn handle_close(&mut self, ctx: &egui::Context) {
         if !self.discard_changes
             && ctx.input(|input| input.viewport().close_requested())
@@ -600,6 +802,18 @@ impl NotesGraph {
         }
         was_panning || self.pan.is_some() || space
     }
+}
+
+fn save_destination(mut path: PathBuf) -> io::Result<(PathBuf, bool)> {
+    let replace = match path.extension().and_then(|extension| extension.to_str()) {
+        Some(extension) if extension.eq_ignore_ascii_case(EXTENSION) => path.try_exists()?,
+        Some(_) => return Err(io::Error::other("Utilisez l’extension .notesgraph.")),
+        None => {
+            path.set_extension(EXTENSION);
+            false
+        }
+    };
+    Ok((Storage::canonical_path(&path)?, replace))
 }
 
 fn chrome(palette: Palette, margin: Margin) -> Frame {

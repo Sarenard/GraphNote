@@ -1,7 +1,7 @@
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, BufReader},
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
@@ -13,6 +13,7 @@ use tempfile::NamedTempFile;
 use crate::{canvas::Camera, items::Item, waypoints::Waypoint};
 
 const FORMAT_VERSION: u32 = 1;
+pub const EXTENSION: &str = "notesgraph";
 const FORMAT_NAME: &str = "notesgraph";
 const SAVE_DELAY: Duration = Duration::from_millis(400);
 const RETRY_DELAY: Duration = Duration::from_secs(5);
@@ -67,7 +68,6 @@ impl Board {
 }
 
 pub struct Storage {
-    directory: PathBuf,
     path: PathBuf,
     _lock: File,
     next_save: Option<Instant>,
@@ -84,13 +84,73 @@ impl Storage {
 
     fn open_in(directory: PathBuf) -> io::Result<(Self, Board)> {
         fs::create_dir_all(&directory)?;
-        let path = directory.join("Tableau.notesgraph");
+        let path = Self::canonical_path(&directory.join("Tableau.notesgraph"))?;
+        let storage = Self::lock(path)?;
+        let board = match storage.read() {
+            Ok(board) => board,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Board::default(),
+            Err(error) => return Err(error),
+        };
+        Ok((storage, board))
+    }
+
+    pub fn canonical_path(path: &Path) -> io::Result<PathBuf> {
+        match path.canonicalize() {
+            Ok(path) => Ok(path),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                let name = path
+                    .file_name()
+                    .ok_or_else(|| io::Error::other("Nom de fichier manquant"))?;
+                let parent = path
+                    .parent()
+                    .filter(|parent| !parent.as_os_str().is_empty())
+                    .unwrap_or_else(|| Path::new("."));
+                Ok(parent.canonicalize()?.join(name))
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn open_file(path: PathBuf) -> io::Result<(Self, Board)> {
+        if !path.is_file() {
+            return Err(io::Error::other(format!(
+                "Fichier de tableau inaccessible ({})",
+                path.display()
+            )));
+        }
+        let storage = Self::lock(path)?;
+        let board = storage.read()?;
+        Ok((storage, board))
+    }
+
+    pub fn save_as(path: PathBuf, board: &Board, replace: bool) -> io::Result<Self> {
+        let storage = Self::lock(path)?;
+        storage.write(board, replace).map_err(|error| {
+            io::Error::other(format!(
+                "Impossible d’enregistrer {}. {error}",
+                storage.path.display()
+            ))
+        })?;
+        Ok(storage)
+    }
+
+    fn lock(path: PathBuf) -> io::Result<Self> {
+        let name = path
+            .file_name()
+            .ok_or_else(|| io::Error::other("Nom de fichier manquant"))?;
+        let mut lock_name = std::ffi::OsString::from(".");
+        lock_name.push(name);
+        lock_name.push(".lock");
         let lock = OpenOptions::new()
             .read(true)
             .write(true)
             .create(true)
             .truncate(false)
-            .open(directory.join("board.lock"))?;
+            .open(path.with_file_name(lock_name))?;
         FileExt::try_lock_exclusive(&lock).map_err(|error| {
             io::Error::other(format!(
                 "Le tableau est verrouillé ou inaccessible ({}). {error}",
@@ -98,29 +158,24 @@ impl Storage {
             ))
         })?;
 
-        let board = match File::open(&path) {
-            Ok(file) => {
-                let board: Board =
-                    serde_json::from_reader(BufReader::new(file)).map_err(|error| {
-                        io::Error::other(format!("Impossible de lire {}. {error}", path.display()))
-                    })?;
-                board.check()?;
-                board
-            }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Board::default(),
-            Err(error) => return Err(error),
-        };
+        Ok(Self {
+            path,
+            _lock: lock,
+            next_save: None,
+            error: None,
+        })
+    }
 
-        Ok((
-            Self {
-                directory,
-                path,
-                _lock: lock,
-                next_save: None,
-                error: None,
-            },
-            board,
-        ))
+    fn read(&self) -> io::Result<Board> {
+        let file = File::open(&self.path)?;
+        let board: Board = serde_json::from_reader(BufReader::new(file)).map_err(|error| {
+            io::Error::other(format!(
+                "Impossible de lire {}. {error}",
+                self.path.display()
+            ))
+        })?;
+        board.check()?;
+        Ok(board)
     }
 
     pub fn changed(&mut self) {
@@ -147,7 +202,7 @@ impl Storage {
             return true;
         }
 
-        match self.write(board) {
+        match self.write(board, true) {
             Ok(()) => {
                 self.error = None;
                 self.next_save = None;
@@ -164,11 +219,20 @@ impl Storage {
         }
     }
 
-    fn write(&self, board: &Board) -> io::Result<()> {
-        let mut temporary = NamedTempFile::new_in(&self.directory)?;
-        serde_json::to_writer_pretty(temporary.as_file_mut(), board)?;
+    fn write(&self, board: &Board, replace: bool) -> io::Result<()> {
+        board.check()?;
+        let directory = self
+            .path
+            .parent()
+            .ok_or_else(|| io::Error::other("Dossier parent introuvable"))?;
+        let mut temporary = NamedTempFile::new_in(directory)?;
+        serde_json::to_writer(temporary.as_file_mut(), board)?;
         temporary.as_file().sync_all()?;
-        temporary.persist(&self.path)?;
+        if replace {
+            temporary.persist(&self.path)?;
+        } else {
+            temporary.persist_noclobber(&self.path)?;
+        }
         Ok(())
     }
 }
@@ -210,6 +274,27 @@ mod tests {
         assert_eq!(points, &[remote]);
         assert_eq!(board.waypoints[0].camera.center, remote);
         assert_eq!(board.waypoints[0].camera.zoom, 2.0);
+    }
+
+    #[test]
+    fn opening_another_board_preserves_both_files() {
+        let directory = tempfile::tempdir().unwrap();
+        let working = directory.path().join("Cours.notesgraph");
+        let copy = directory.path().join("Copie.notesgraph");
+        let mut board = Board::default();
+
+        let original_storage = Storage::save_as(working.clone(), &board, false).unwrap();
+        assert!(Storage::open_file(working.clone()).is_err());
+        drop(original_storage);
+
+        board.dark = false;
+        assert!(Storage::save_as(working.clone(), &board, false).is_err());
+        drop(Storage::save_as(copy.clone(), &board, false).unwrap());
+
+        let (_, original) = Storage::open_file(working).unwrap();
+        let (_, reopened_copy) = Storage::open_file(copy).unwrap();
+        assert!(original.dark);
+        assert!(!reopened_copy.dark);
     }
 
     #[test]
