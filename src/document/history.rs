@@ -1,13 +1,18 @@
 use std::io;
 
-use crate::{
-    canvas::Zoom,
-    document::{Board, CanvasId, Document},
+use crate::board::{
+    camera::Zoom,
+    coordinates::WorldPoint,
     items::{Item, ItemPosition},
-    links::{CanvasTarget, LinkBlock, LinkDestination},
-    waypoints::Waypoint,
-    world::WorldPoint,
+    link::{CanvasTarget, LinkBlock},
 };
+
+use super::{Board, CanvasId, Document, Waypoint};
+
+pub enum LinkDestination {
+    New(String),
+    Existing(CanvasTarget),
+}
 
 #[derive(Default)]
 pub struct EditHistory {
@@ -255,9 +260,11 @@ impl EditHistory {
 mod tests {
     use super::*;
     use crate::{
-        canvas::Camera,
+        board::{
+            camera::Camera,
+            items::{Drawing, DrawingPath, NoteKind, TextNote},
+        },
         document::ROOT,
-        items::{Drawing, DrawingPath, NoteKind, TextNote},
     };
 
     fn note(text: &str) -> Item {

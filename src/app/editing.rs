@@ -1,0 +1,234 @@
+use eframe::egui::{self, Event, Key, Modifiers};
+
+use crate::{
+    board::items::{Item, NoteKind, TextNote},
+    document::{clipboard, history::EditHistory},
+};
+
+use super::{
+    NotesGraph, Tool,
+    editor::EditorAction,
+    file_picker::{FilePicker, PickerMode},
+    link_editor::LinkAction,
+    selection::Selection,
+    theme::Palette,
+};
+
+#[derive(Clone, Copy)]
+pub(super) enum EditAction {
+    Undo,
+    Redo,
+    Cut,
+    Copy,
+    Paste,
+}
+
+impl EditAction {
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::Undo => "Annuler",
+            Self::Redo => "Rétablir",
+            Self::Cut => "Couper",
+            Self::Copy => "Copier",
+            Self::Paste => "Coller",
+        }
+    }
+
+    pub(super) fn shortcut(self) -> egui::KeyboardShortcut {
+        let key = match self {
+            Self::Undo => Key::Z,
+            Self::Redo => Key::Y,
+            Self::Cut => Key::X,
+            Self::Copy => Key::C,
+            Self::Paste => Key::V,
+        };
+        egui::KeyboardShortcut::new(Modifiers::COMMAND, key)
+    }
+
+    pub(super) fn available(self, edits: &EditHistory, selection: &Selection) -> bool {
+        match self {
+            Self::Undo => edits.can_undo(),
+            Self::Redo => edits.can_redo(),
+            Self::Cut | Self::Copy => selection.len() > 0,
+            Self::Paste => true,
+        }
+    }
+}
+
+impl NotesGraph {
+    pub(super) fn show_link_editor(&mut self, ctx: &egui::Context) {
+        let Some(editor) = &mut self.link_editor else {
+            return;
+        };
+        match editor.show(ctx, &self.document) {
+            LinkAction::Pending => {}
+            LinkAction::Cancel => self.link_editor = None,
+            LinkAction::Browse => {
+                self.file_picker = Some(FilePicker::new(PickerMode::Link, self.storage.path()));
+                ctx.request_repaint();
+            }
+            LinkAction::Save(destination, label) => {
+                match self.edits.put_link(
+                    &mut self.document,
+                    editor.index,
+                    editor.position.clone(),
+                    editor.scale,
+                    label,
+                    destination,
+                ) {
+                    Ok(changed) => {
+                        self.link_editor = None;
+                        if changed {
+                            self.storage.changed();
+                        }
+                    }
+                    Err(error) => editor.error = Some(error.to_string()),
+                }
+                ctx.request_repaint();
+            }
+        }
+    }
+
+    pub(super) fn show_editor(&mut self, ctx: &egui::Context, palette: Palette) {
+        let Some(editor) = &mut self.editor else {
+            return;
+        };
+        match editor.show(ctx) {
+            EditorAction::Pending => {}
+            EditorAction::Cancel => self.editor = None,
+            EditorAction::Save => {
+                let source = if editor.kind == NoteKind::Latex {
+                    editor.source.trim()
+                } else {
+                    editor.source.as_str()
+                };
+                let mut note =
+                    TextNote::new(editor.position.clone(), source.to_owned(), editor.kind);
+                note.style = editor.style;
+                note.scale = editor.scale;
+                if let Err(error) = note.prepare_formula(ctx, palette.ink) {
+                    editor.error =
+                        Some(format!("Formule invalide ou non prise en charge. {error}"));
+                    ctx.request_repaint();
+                    return;
+                }
+                if self
+                    .edits
+                    .put_item(&mut self.document, editor.index, Item::Note(note))
+                {
+                    self.storage.changed();
+                }
+                self.editor = None;
+                ctx.request_repaint();
+            }
+        }
+    }
+
+    pub(super) fn handle_edit_action(&mut self, ctx: &egui::Context, action: EditAction) {
+        let active = self.document.active_id();
+        let changed = match action {
+            EditAction::Undo => self.edits.undo(&mut self.document),
+            EditAction::Redo => self.edits.redo(&mut self.document),
+            EditAction::Copy | EditAction::Cut => {
+                self.copy_selection(ctx, matches!(action, EditAction::Cut));
+                return;
+            }
+            EditAction::Paste => {
+                ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+                return;
+            }
+        };
+        if !changed {
+            return;
+        }
+
+        self.history.retain(|location| {
+            location.file.as_deref() != Some(self.storage.path())
+                || self.document.contains(location.id)
+        });
+        self.storage.changed();
+        if self.document.active_id() != active {
+            self.refresh_canvas(ctx);
+        } else {
+            self.selection.clear();
+            ctx.request_repaint();
+        }
+    }
+
+    pub(super) fn handle_clipboard_events(&mut self, ctx: &egui::Context) {
+        let events = ctx.input_mut(|input| {
+            input
+                .events
+                .extract_if(.., |event| {
+                    matches!(event, Event::Cut | Event::Copy | Event::Paste(_))
+                })
+                .collect::<Vec<_>>()
+        });
+        for event in events {
+            match event {
+                Event::Copy => self.copy_selection(ctx, false),
+                Event::Cut => self.copy_selection(ctx, true),
+                Event::Paste(text) if self.viewport.is_positive() => {
+                    let position = ctx
+                        .pointer_hover_pos()
+                        .filter(|&point| self.viewport.contains(point))
+                        .unwrap_or_else(|| self.viewport.center());
+                    let at = self
+                        .document
+                        .active()
+                        .camera
+                        .to_world(position, self.viewport);
+                    let items =
+                        match clipboard::paste(&text, self.storage.path(), &self.document, &at) {
+                            Ok(Some(items)) => items,
+                            Ok(None) if !text.trim().is_empty() => {
+                                let mut note = TextNote::new(at, text, NoteKind::Text);
+                                note.scale = self.document.active().camera.zoom;
+                                vec![Item::Note(note)]
+                            }
+                            Ok(None) => continue,
+                            Err(error) => {
+                                self.file_error = Some(error);
+                                ctx.request_repaint();
+                                return;
+                            }
+                        };
+                    if !items.is_empty() {
+                        let start = self.document.active().items.len();
+                        let end = start + items.len();
+                        self.edits.append_items(&mut self.document, items);
+                        self.selection.select(start..end);
+                        self.tool = Tool::Select;
+                        self.storage.changed();
+                        ctx.request_repaint();
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn copy_selection(&mut self, ctx: &egui::Context, cut: bool) {
+        if self.selection.len() == 0 {
+            return;
+        }
+        let items = self
+            .selection
+            .indices()
+            .map(|index| &self.document.active().items[index])
+            .collect();
+        match clipboard::copy(self.storage.path(), items) {
+            Ok(text) => {
+                ctx.copy_text(text);
+                if cut {
+                    self.edits
+                        .delete_items(&mut self.document, self.selection.indices().collect());
+                    self.selection.clear();
+                    self.storage.changed();
+                    ctx.request_repaint();
+                }
+            }
+            Err(error) => self.file_error = Some(error.to_string()),
+        }
+    }
+}

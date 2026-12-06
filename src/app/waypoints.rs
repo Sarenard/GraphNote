@@ -2,13 +2,9 @@ use eframe::egui::{
     self, Button, Context, Id, Key, Modal, Modifiers, RichText, ScrollArea, TextEdit, Ui, Vec2,
 };
 
-use crate::{app::Palette, canvas::Camera, editor::EditorAction};
+use crate::{board::camera::Camera, document::Waypoint};
 
-#[derive(PartialEq, serde::Deserialize, serde::Serialize)]
-pub struct Waypoint {
-    pub name: String,
-    pub camera: Camera,
-}
+use super::{editor::EditorAction, theme::Palette};
 
 pub enum WaypointAction {
     Add,

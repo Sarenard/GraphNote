@@ -55,3 +55,9 @@ Au démarrage, NotesGraph ouvre le fichier par défaut et retrouve le dernier ta
 Un fichier `.notesgraph` contient du JSON versionné compressé avec gzip. Sa taille dépend du nombre d’objets et de points dessinés. Les anciens fichiers JSON s’ouvrent directement et passent au format compressé à leur prochaine sauvegarde.
 
 Les fichiers de la première version s’ouvrent comme des fichiers à tableau unique et adoptent le nouveau format à la prochaine sauvegarde. Un lien externe utilise le chemin du fichier cible. Si vous déplacez ce fichier, modifiez la destination du lien avec l’outil **Lien**.
+
+## Code source
+
+- `src/app/` contient l’interface, les raccourcis et les interactions.
+- `src/board/` contient la caméra, les coordonnées et le rendu des objets.
+- `src/document/` contient le format de fichier, la sauvegarde, l’historique des modifications et le format du presse-papiers.

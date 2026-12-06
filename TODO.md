@@ -2,6 +2,8 @@
 
 # Fait
 
+Fais une meilleure arborescence de fichiers découpés en bouts et pas juste une montagne de .rs
+
 Permettre un système de Zoom réellement INFINI.
 
 Le bouton fond-grille, mets le sur la barre en bas à coté des trucs de zoom, à leur gauche.

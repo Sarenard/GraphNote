@@ -1,18 +1,6 @@
 mod app;
-mod canvas;
-mod clipboard;
+mod board;
 mod document;
-mod editor;
-mod file_picker;
-mod formula;
-mod history;
-mod items;
-mod links;
-mod ocr;
-mod selection;
-mod storage;
-mod waypoints;
-mod world;
 
 fn window_icon() -> eframe::egui::IconData {
     use resvg::{tiny_skia, usvg};
@@ -39,7 +27,7 @@ fn window_icon() -> eframe::egui::IconData {
 }
 
 fn main() -> std::process::ExitCode {
-    let (storage, document) = match storage::Storage::open() {
+    let (storage, document) = match document::storage::Storage::open() {
         Ok(opened) => opened,
         Err(error) => {
             eprintln!("NotesGraph : impossible d’ouvrir le tableau. {error}");

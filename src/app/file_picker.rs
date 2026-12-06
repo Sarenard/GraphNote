@@ -5,7 +5,7 @@ use std::{
 
 use egui::{Button, Context, Id, Modal, ScrollArea, TextEdit};
 
-use crate::storage::EXTENSION;
+use crate::document::storage::EXTENSION;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum PickerMode {

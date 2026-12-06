@@ -2,7 +2,9 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{document::Document, items::Item, world::WorldPoint};
+use crate::board::{coordinates::WorldPoint, items::Item};
+
+use super::Document;
 
 const PREFIX: &str = "NotesGraph:1\n";
 

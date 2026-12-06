@@ -6,10 +6,13 @@ use std::{
 use flate2::bufread::GzDecoder;
 use serde::{Deserialize, Serialize};
 
-use crate::{
-    canvas::{Background, Camera},
+pub mod clipboard;
+pub mod history;
+pub mod storage;
+
+use crate::board::{
+    camera::{Background, Camera},
     items::Item,
-    waypoints::Waypoint,
 };
 
 const FORMAT: &str = "notesgraph";
@@ -17,6 +20,12 @@ const VERSION: u32 = 3;
 
 pub type CanvasId = u64;
 pub const ROOT: CanvasId = 0;
+
+#[derive(PartialEq, serde::Deserialize, serde::Serialize)]
+pub struct Waypoint {
+    pub name: String,
+    pub camera: Camera,
+}
 
 #[derive(Default, Deserialize, Serialize)]
 pub struct Board {
@@ -260,10 +269,10 @@ impl Document {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::world::WorldPoint;
-    use crate::{
+    use crate::board::coordinates::WorldPoint;
+    use crate::board::{
         items::{Drawing, DrawingPath},
-        links::{CanvasTarget, LinkBlock},
+        link::{CanvasTarget, LinkBlock},
     };
 
     #[test]

@@ -1,0 +1,389 @@
+use eframe::egui::{
+    self, Align2, Color32, CursorIcon, Event, FontId, Key, PointerButton, Rect, Sense, Stroke, Ui,
+    Vec2,
+};
+
+use crate::{
+    board::{
+        camera::{Background, Camera, Zoom},
+        coordinates::WorldPoint,
+        items::{Drawing, DrawingPath, Item, NoteKind},
+    },
+    document::storage::Storage,
+};
+
+use super::{
+    NotesGraph, Tool,
+    editor::NoteEditor,
+    link_editor::LinkEditor,
+    navigation::Navigation,
+    ocr::Ocr,
+    selection::{SelectionEdit, hit_test},
+    theme::{ACCENT, Palette},
+};
+
+pub(super) struct DrawingGesture {
+    drawing: Drawing,
+    straight: bool,
+}
+
+impl DrawingGesture {
+    fn extend(&mut self, point: WorldPoint, zoom: Zoom) {
+        if self.straight
+            && let DrawingPath::Freehand(points) = &mut self.drawing.path
+        {
+            points.truncate(1);
+        }
+        self.drawing.extend(point, zoom);
+    }
+}
+
+impl NotesGraph {
+    pub(super) fn show_canvas(&mut self, ui: &mut Ui, palette: Palette) {
+        let (response, painter) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
+        self.viewport = response.rect;
+        let modal_open = self.modal_open();
+        let navigating = !modal_open
+            && self.drawing.is_none()
+            && self.ocr_area.is_none()
+            && !self.selection.is_dragging()
+            && self.handle_navigation(ui, &response);
+        if !navigating && !modal_open && matches!(self.tool, Tool::Pen | Tool::Arrow) {
+            self.handle_drawing(ui, &response);
+        }
+        let camera = self.document.active().camera.clone();
+        let selecting = !navigating && !modal_open && self.tool == Tool::Select;
+        let selection_count = self.selection.len();
+        if selecting
+            && let Some(edit) =
+                self.selection
+                    .edit(ui, &camera, &mut self.document.active_mut().items)
+        {
+            match edit {
+                SelectionEdit::Move(origins) => {
+                    self.edits.moved(self.document.active_id(), origins)
+                }
+                SelectionEdit::Delete(indices) => {
+                    self.edits.delete_items(&mut self.document, indices)
+                }
+            }
+            self.storage.changed();
+        }
+        let mut palette = palette;
+        match self.document.active().background {
+            Background::Grid => {
+                camera.paint_grid(&painter, self.viewport, palette.canvas, palette.dots)
+            }
+            background => {
+                let dark = background == Background::Black;
+                palette = Palette::new(dark);
+                let color = if dark { Color32::BLACK } else { Color32::WHITE };
+                painter.rect_filled(self.viewport, 0.0, color);
+            }
+        }
+
+        let geometry: Vec<_> = self
+            .document
+            .active_mut()
+            .items
+            .iter_mut()
+            .map(|item| item.paint(&painter, &camera, self.viewport, palette))
+            .collect();
+        if let Some(gesture) = &self.drawing {
+            gesture
+                .drawing
+                .paint(&painter, &camera, self.viewport, palette.ink);
+        }
+        if selecting {
+            self.selection.update(ui, &response, &geometry);
+        }
+        if self.selection.len() != selection_count {
+            ui.ctx().request_repaint();
+        }
+        self.selection.paint(&painter, &geometry);
+
+        if self.document.active().background.is_grid()
+            && self.document.active().items.is_empty()
+            && self.drawing.is_none()
+        {
+            let middle = self.viewport.center();
+            painter.text(
+                middle - Vec2::new(0.0, 15.0),
+                Align2::CENTER_CENTER,
+                "Votre tableau est vide",
+                FontId::proportional(25.0),
+                palette.ink,
+            );
+            painter.text(
+                middle + Vec2::new(0.0, 19.0),
+                Align2::CENTER_CENTER,
+                "Choisissez un outil pour écrire ou dessiner.",
+                FontId::proportional(15.0),
+                palette.muted,
+            );
+        }
+
+        if navigating || modal_open {
+            return;
+        }
+        if self.tool == Tool::Ocr {
+            self.show_ocr_area(ui, &response, &painter, &camera);
+            return;
+        }
+        let kind = self.tool.note_kind();
+        if kind.is_some() || self.tool == Tool::Link {
+            response.clone().on_hover_cursor(CursorIcon::Crosshair);
+        }
+        if self.tool == Tool::Select
+            && let Some(position) = response.hover_pos()
+            && hit_test(&geometry, position)
+                .is_some_and(|index| matches!(&self.document.active().items[index], Item::Link(_)))
+        {
+            response
+                .clone()
+                .on_hover_cursor(CursorIcon::PointingHand)
+                .on_hover_text("Double-cliquez pour ouvrir le tableau");
+        }
+
+        let use_tool = (kind.is_some() || self.tool == Tool::Link) && response.clicked();
+        let select_double = self.tool == Tool::Select && response.double_clicked();
+        if (use_tool || select_double)
+            && let Some(position) = response.interact_pointer_pos()
+        {
+            let hit = hit_test(&geometry, position);
+            let world = camera.to_world(position, self.viewport);
+            match hit.map(|index| (index, &self.document.active().items[index])) {
+                Some((index, Item::Link(link))) if self.tool == Tool::Link => {
+                    let mut editor = LinkEditor::edit(index, link);
+                    if let Some(path) = &link.target.file {
+                        match Storage::read_file(path) {
+                            Ok(document) => {
+                                editor.use_external(path.clone(), &document, Some(link.target.id))
+                            }
+                            Err(error) => editor.error = Some(error.to_string()),
+                        }
+                    }
+                    self.link_editor = Some(editor);
+                }
+                Some((_, Item::Link(link))) if select_double => {
+                    self.navigation = Some(Navigation::Open(link.target.clone()));
+                }
+                Some((index, Item::Note(note))) if self.tool != Tool::Link => {
+                    self.editor = Some(NoteEditor::edit(index, note));
+                }
+                _ if self.tool == Tool::Link => {
+                    self.link_editor = Some(LinkEditor::new(world, camera.zoom))
+                }
+                _ => {
+                    if let Some(kind) = kind {
+                        let mut editor = NoteEditor::new(None, world, String::new(), kind);
+                        editor.style.color = self.ink;
+                        editor.scale = camera.zoom;
+                        self.editor = Some(editor);
+                    }
+                }
+            }
+        }
+    }
+
+    pub(super) fn zoom_at_center(&mut self, factor: f32) {
+        if self.viewport.is_positive() {
+            self.document.active_mut().camera.zoom_at(
+                factor,
+                self.viewport.center(),
+                self.viewport,
+            );
+        }
+    }
+
+    fn handle_drawing(&mut self, ui: &Ui, response: &egui::Response) {
+        response.clone().on_hover_cursor(CursorIcon::Crosshair);
+        let camera = self.document.active().camera.clone();
+        ui.input(|input| {
+            if !input.focused || input.key_pressed(Key::Escape) {
+                self.drawing = None;
+                return;
+            }
+
+            for event in &input.events {
+                match *event {
+                    Event::PointerButton {
+                        pos,
+                        button: PointerButton::Primary,
+                        pressed: true,
+                        modifiers,
+                    } if response.contains_pointer() && self.viewport.contains(pos) => {
+                        let point = camera.to_world(pos, self.viewport);
+                        self.drawing = Some(DrawingGesture {
+                            straight: modifiers.shift && self.tool == Tool::Pen,
+                            drawing: Drawing::new(
+                                if self.tool == Tool::Arrow {
+                                    DrawingPath::Arrow {
+                                        start: point.clone(),
+                                        end: point,
+                                    }
+                                } else {
+                                    DrawingPath::Freehand(vec![point])
+                                },
+                                self.ink,
+                            ),
+                        });
+                        if let Some(gesture) = &mut self.drawing {
+                            gesture.drawing.width =
+                                Some(camera.zoom.world_length(self.brush_width));
+                        }
+                    }
+                    Event::PointerMoved(pos) => {
+                        if let Some(drawing) = &mut self.drawing {
+                            drawing.extend(camera.to_world(pos, self.viewport), camera.zoom);
+                        }
+                    }
+                    Event::PointerButton {
+                        pos,
+                        button: PointerButton::Primary,
+                        pressed: false,
+                        ..
+                    } => {
+                        if let Some(mut gesture) = self.drawing.take() {
+                            gesture.extend(camera.to_world(pos, self.viewport), camera.zoom);
+                            if gesture.drawing.is_visible(camera.zoom) {
+                                self.edits.put_item(
+                                    &mut self.document,
+                                    None,
+                                    Item::Drawing(gesture.drawing),
+                                );
+                                self.storage.changed();
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        });
+    }
+
+    fn handle_navigation(&mut self, ui: &Ui, response: &egui::Response) -> bool {
+        let space = ui.input(|input| input.key_down(Key::Space));
+
+        let was_panning = self.pan.is_some();
+        ui.input(|input| {
+            let pointer = &input.pointer;
+            if let Some((button, previous)) = self.pan {
+                if let Some(position) = pointer.interact_pos() {
+                    self.document.active_mut().camera.pan(position - previous);
+                    self.pan = Some((button, position));
+                }
+                if !pointer.button_down(button) || !input.focused {
+                    self.pan = None;
+                }
+            } else if response.contains_pointer()
+                && let Some(position) = pointer.interact_pos()
+                && let Some(button) = [
+                    PointerButton::Middle,
+                    PointerButton::Secondary,
+                    PointerButton::Primary,
+                ]
+                .into_iter()
+                .find(|&button| {
+                    pointer.button_pressed(button) && (button != PointerButton::Primary || space)
+                })
+            {
+                self.pan = Some((button, position));
+            }
+
+            if self.pan.is_none()
+                && response.hovered()
+                && let Some(position) = pointer.hover_pos()
+            {
+                if matches!(self.tool, Tool::Pen | Tool::Arrow)
+                    && input.modifiers.ctrl
+                    && input.raw_scroll_delta.y != 0.0
+                {
+                    let factor = (input.raw_scroll_delta.y * 0.002).exp();
+                    self.brush_width = (self.brush_width * factor).clamp(0.5, 64.0);
+                    ui.ctx().request_repaint();
+                    return;
+                }
+                let zoom = input.zoom_delta();
+                let factor = if zoom != 1.0 {
+                    zoom
+                } else {
+                    (input.raw_scroll_delta.y * 0.002).exp()
+                };
+                if factor != 1.0 {
+                    self.document
+                        .active_mut()
+                        .camera
+                        .zoom_at(factor, position, response.rect);
+                }
+            }
+        });
+
+        if self.pan.is_some() {
+            ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+        } else if space {
+            response.clone().on_hover_cursor(CursorIcon::Grab);
+        }
+        was_panning || self.pan.is_some() || space
+    }
+
+    fn show_ocr_area(
+        &mut self,
+        ui: &Ui,
+        response: &egui::Response,
+        painter: &egui::Painter,
+        camera: &Camera,
+    ) {
+        response.clone().on_hover_cursor(CursorIcon::Crosshair);
+        ui.input(|input| {
+            if !input.focused || input.key_pressed(Key::Escape) {
+                self.ocr_area = None;
+                return;
+            }
+            if input.pointer.primary_pressed() && response.contains_pointer() {
+                self.ocr_area = input.pointer.press_origin();
+            }
+            if let Some(start) = self.ocr_area
+                && let Some(end) = input.pointer.interact_pos()
+            {
+                let area = Rect::from_two_pos(start, end).intersect(response.rect);
+                if input.pointer.primary_released() {
+                    self.ocr_area = None;
+                    if area.width() >= 5.0 && area.height() >= 5.0 {
+                        let at =
+                            camera.to_world(area.right_top() + Vec2::new(12.0, 0.0), response.rect);
+                        self.ocr_job = Some((Ocr::start(ui.ctx(), area), at, camera.zoom));
+                    }
+                } else {
+                    painter.rect_stroke(
+                        area,
+                        1.0,
+                        Stroke::new(1.0_f32, ACCENT),
+                        egui::StrokeKind::Inside,
+                    );
+                }
+            } else if !input.pointer.primary_down() {
+                self.ocr_area = None;
+            }
+        });
+    }
+
+    pub(super) fn poll_ocr(&mut self, ctx: &egui::Context) {
+        let Some((job, position, scale)) = &mut self.ocr_job else {
+            return;
+        };
+        if let Some(result) = job.poll(ctx) {
+            match result {
+                Ok(text) => {
+                    let mut editor = NoteEditor::new(None, position.clone(), text, NoteKind::Text);
+                    editor.style.color = self.ink;
+                    editor.scale = *scale;
+                    self.editor = Some(editor);
+                }
+                Err(error) => self.file_error = Some(error),
+            }
+            self.ocr_job = None;
+            ctx.request_repaint();
+        }
+    }
+}

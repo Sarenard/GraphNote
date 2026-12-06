@@ -1,0 +1,223 @@
+use std::{io, path::PathBuf};
+
+use eframe::egui::{self, Key, Modifiers};
+
+use crate::document::{Document, ROOT, history::EditHistory, storage::Storage};
+
+use super::{
+    NotesGraph,
+    file_picker::{FilePicker, Pick, PickerMode},
+};
+
+#[derive(Clone, Copy)]
+pub(super) enum FileAction {
+    New,
+    Open,
+    Save,
+    SaveAs,
+}
+
+impl FileAction {
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::New => "Nouveau…",
+            Self::Open => "Ouvrir…",
+            Self::Save => "Enregistrer",
+            Self::SaveAs => "Enregistrer sous…",
+        }
+    }
+
+    pub(super) fn shortcut(self) -> egui::KeyboardShortcut {
+        let command = Modifiers::COMMAND;
+        match self {
+            Self::New => egui::KeyboardShortcut::new(command, Key::N),
+            Self::Open => egui::KeyboardShortcut::new(command, Key::O),
+            Self::Save => egui::KeyboardShortcut::new(command, Key::S),
+            Self::SaveAs => egui::KeyboardShortcut::new(command | Modifiers::SHIFT, Key::S),
+        }
+    }
+}
+
+impl NotesGraph {
+    pub(super) fn update_title(&self, ctx: &egui::Context) {
+        let name = self
+            .storage
+            .path()
+            .file_stem()
+            .unwrap_or_default()
+            .to_string_lossy();
+        let title = if self.document.active_id() == ROOT {
+            format!("{name} — NotesGraph")
+        } else {
+            format!("{} · {name} — NotesGraph", self.document.active().name)
+        };
+        ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
+    }
+
+    pub(super) fn handle_file_action(&mut self, action: FileAction) -> io::Result<()> {
+        let mode = match action {
+            FileAction::Save => {
+                self.storage.changed();
+                return self.flush_current();
+            }
+            FileAction::New => PickerMode::New,
+            FileAction::Open => PickerMode::Open,
+            FileAction::SaveAs => PickerMode::SaveAs,
+        };
+        self.file_picker = Some(FilePicker::new(mode, self.storage.path()));
+        Ok(())
+    }
+
+    pub(super) fn show_file_picker(&mut self, ctx: &egui::Context) {
+        let Some(picker) = &mut self.file_picker else {
+            return;
+        };
+        match picker.show(ctx) {
+            Pick::Pending => return,
+            Pick::Cancel => self.file_picker = None,
+            Pick::Ready { path, replace } => {
+                let mode = picker.mode;
+                self.file_picker = None;
+                if let Err(error) = self.use_file(ctx, mode, path, replace) {
+                    if mode == PickerMode::Link
+                        && let Some(editor) = &mut self.link_editor
+                    {
+                        editor.error = Some(error.to_string());
+                    } else {
+                        self.file_error = Some(error.to_string());
+                    }
+                }
+            }
+        }
+        ctx.request_repaint();
+    }
+
+    fn use_file(
+        &mut self,
+        ctx: &egui::Context,
+        mode: PickerMode,
+        path: PathBuf,
+        replace: bool,
+    ) -> io::Result<()> {
+        let path = Storage::canonical_path(&path)?;
+        match mode {
+            PickerMode::Open => {
+                if path != self.storage.path() {
+                    let (storage, document) = Storage::open_file(path)?;
+                    self.flush_current()?;
+                    self.change_file(ctx, storage, document);
+                }
+            }
+            PickerMode::New => {
+                if path == self.storage.path() {
+                    return Err(io::Error::other("Choisissez un nouveau nom de fichier."));
+                }
+                self.flush_current()?;
+                let document = Document::default();
+                let storage = Storage::save_as(path, &document, false)?;
+                self.change_file(ctx, storage, document);
+            }
+            PickerMode::SaveAs => {
+                if path == self.storage.path() {
+                    self.storage.changed();
+                    self.flush_current()?;
+                } else {
+                    let storage = Storage::save_as(path, &self.document, replace)?;
+                    for location in &mut self.history {
+                        if location.file.as_deref() == Some(self.storage.path()) {
+                            location.file = Some(storage.path().to_path_buf());
+                        }
+                    }
+                    self.storage = storage;
+                    self.update_title(ctx);
+                }
+            }
+            PickerMode::Link => {
+                if let Some(editor) = &mut self.link_editor {
+                    if path == self.storage.path() {
+                        editor.use_local(None);
+                    } else {
+                        let document = Storage::read_file(&path)?;
+                        editor.use_external(path, &document, None);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn flush_current(&mut self) -> io::Result<()> {
+        if self.storage.flush(&self.document) {
+            Ok(())
+        } else {
+            Err(io::Error::other(
+                self.storage.error.clone().unwrap_or_default(),
+            ))
+        }
+    }
+
+    fn change_file(&mut self, ctx: &egui::Context, storage: Storage, document: Document) {
+        if self.storage.path().is_file() {
+            self.history.push(self.current_location());
+        }
+        self.storage = storage;
+        self.document = document;
+        self.edits = EditHistory::default();
+        self.refresh_canvas(ctx);
+    }
+
+    pub(super) fn show_file_error(&mut self, ctx: &egui::Context) {
+        let Some(error) = &self.file_error else {
+            return;
+        };
+        let dialog = egui::Modal::new(egui::Id::new("file_error")).show(ctx, |ui| {
+            ui.set_width(410.0);
+            ui.heading("NotesGraph");
+            ui.label(error);
+            ui.add_space(8.0);
+            ui.button("Fermer").clicked()
+        });
+        if dialog.inner || dialog.should_close() {
+            self.file_error = None;
+        }
+    }
+
+    pub(super) fn handle_close(&mut self, ctx: &egui::Context) {
+        if !self.discard_changes && ctx.input(|input| input.viewport().close_requested()) {
+            self.selection
+                .cancel_move(&mut self.document.active_mut().items);
+            if !self.storage.flush(&self.document) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                self.close_warning = true;
+            }
+        }
+        if !self.close_warning {
+            return;
+        }
+
+        let Some(error) = self.storage.error.as_deref() else {
+            self.close_warning = false;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        };
+        let dialog = egui::Modal::new(egui::Id::new("save_error")).show(ctx, |ui| {
+            ui.set_width(410.0);
+            ui.heading("Sauvegarde en échec");
+            ui.label(error);
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                let keep_open = ui.button("Continuer le travail").clicked();
+                let discard = ui.button("Quitter sans enregistrer").clicked();
+                (keep_open, discard)
+            })
+            .inner
+        });
+        if dialog.inner.1 {
+            self.discard_changes = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+        if dialog.inner.0 || dialog.should_close() {
+            self.close_warning = false;
+        }
+    }
+}

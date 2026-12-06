@@ -1,9 +1,9 @@
 use eframe::egui::{self, Color32, Context, Id, Key, Modal, Modifiers, TextEdit, Ui};
 
-use crate::{
-    canvas::Zoom,
+use crate::board::{
+    camera::Zoom,
+    coordinates::WorldPoint,
     items::{Alignment, NoteKind, NoteStyle, TextNote},
-    world::WorldPoint,
 };
 
 pub enum EditorAction {

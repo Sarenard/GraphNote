@@ -5,8 +5,11 @@ use eframe::egui::{
 };
 
 use crate::{
-    canvas::Camera,
-    items::{ACCENT, Item, ItemGeometry, ItemPosition},
+    app::theme::ACCENT,
+    board::{
+        camera::Camera,
+        items::{Item, ItemGeometry, ItemPosition},
+    },
 };
 
 const DRAG_THRESHOLD: f32 = 3.0;

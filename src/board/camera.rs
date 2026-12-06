@@ -5,7 +5,7 @@ use num_rational::BigRational;
 use num_traits::{One, ToPrimitive, Zero};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
 
-use crate::world::{Coordinate, WorldPoint};
+use super::coordinates::{Coordinate, WorldPoint};
 
 #[derive(Clone, Copy, Default, PartialEq, serde::Deserialize, serde::Serialize)]
 pub enum Background {
@@ -344,8 +344,8 @@ pub fn paint_galley(
 mod tests {
     use super::*;
     use crate::{
+        board::items::{Item, NoteKind, TextNote},
         document::Document,
-        items::{Item, NoteKind, TextNote},
     };
 
     #[test]

@@ -9,7 +9,7 @@ use egui::Context;
 use fs2::FileExt;
 use tempfile::NamedTempFile;
 
-use crate::document::Document;
+use super::Document;
 
 pub const EXTENSION: &str = "notesgraph";
 const SAVE_DELAY: Duration = Duration::from_millis(400);
@@ -198,11 +198,13 @@ impl Storage {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::world::WorldPoint;
+    use crate::board::coordinates::WorldPoint;
     use crate::{
-        canvas::{Camera, Zoom},
-        items::{Drawing, DrawingPath, Item},
-        waypoints::Waypoint,
+        board::{
+            camera::{Camera, Zoom},
+            items::{Drawing, DrawingPath, Item},
+        },
+        document::Waypoint,
     };
 
     #[test]

@@ -7,7 +7,7 @@ use eframe::egui::{
 use latex_rust::{Color, Dim, MathFont, MathStyle, SvgOptions, layout, parse, render_svg};
 use resvg::{tiny_skia, usvg};
 
-use crate::canvas::paint_galley;
+use super::camera::paint_galley;
 
 struct Formula {
     texture: TextureHandle,
