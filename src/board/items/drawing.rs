@@ -1,6 +1,6 @@
 use egui::{Color32, Painter, Pos2, Rect, Shape, Stroke};
 
-use super::{ItemGeometry, ItemPosition};
+use super::{ItemGeometry, ItemPosition, brush};
 use crate::board::{
     camera::{Camera, Zoom},
     coordinates::{Coordinate, WorldPoint},
@@ -130,10 +130,14 @@ impl Drawing {
     ) -> ItemGeometry {
         let ink = self.color.unwrap_or(ink);
         let fallback = Coordinate::from_float(2.6);
-        let width = camera
-            .zoom
-            .screen_length(self.width.as_ref().unwrap_or(&fallback))
-            .clamp(0.25, 100_000.0);
+        let world_width = self.width.as_ref().unwrap_or(&fallback);
+        let screen_width = camera.zoom.screen_length(world_width);
+        if screen_width > (4.0 * viewport.size().max_elem()).max(4096.0)
+            && let DrawingPath::Freehand(points) = &self.path
+        {
+            return brush::paint(painter, camera, viewport, points, world_width, ink);
+        }
+        let width = screen_width.clamp(0.25, 100_000.0);
         let stroke = Stroke::new(width, ink);
         let clip = viewport.expand(width * 0.5 + 8.0);
         let runs = match &self.path {

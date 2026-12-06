@@ -8,6 +8,7 @@ pub struct ItemGeometry {
 pub(super) enum ShapeHit {
     Card,
     Path { runs: Vec<Vec<Pos2>>, width: f32 },
+    Footprints(Vec<Vec<Pos2>>),
 }
 
 impl ItemGeometry {
@@ -45,6 +46,12 @@ impl ItemGeometry {
                         }),
                     })
             }
+            ShapeHit::Footprints(polygons) => {
+                self.bounds.contains(position)
+                    && polygons
+                        .iter()
+                        .any(|polygon| inside_polygon(polygon, position))
+            }
         }
     }
 
@@ -66,6 +73,46 @@ impl ItemGeometry {
                     }),
                 })
             }
+            ShapeHit::Footprints(polygons) => polygons.iter().any(|polygon| {
+                [
+                    area.left_top(),
+                    area.right_top(),
+                    area.right_bottom(),
+                    area.left_bottom(),
+                ]
+                .into_iter()
+                .any(|point| inside_polygon(polygon, point))
+                    || edges(polygon).any(|(start, end)| {
+                        area.intersects(Rect::from_two_pos(start, end))
+                            && (start == end
+                                || area.intersects_ray(start, (end - start).normalized()))
+                    })
+            }),
         }
     }
+
+    pub(super) fn footprints(polygons: Vec<Vec<Pos2>>) -> Self {
+        let bounds = polygons.iter().fold(Rect::NOTHING, |bounds, polygon| {
+            bounds.union(Rect::from_points(polygon))
+        });
+        Self {
+            bounds,
+            shape: ShapeHit::Footprints(polygons),
+        }
+    }
+}
+
+fn edges(polygon: &[Pos2]) -> impl Iterator<Item = (Pos2, Pos2)> {
+    polygon
+        .iter()
+        .copied()
+        .zip(polygon.iter().copied().cycle().skip(1))
+}
+
+fn inside_polygon(polygon: &[Pos2], point: Pos2) -> bool {
+    edges(polygon).all(|(start, end)| {
+        let edge = end - start;
+        let offset = point - start;
+        edge.x * offset.y >= edge.y * offset.x
+    })
 }

@@ -1,3 +1,4 @@
+mod brush;
 mod drawing;
 mod geometry;
 mod note;

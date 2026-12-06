@@ -1,4 +1,7 @@
-use std::ops::{Add, Sub};
+use std::{
+    cmp::Ordering,
+    ops::{Add, Mul, Sub},
+};
 
 use num_bigint::{BigInt, Sign};
 use num_rational::BigRational;
@@ -145,6 +148,51 @@ impl Sub for &Coordinate {
 
     fn sub(self, other: Self) -> Coordinate {
         self.combine(other, true)
+    }
+}
+
+impl Mul for &Coordinate {
+    type Output = Coordinate;
+
+    fn mul(self, other: Self) -> Coordinate {
+        Coordinate::normalized(
+            &self.significand * &other.significand,
+            self.exponent + other.exponent,
+        )
+    }
+}
+
+impl Ord for Coordinate {
+    fn cmp(&self, other: &Self) -> Ordering {
+        let sign = self.significand.sign();
+        let other_sign = other.significand.sign();
+        if sign != other_sign {
+            return sign.cmp(&other_sign);
+        }
+        if self.exponent == other.exponent {
+            return self.significand.cmp(&other.significand);
+        }
+
+        let magnitude = |coordinate: &Self| {
+            i64::from(coordinate.exponent) + coordinate.significand.bits() as i64
+        };
+        let order = magnitude(self).cmp(&magnitude(other)).then_with(|| {
+            let exponent = self.exponent.min(other.exponent);
+            let first = self.significand.magnitude() << (self.exponent - exponent);
+            let second = other.significand.magnitude() << (other.exponent - exponent);
+            first.cmp(&second)
+        });
+        if sign == Sign::Minus {
+            order.reverse()
+        } else {
+            order
+        }
+    }
+}
+
+impl PartialOrd for Coordinate {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
     }
 }
 

@@ -117,6 +117,11 @@ impl Zoom {
         Coordinate::from_float(f64::from(screen) / self.fraction).shift(-self.exponent)
     }
 
+    pub fn exact_screen_length(self, world: &Coordinate) -> Coordinate {
+        let fraction = Coordinate::from_float(self.fraction);
+        &world.clone().shift(self.exponent) * &fraction
+    }
+
     pub fn world_delta(self, screen: Vec2) -> WorldPoint {
         WorldPoint {
             x: self.world_length(screen.x),
