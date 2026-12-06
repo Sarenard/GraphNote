@@ -2,6 +2,8 @@
 
 # Fait
 
+A la souris, shift maintenu+souris fait une ligne droite entre le premier et le dernier click
+
 Permettre de changer le fond (pour du full blanc/noir pour pouvoir dessiner).
 
 Fais en sorte d'avoir un bouton (Entrée?) qui recenter.

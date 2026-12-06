@@ -33,7 +33,7 @@ impl Tool {
             Self::Select => "Glissez pour sélectionner ou déplacer",
             Self::Latex => "Cliquez sur le tableau pour ajouter une formule",
             Self::Arrow => "Glissez du départ vers la pointe de la flèche",
-            Self::Pen => "Glissez pour dessiner à main levée",
+            Self::Pen => "Glissez pour dessiner · Maj pour tracer une droite",
             Self::Text => "Cliquez sur le tableau pour écrire",
             Self::Link => "Cliquez pour créer ou modifier un lien",
         }
@@ -154,12 +154,28 @@ struct CanvasBrowser {
     autofocus: bool,
 }
 
+struct DrawingGesture {
+    drawing: Drawing,
+    straight: bool,
+}
+
+impl DrawingGesture {
+    fn extend(&mut self, point: Pos2, zoom: f32) {
+        if self.straight
+            && let Drawing::Freehand(points) = &mut self.drawing
+        {
+            points.truncate(1);
+        }
+        self.drawing.extend(point, zoom);
+    }
+}
+
 pub struct NotesGraph {
     document: Document,
     storage: Storage,
     pan: Option<(PointerButton, Pos2)>,
     viewport: Rect,
-    drawing: Option<Drawing>,
+    drawing: Option<DrawingGesture>,
     selection: Selection,
     tool: Tool,
     editor: Option<NoteEditor>,
@@ -699,8 +715,8 @@ impl NotesGraph {
             .iter_mut()
             .map(|item| item.paint(&painter, camera, self.viewport, palette))
             .collect();
-        if let Some(drawing) = &self.drawing {
-            drawing.paint(
+        if let Some(gesture) = &self.drawing {
+            gesture.drawing.paint(
                 &painter,
                 self.document.active().camera,
                 self.viewport,
@@ -904,16 +920,19 @@ impl NotesGraph {
                         pos,
                         button: PointerButton::Primary,
                         pressed: true,
-                        ..
+                        modifiers,
                     } if response.contains_pointer() && self.viewport.contains(pos) => {
                         let point = camera.to_world(pos, self.viewport);
-                        self.drawing = Some(if self.tool == Tool::Arrow {
-                            Drawing::Arrow {
-                                start: point,
-                                end: point,
-                            }
-                        } else {
-                            Drawing::Freehand(vec![point])
+                        self.drawing = Some(DrawingGesture {
+                            straight: modifiers.shift && self.tool == Tool::Pen,
+                            drawing: if self.tool == Tool::Arrow {
+                                Drawing::Arrow {
+                                    start: point,
+                                    end: point,
+                                }
+                            } else {
+                                Drawing::Freehand(vec![point])
+                            },
                         });
                     }
                     Event::PointerMoved(pos) => {
@@ -927,13 +946,13 @@ impl NotesGraph {
                         pressed: false,
                         ..
                     } => {
-                        if let Some(mut drawing) = self.drawing.take() {
-                            drawing.extend(camera.to_world(pos, self.viewport), camera.zoom);
-                            if drawing.is_visible(camera.zoom) {
+                        if let Some(mut gesture) = self.drawing.take() {
+                            gesture.extend(camera.to_world(pos, self.viewport), camera.zoom);
+                            if gesture.drawing.is_visible(camera.zoom) {
                                 self.edits.put_item(
                                     &mut self.document,
                                     None,
-                                    Item::Drawing(drawing),
+                                    Item::Drawing(gesture.drawing),
                                 );
                                 self.storage.changed();
                             }
