@@ -11,7 +11,7 @@ use crate::board::{camera::Camera, items::Item};
 use super::Board;
 
 const FORMAT: &str = "notesgraph";
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
 
 pub type CanvasId = u64;
 pub const ROOT: CanvasId = 0;
@@ -93,7 +93,7 @@ impl Document {
                 board.waypoints = legacy.waypoints;
                 document
             }
-            Some(2 | 3) => serde_json::from_value(json)?,
+            Some(2..=4) => serde_json::from_value(json)?,
             Some(version) => {
                 return Err(io::Error::other(format!(
                     "Version non prise en charge ({version})"

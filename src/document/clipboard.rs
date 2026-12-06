@@ -8,6 +8,10 @@ use super::Document;
 
 const PREFIX: &str = "NotesGraph:1\n";
 
+pub fn is_selection(text: &str) -> bool {
+    text.starts_with(PREFIX)
+}
+
 #[derive(Serialize, Deserialize)]
 struct Clipboard<T> {
     file: PathBuf,

@@ -1,0 +1,392 @@
+use std::{io::Cursor, sync::Arc};
+
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use egui::{
+    Align2, Color32, ColorImage, FontId, Mesh, Painter, Pos2, Rect, TextureHandle, TextureOptions,
+    Vec2, emath::Rot2, epaint::Vertex, pos2,
+};
+use image::{ExtendedColorType, ImageEncoder, ImageFormat, ImageReader, codecs::png::PngEncoder};
+use num_rational::BigRational;
+use num_traits::ToPrimitive;
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
+
+use super::ItemGeometry;
+use crate::board::{
+    camera::{Camera, Zoom},
+    coordinates::{Coordinate, WorldBounds, WorldPoint},
+};
+
+#[derive(Clone, PartialEq, Eq)]
+pub struct RasterImage {
+    png: Arc<[u8]>,
+    pixels: [u32; 2],
+}
+
+impl RasterImage {
+    pub fn from_rgba(width: usize, height: usize, rgba: &[u8]) -> Result<Self, String> {
+        let dimensions = || {
+            let width = u32::try_from(width).ok()?;
+            let height = u32::try_from(height).ok()?;
+            if width == 0 || height == 0 {
+                return None;
+            }
+            let expected = (width as usize)
+                .checked_mul(height as usize)?
+                .checked_mul(4)?;
+            (expected == rgba.len()).then_some([width, height])
+        };
+        let [width, height] = dimensions().ok_or("Dimensions de l’image invalides.")?;
+        let mut png = Vec::new();
+        PngEncoder::new(&mut png)
+            .write_image(rgba, width, height, ExtendedColorType::Rgba8)
+            .map_err(|error| error.to_string())?;
+        Ok(Self {
+            png: png.into(),
+            pixels: [width, height],
+        })
+    }
+
+    pub fn pixel_size(&self) -> Vec2 {
+        Vec2::new(self.pixels[0] as f32, self.pixels[1] as f32)
+    }
+
+    fn upload(&self, painter: &Painter) -> Result<TextureHandle, image::ImageError> {
+        let pixels = image::load_from_memory_with_format(&self.png, ImageFormat::Png)?;
+        let limit = painter.ctx().input(|input| input.max_texture_side) as u32;
+        let pixels = if pixels.width() > limit || pixels.height() > limit {
+            pixels.resize(limit, limit, image::imageops::FilterType::Triangle)
+        } else {
+            pixels
+        };
+        let pixels = pixels.into_rgba8();
+        let image = ColorImage::from_rgba_unmultiplied(
+            [pixels.width() as usize, pixels.height() as usize],
+            pixels.as_raw(),
+        );
+        Ok(painter
+            .ctx()
+            .load_texture("image du tableau", image, TextureOptions::LINEAR))
+    }
+}
+
+impl Serialize for RasterImage {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&STANDARD.encode(&self.png))
+    }
+}
+
+impl<'de> Deserialize<'de> for RasterImage {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let data = String::deserialize(deserializer)?;
+        let png = STANDARD.decode(data).map_err(D::Error::custom)?;
+        let (width, height) = ImageReader::with_format(Cursor::new(&png), ImageFormat::Png)
+            .into_dimensions()
+            .map_err(D::Error::custom)?;
+        Ok(Self {
+            png: png.into(),
+            pixels: [width, height],
+        })
+    }
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+pub struct ImageBlock {
+    pub position: WorldPoint,
+    pub scale: Zoom,
+    pub size: Vec2,
+    pub rotation: f32,
+    raster: RasterImage,
+    #[serde(skip)]
+    texture: Option<Result<TextureHandle, String>>,
+}
+
+impl PartialEq for ImageBlock {
+    fn eq(&self, other: &Self) -> bool {
+        self.position == other.position
+            && self.scale == other.scale
+            && self.size == other.size
+            && self.rotation == other.rotation
+            && self.raster == other.raster
+    }
+}
+
+impl ImageBlock {
+    pub fn new(position: WorldPoint, scale: Zoom, size: Vec2, raster: RasterImage) -> Self {
+        Self {
+            position,
+            scale,
+            size,
+            rotation: 0.0,
+            raster,
+            texture: None,
+        }
+    }
+
+    pub(super) fn clear_preview(&mut self) {
+        self.texture = None;
+    }
+
+    pub(super) fn is_valid(&self) -> bool {
+        self.size.x > 0.0
+            && self.size.y > 0.0
+            && self.size.max_elem() <= f32::MAX / 4.0
+            && (-180.0..=180.0).contains(&self.rotation)
+    }
+
+    fn corners(&self) -> [WorldPoint; 4] {
+        let half = self.size * 0.5;
+        let turn = Rot2::from_angle(self.rotation.to_radians());
+        [
+            Vec2::new(-half.x, -half.y),
+            Vec2::new(half.x, -half.y),
+            Vec2::new(half.x, half.y),
+            Vec2::new(-half.x, half.y),
+        ]
+        .map(|offset| self.position.offset(&self.scale.world_delta(turn * offset)))
+    }
+
+    pub(super) fn world_bounds(&self) -> WorldBounds {
+        WorldBounds::from_points(self.corners().iter()).expect("quatre sommets d’image")
+    }
+
+    pub(super) fn paint(
+        &mut self,
+        painter: &Painter,
+        camera: &Camera,
+        viewport: Rect,
+    ) -> ItemGeometry {
+        let corners = self.corners();
+        let polygon = projected_polygon(&corners, camera, viewport);
+        let bounds = polygon.iter().fold(Rect::NOTHING, |bounds, vertex| {
+            bounds.union(Rect::from_min_max(vertex.pos, vertex.pos))
+        });
+        if polygon.len() < 3
+            || !bounds.intersects(viewport)
+            || bounds.size().max_elem() * painter.pixels_per_point() < 1.0
+        {
+            return ItemGeometry::footprints(Vec::new());
+        }
+
+        let hit = polygon.iter().map(|vertex| vertex.pos).collect();
+        if let Ok(texture) = self.texture.get_or_insert_with(|| {
+            self.raster
+                .upload(painter)
+                .map_err(|error| error.to_string())
+        }) {
+            let mut mesh = Mesh::with_texture(texture.id());
+            mesh.indices
+                .extend((1..polygon.len() as u32 - 1).flat_map(|i| [0, i, i + 1]));
+            mesh.vertices = polygon;
+            painter.add(egui::Shape::mesh(mesh));
+        } else {
+            let area = bounds.intersect(viewport);
+            painter.rect_filled(area, 0.0, Color32::DARK_GRAY);
+            painter.text(
+                area.center(),
+                Align2::CENTER_CENTER,
+                "Image illisible",
+                FontId::proportional(14.0),
+                Color32::WHITE,
+            );
+        }
+        ItemGeometry::footprints(vec![hit])
+    }
+}
+
+fn projected_polygon(corners: &[WorldPoint; 4], camera: &Camera, viewport: Rect) -> Vec<Vertex> {
+    let uv = [Pos2::ZERO, pos2(1.0, 0.0), pos2(1.0, 1.0), pos2(0.0, 1.0)];
+    let projected = corners
+        .each_ref()
+        .map(|point| camera.to_screen(point, viewport));
+    if projected
+        .iter()
+        .all(|&point| (point - viewport.center()).abs().max_elem() < 65_536.0)
+    {
+        return projected
+            .into_iter()
+            .zip(uv)
+            .map(|(pos, uv)| vertex(pos, uv))
+            .collect();
+    }
+
+    // Clip before converting the coordinates to f32, so a very deep zoom
+    // preserves both the visible edge of a rotated image and its texture coordinates.
+    let center = viewport.center();
+    let local = viewport.translate(-center.to_vec2());
+    let mut polygon: Vec<_> = corners
+        .iter()
+        .zip(uv)
+        .map(|(point, uv)| {
+            let offset = point.difference(&camera.center);
+            ClipVertex {
+                position: [
+                    camera.zoom.exact_screen_length(&offset.x).rational(),
+                    camera.zoom.exact_screen_length(&offset.y).rational(),
+                ],
+                uv,
+            }
+        })
+        .collect();
+    for (axis, bound, is_min) in [
+        (0, local.left(), true),
+        (0, local.right(), false),
+        (1, local.top(), true),
+        (1, local.bottom(), false),
+    ] {
+        polygon = clip_polygon(
+            polygon,
+            axis,
+            Coordinate::from_float(f64::from(bound)).rational(),
+            is_min,
+        );
+    }
+    polygon
+        .into_iter()
+        .map(|clipped| {
+            let x = clipped.position[0].to_f32().expect("point dans la fenêtre");
+            let y = clipped.position[1].to_f32().expect("point dans la fenêtre");
+            vertex(center + Vec2::new(x, y), clipped.uv)
+        })
+        .collect()
+}
+
+fn vertex(pos: Pos2, uv: Pos2) -> Vertex {
+    Vertex {
+        pos,
+        uv,
+        color: Color32::WHITE,
+    }
+}
+
+struct ClipVertex {
+    position: [BigRational; 2],
+    uv: Pos2,
+}
+
+fn clip_polygon(
+    polygon: Vec<ClipVertex>,
+    axis: usize,
+    bound: BigRational,
+    is_min: bool,
+) -> Vec<ClipVertex> {
+    let mut clipped = Vec::new();
+    let inside = |point: &ClipVertex| {
+        if is_min {
+            point.position[axis] >= bound
+        } else {
+            point.position[axis] <= bound
+        }
+    };
+    if let Some(first) = polygon.first() {
+        for (start, end) in polygon
+            .iter()
+            .zip(polygon.iter().skip(1).chain(std::iter::once(first)))
+        {
+            if inside(start) {
+                clipped.push(ClipVertex {
+                    position: start.position.clone(),
+                    uv: start.uv,
+                });
+            }
+            if inside(start) != inside(end) {
+                let t = (&bound - &start.position[axis])
+                    / (&end.position[axis] - &start.position[axis]);
+                let other = 1 - axis;
+                let crossing =
+                    &start.position[other] + (&end.position[other] - &start.position[other]) * &t;
+                let position = if axis == 0 {
+                    [bound.clone(), crossing]
+                } else {
+                    [crossing, bound.clone()]
+                };
+                let uv = start.uv + (end.uv - start.uv) * t.to_f32().expect("fraction d’arête");
+                clipped.push(ClipVertex { position, uv });
+            }
+        }
+    }
+    clipped
+}
+
+#[cfg(test)]
+mod tests {
+    use egui::{Context, LayerId, RawInput, vec2};
+
+    use super::*;
+    use crate::{
+        board::items::Item,
+        document::{Document, history::EditHistory},
+    };
+
+    fn sample() -> RasterImage {
+        RasterImage::from_rgba(2, 1, &[200, 150, 100, 50, 20, 40, 60, 255]).unwrap()
+    }
+
+    #[test]
+    fn embedded_pixels_and_transforms_survive_undo_redo_and_reopening() {
+        let raster = sample();
+        let image = ImageBlock::new(
+            WorldPoint::ZERO,
+            Zoom::default(),
+            vec2(80.0, 40.0),
+            raster.clone(),
+        );
+        let mut document = Document::default();
+        let mut history = EditHistory::default();
+        history.put_item(&mut document, None, Item::Image(image.clone()));
+
+        let mut transformed = image.clone();
+        transformed.rotation = 90.0;
+        transformed.size = vec2(140.0, 70.0);
+        history.put_item(&mut document, Some(0), Item::Image(transformed));
+        assert!(history.undo(&mut document));
+        assert!(document.active().items()[0] == Item::Image(image));
+        assert!(history.redo(&mut document));
+
+        let bytes = serde_json::to_vec(&document).unwrap();
+        let loaded = Document::read(bytes.as_slice()).unwrap();
+        let Item::Image(saved) = &loaded.active().items()[0] else {
+            panic!("image attendue");
+        };
+        assert_eq!(saved.rotation, 90.0);
+        assert_eq!(saved.size, vec2(140.0, 70.0));
+        assert!(saved.raster == raster);
+        let pixels = image::load_from_memory_with_format(&saved.raster.png, ImageFormat::Png)
+            .unwrap()
+            .into_rgba8();
+        assert_eq!(pixels.as_raw(), &[200, 150, 100, 50, 20, 40, 60, 255]);
+    }
+
+    #[test]
+    fn hits_the_rotated_image_and_clips_at_extreme_zoom() {
+        let ctx = Context::default();
+        let viewport = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0));
+        let mut image = ImageBlock::new(
+            WorldPoint::ZERO,
+            Zoom::default(),
+            vec2(100.0, 100.0),
+            sample(),
+        );
+        image.rotation = 45.0;
+        let mut camera = Camera::default();
+        let _ = ctx.run(RawInput::default(), |ctx| {
+            let painter = Painter::new(ctx.clone(), LayerId::background(), viewport);
+            let shape = image.paint(&painter, &camera, viewport);
+            assert!(shape.contains(viewport.center()));
+            assert!(!shape.contains(viewport.center() + vec2(50.0, 50.0)));
+
+            let top_left = image.corners()[0].clone();
+            camera.center = top_left;
+            for _ in 0..1100 {
+                camera.zoom_at(2.0, viewport.center(), viewport);
+            }
+            let clipped = projected_polygon(&image.corners(), &camera, viewport);
+            assert!(clipped.len() >= 3);
+            assert!(clipped.iter().all(|vertex| viewport.contains(vertex.pos)));
+            assert!(
+                clipped
+                    .iter()
+                    .any(|vertex| vertex.uv.distance(Pos2::ZERO) < 0.001)
+            );
+        });
+    }
+}

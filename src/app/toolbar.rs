@@ -216,6 +216,13 @@ impl NotesGraph {
                         ui.colored_label(ui.visuals().error_fg_color, "Sauvegarde en échec")
                             .on_hover_text(error);
                     }
+                    if let Some(index) = self.selected_image()
+                        && ui
+                            .add_enabled(available, Button::new("Modifier l’image…"))
+                            .clicked()
+                    {
+                        self.open_image_editor(index);
+                    }
                     ui.add(
                         egui::Label::new(
                             RichText::new(format!("{hint}  ·  Espace + glisser  ·  Molette"))

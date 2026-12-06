@@ -1,7 +1,7 @@
 use eframe::egui::{self, Event, Key, Modifiers};
 
 use crate::{
-    board::items::{Item, NoteKind, TextNote},
+    board::items::{ImageBlock, Item, NoteKind, TextNote},
     document::{clipboard, history::EditHistory},
 };
 
@@ -10,6 +10,7 @@ use super::{
     editor::EditorAction,
     file_picker::{FilePicker, PickerMode},
     link_editor::LinkAction,
+    native_clipboard::{PasteFallback, PasteJob, PasteLocation},
     selection::Selection,
     theme::Palette,
 };
@@ -134,7 +135,7 @@ impl NotesGraph {
                 return;
             }
             EditAction::Paste => {
-                ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+                self.start_paste(ctx, PasteFallback::ReadText);
                 return;
             }
         };
@@ -157,6 +158,8 @@ impl NotesGraph {
     }
 
     pub(super) fn handle_clipboard_events(&mut self, ctx: &egui::Context) {
+        let menu_text = std::mem::take(&mut self.menu_text_paste);
+        let image_shortcut = self.paste_keys.take_image_paste();
         let events = ctx.input_mut(|input| {
             input
                 .events
@@ -169,44 +172,112 @@ impl NotesGraph {
             match event {
                 Event::Copy => self.copy_selection(ctx, false),
                 Event::Cut => self.copy_selection(ctx, true),
-                Event::Paste(text) if self.viewport.is_positive() => {
-                    let position = ctx
-                        .pointer_hover_pos()
-                        .filter(|&point| self.viewport.contains(point))
-                        .unwrap_or_else(|| self.viewport.center());
-                    let at = self
-                        .document
-                        .active()
-                        .camera
-                        .to_world(position, self.viewport);
-                    let items =
-                        match clipboard::paste(&text, self.storage.path(), &self.document, &at) {
-                            Ok(Some(items)) => items,
-                            Ok(None) if !text.trim().is_empty() => {
-                                let mut note = TextNote::new(at, text, NoteKind::Text);
-                                note.scale = self.document.active().camera.zoom;
-                                vec![Item::Note(note)]
-                            }
-                            Ok(None) => continue,
-                            Err(error) => {
-                                self.file_error = Some(error);
-                                ctx.request_repaint();
-                                return;
-                            }
-                        };
-                    if !items.is_empty() {
-                        let start = self.document.active().items().len();
-                        let end = start + items.len();
-                        self.edits.append_items(&mut self.document, items);
-                        self.selection.select(start..end);
-                        self.tool = Tool::Select;
-                        self.storage.changed();
-                        ctx.request_repaint();
+                Event::Paste(text) if menu_text || clipboard::is_selection(&text) => {
+                    if let Some(location) = self.paste_location(ctx) {
+                        self.paste_text(ctx, text, location);
                     }
                 }
+                Event::Paste(text) => self.start_paste(ctx, PasteFallback::Text(text)),
                 _ => {}
             }
         }
+        if image_shortcut {
+            self.start_paste(ctx, PasteFallback::None);
+        }
+    }
+
+    fn paste_location(&self, ctx: &egui::Context) -> Option<PasteLocation> {
+        if !self.viewport.is_positive() {
+            return None;
+        }
+        let pointer = ctx
+            .pointer_hover_pos()
+            .filter(|&point| self.viewport.contains(point))
+            .unwrap_or_else(|| self.viewport.center());
+        let camera = &self.document.active().camera;
+        Some(PasteLocation {
+            position: camera.to_world(pointer, self.viewport),
+            scale: camera.zoom,
+            size_limit: self.viewport.size() * 0.75,
+        })
+    }
+
+    fn start_paste(&mut self, ctx: &egui::Context, fallback: PasteFallback) {
+        if self.paste_job.is_none()
+            && let Some(location) = self.paste_location(ctx)
+        {
+            match PasteJob::start(ctx, location, fallback) {
+                Ok(job) => self.paste_job = Some(job),
+                Err(error) => {
+                    self.file_error = Some(error.to_string());
+                    ctx.request_repaint();
+                }
+            }
+        }
+    }
+
+    pub(super) fn poll_paste(&mut self, ctx: &egui::Context) {
+        let Some(result) = self.paste_job.as_ref().and_then(PasteJob::poll) else {
+            return;
+        };
+        let job = self.paste_job.take().expect("collage en cours");
+        if let Ok(Some(image)) = result {
+            let size = image.pixel_size();
+            let fit = (job.location.size_limit / size).min_elem().min(1.0);
+            let image =
+                ImageBlock::new(job.location.position, job.location.scale, size * fit, image);
+            self.insert_pasted_items(ctx, vec![Item::Image(image)]);
+        } else {
+            match job.fallback {
+                PasteFallback::Text(text) => self.paste_text(ctx, text, job.location),
+                PasteFallback::ReadText => {
+                    self.menu_text_paste = true;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+                }
+                PasteFallback::None => {
+                    if let Err(error) = result {
+                        self.file_error = Some(error);
+                        ctx.request_repaint();
+                    }
+                }
+            }
+        }
+    }
+
+    fn paste_text(&mut self, ctx: &egui::Context, text: String, location: PasteLocation) {
+        let items = match clipboard::paste(
+            &text,
+            self.storage.path(),
+            &self.document,
+            &location.position,
+        ) {
+            Ok(Some(items)) => items,
+            Ok(None) if !text.trim().is_empty() => {
+                let mut note = TextNote::new(location.position, text, NoteKind::Text);
+                note.scale = location.scale;
+                vec![Item::Note(note)]
+            }
+            Ok(None) => return,
+            Err(error) => {
+                self.file_error = Some(error);
+                ctx.request_repaint();
+                return;
+            }
+        };
+        self.insert_pasted_items(ctx, items);
+    }
+
+    fn insert_pasted_items(&mut self, ctx: &egui::Context, items: Vec<Item>) {
+        if items.is_empty() {
+            return;
+        }
+        let start = self.document.active().items().len();
+        let end = start + items.len();
+        self.edits.append_items(&mut self.document, items);
+        self.selection.select(start..end);
+        self.tool = Tool::Select;
+        self.storage.changed();
+        ctx.request_repaint();
     }
 
     fn copy_selection(&mut self, ctx: &egui::Context, cut: bool) {

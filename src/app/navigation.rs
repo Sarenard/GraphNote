@@ -266,6 +266,8 @@ impl NotesGraph {
     }
 
     pub(super) fn refresh_canvas(&mut self, ctx: &egui::Context) {
+        self.paste_job = None;
+        self.menu_text_paste = false;
         self.pan = None;
         self.drawing = None;
         self.pen_anchor = None;

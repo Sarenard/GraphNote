@@ -5,11 +5,14 @@ edition = "2024"
 rust-version = "1.88"
 
 [dependencies]
+arboard = { version = "3.7", features = ["wayland-data-control"] }
+base64 = "0.22"
 dirs = "6.0"
 eframe = { version = "0.33.3", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
 egui = { version = "0.33.3", default-features = false, features = ["serde"] }
 fs2 = "0.4.3"
 flate2 = "1.1"
+image = { version = "0.25", default-features = false, features = ["png"] }
 latex-rust = "1.0.2"
 num-bigint = "0.4"
 num-rational = "0.4"

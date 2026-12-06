@@ -9,7 +9,9 @@ use super::{
     canvas::DrawingGesture,
     editor::NoteEditor,
     file_picker::FilePicker,
+    image_editor::ImageEditor,
     link_editor::LinkEditor,
+    native_clipboard::{PasteJob, PasteKeys},
     navigation::{CanvasBrowser, Navigation},
     ocr::Ocr,
     selection::Selection,
@@ -26,12 +28,16 @@ pub struct NotesGraph {
     pub(super) drawing: Option<DrawingGesture>,
     pub(super) pen_anchor: Option<WorldPoint>,
     pub(super) selection: Selection,
+    pub(super) paste_keys: PasteKeys,
+    pub(super) paste_job: Option<PasteJob>,
+    pub(super) menu_text_paste: bool,
     pub(super) ocr_area: Option<Pos2>,
     pub(super) ocr_job: Option<(Ocr, WorldPoint, Zoom)>,
     pub(super) tool: Tool,
     pub(super) ink: Option<Color32>,
     pub(super) brush_width: f32,
     pub(super) editor: Option<NoteEditor>,
+    pub(super) image_editor: Option<ImageEditor>,
     pub(super) link_editor: Option<LinkEditor>,
     pub(super) browser: Option<CanvasBrowser>,
     pub(super) history: Vec<CanvasTarget>,
@@ -60,12 +66,16 @@ impl NotesGraph {
             drawing: None,
             pen_anchor: None,
             selection: Selection::default(),
+            paste_keys: PasteKeys::default(),
+            paste_job: None,
+            menu_text_paste: false,
             ocr_area: None,
             ocr_job: None,
             tool: Tool::Select,
             ink: None,
             brush_width: 2.6,
             editor: None,
+            image_editor: None,
             link_editor: None,
             browser: None,
             history: Vec::new(),
@@ -84,6 +94,10 @@ impl NotesGraph {
 }
 
 impl eframe::App for NotesGraph {
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, input: &mut egui::RawInput) {
+        self.paste_keys.observe(input, self.menu_text_paste);
+    }
+
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_ocr(ctx);
         let (camera, dark) = (self.document.active().camera.clone(), self.document.dark);
@@ -94,6 +108,10 @@ impl eframe::App for NotesGraph {
         }
         if self.controls_available() && !ctx.wants_keyboard_input() {
             self.handle_clipboard_events(ctx);
+            self.poll_paste(ctx);
+        } else {
+            self.paste_keys.take_image_paste();
+            self.menu_text_paste = false;
         }
         self.show_navigation(ctx, palette);
         self.show_status(ctx, palette);
@@ -102,6 +120,7 @@ impl eframe::App for NotesGraph {
             .frame(Frame::NONE)
             .show(ctx, |ui| self.show_canvas(ui, palette));
         self.show_editor(ctx, palette);
+        self.show_image_editor(ctx);
         self.show_waypoint_editor(ctx);
         if self.file_picker.is_none() {
             self.show_link_editor(ctx);
@@ -151,6 +170,7 @@ impl NotesGraph {
 
     pub(super) fn modal_open(&self) -> bool {
         self.editor.is_some()
+            || self.image_editor.is_some()
             || self.link_editor.is_some()
             || self.browser.is_some()
             || self.waypoint_editor.is_some()

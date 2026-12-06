@@ -173,6 +173,7 @@ impl NotesGraph {
                 Some((index, Item::Note(note))) if self.tool != Tool::Link => {
                     self.editor = Some(NoteEditor::edit(index, note));
                 }
+                Some((index, Item::Image(_))) if select_double => self.open_image_editor(index),
                 _ if self.tool == Tool::Link => {
                     self.link_editor = Some(LinkEditor::new(world, camera.zoom))
                 }
