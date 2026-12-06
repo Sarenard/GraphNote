@@ -6,7 +6,7 @@ use eframe::egui::{
 use crate::{
     canvas::Camera,
     editor::{EditorAction, NoteEditor},
-    items::{ACCENT, Item, NoteKind, TextNote, paint_ink},
+    items::{ACCENT, Drawing, Item, NoteKind, TextNote},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -15,6 +15,7 @@ enum Tool {
     Text,
     Latex,
     Pen,
+    Arrow,
 }
 
 impl Tool {
@@ -22,6 +23,7 @@ impl Tool {
         match self {
             Self::Select => "Double-cliquez sur une note pour la modifier",
             Self::Latex => "Cliquez sur le tableau pour ajouter une formule",
+            Self::Arrow => "Glissez du départ vers la pointe de la flèche",
             Self::Pen => "Glissez pour dessiner à main levée",
             Self::Text => "Cliquez sur le tableau pour écrire",
         }
@@ -29,7 +31,7 @@ impl Tool {
 
     fn note_kind(self) -> Option<NoteKind> {
         match self {
-            Self::Select | Self::Pen => None,
+            Self::Select | Self::Pen | Self::Arrow => None,
             Self::Text => Some(NoteKind::Text),
             Self::Latex => Some(NoteKind::Latex),
         }
@@ -77,7 +79,7 @@ pub struct NotesGraph {
     pan: Option<(PointerButton, Pos2)>,
     viewport: Rect,
     items: Vec<Item>,
-    ink: Option<Vec<Pos2>>,
+    drawing: Option<Drawing>,
     tool: Tool,
     editor: Option<NoteEditor>,
 }
@@ -90,7 +92,7 @@ impl Default for NotesGraph {
             pan: None,
             viewport: Rect::NOTHING,
             items: Vec::new(),
-            ink: None,
+            drawing: None,
             tool: Tool::Select,
             editor: None,
         }
@@ -129,6 +131,7 @@ impl NotesGraph {
                         (Tool::Text, "Texte"),
                         (Tool::Latex, "LaTeX"),
                         (Tool::Pen, "Stylo"),
+                        (Tool::Arrow, "Flèche"),
                     ] {
                         let selected = self.tool == tool;
                         let mut button = Button::new(label)
@@ -204,10 +207,11 @@ impl NotesGraph {
     fn show_canvas(&mut self, ui: &mut Ui, palette: Palette) {
         let (response, painter) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
         self.viewport = response.rect;
-        let navigating =
-            self.editor.is_none() && self.ink.is_none() && self.handle_navigation(ui, &response);
-        if !navigating && self.editor.is_none() && self.tool == Tool::Pen {
-            self.handle_ink(ui, &response);
+        let navigating = self.editor.is_none()
+            && self.drawing.is_none()
+            && self.handle_navigation(ui, &response);
+        if !navigating && self.editor.is_none() && matches!(self.tool, Tool::Pen | Tool::Arrow) {
+            self.handle_drawing(ui, &response);
         }
         self.camera
             .paint_grid(&painter, self.viewport, palette.canvas, palette.dots);
@@ -222,16 +226,16 @@ impl NotesGraph {
                         hit = Some(index);
                     }
                 }
-                Item::Ink(points) => {
-                    paint_ink(points, &painter, self.camera, self.viewport, palette.ink)
+                Item::Drawing(drawing) => {
+                    drawing.paint(&painter, self.camera, self.viewport, palette.ink);
                 }
             }
         }
-        if let Some(points) = &self.ink {
-            paint_ink(points, &painter, self.camera, self.viewport, palette.ink);
+        if let Some(drawing) = &self.drawing {
+            drawing.paint(&painter, self.camera, self.viewport, palette.ink);
         }
 
-        if self.items.is_empty() && self.ink.is_none() {
+        if self.items.is_empty() && self.drawing.is_none() {
             let middle = self.viewport.center();
             painter.text(
                 middle - Vec2::new(0.0, 15.0),
@@ -315,11 +319,11 @@ impl NotesGraph {
         }
     }
 
-    fn handle_ink(&mut self, ui: &Ui, response: &egui::Response) {
+    fn handle_drawing(&mut self, ui: &Ui, response: &egui::Response) {
         response.clone().on_hover_cursor(CursorIcon::Crosshair);
         ui.input(|input| {
             if !input.focused || input.key_pressed(Key::Escape) {
-                self.ink = None;
+                self.drawing = None;
                 return;
             }
 
@@ -331,37 +335,40 @@ impl NotesGraph {
                         pressed: true,
                         ..
                     } if response.contains_pointer() && self.viewport.contains(pos) => {
-                        self.ink = Some(vec![self.camera.to_world(pos, self.viewport)]);
+                        let point = self.camera.to_world(pos, self.viewport);
+                        self.drawing = Some(if self.tool == Tool::Arrow {
+                            Drawing::Arrow {
+                                start: point,
+                                end: point,
+                            }
+                        } else {
+                            Drawing::Freehand(vec![point])
+                        });
                     }
-                    Event::PointerMoved(pos) if self.ink.is_some() => {
-                        self.extend_ink(pos);
+                    Event::PointerMoved(pos) => {
+                        if let Some(drawing) = &mut self.drawing {
+                            drawing
+                                .extend(self.camera.to_world(pos, self.viewport), self.camera.zoom);
+                        }
                     }
                     Event::PointerButton {
                         pos,
                         button: PointerButton::Primary,
                         pressed: false,
                         ..
-                    } if self.ink.is_some() => {
-                        self.extend_ink(pos);
-                        if let Some(points) = self.ink.take() {
-                            self.items.push(Item::Ink(points));
+                    } => {
+                        if let Some(mut drawing) = self.drawing.take() {
+                            drawing
+                                .extend(self.camera.to_world(pos, self.viewport), self.camera.zoom);
+                            if drawing.is_visible(self.camera.zoom) {
+                                self.items.push(Item::Drawing(drawing));
+                            }
                         }
                     }
                     _ => {}
                 }
             }
         });
-    }
-
-    fn extend_ink(&mut self, screen: Pos2) {
-        let world = self.camera.to_world(screen, self.viewport);
-        if let Some(points) = &mut self.ink
-            && points
-                .last()
-                .is_none_or(|last| last.distance(world) * self.camera.zoom >= 0.75)
-        {
-            points.push(world);
-        }
     }
 
     fn handle_navigation(&mut self, ui: &Ui, response: &egui::Response) -> bool {
