@@ -1,6 +1,6 @@
 use eframe::egui::{Color32, FontId, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2};
 
-use crate::{app::Palette, canvas::Camera, formula::Formula};
+use crate::{app::Palette, canvas::Camera, formula::Formula, links::LinkBlock};
 
 #[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 pub enum NoteKind {
@@ -108,6 +108,7 @@ pub const ACCENT: Color32 = Color32::from_rgb(79, 156, 133);
 pub enum Item {
     Note(TextNote),
     Drawing(Drawing),
+    Link(LinkBlock),
 }
 
 impl Item {
@@ -123,6 +124,15 @@ impl Item {
                 !points.is_empty() && points.iter().all(finite)
             }
             Self::Drawing(Drawing::Arrow { start, end }) => finite(start) && finite(end),
+            Self::Link(link) => {
+                finite(&link.position)
+                    && !link.label.trim().is_empty()
+                    && link
+                        .target
+                        .file
+                        .as_ref()
+                        .is_none_or(|path| path.is_absolute())
+            }
         }
     }
 
@@ -139,12 +149,17 @@ impl Item {
                 shape: ShapeHit::Card,
             },
             Self::Drawing(drawing) => drawing.paint(painter, camera, viewport, palette.ink),
+            Self::Link(link) => ItemGeometry {
+                bounds: link.paint(painter, camera, viewport, palette),
+                shape: ShapeHit::Card,
+            },
         }
     }
 
     pub fn translate(&mut self, delta: Vec2) {
         match self {
             Self::Note(note) => note.position += delta,
+            Self::Link(link) => link.position += delta,
             Self::Drawing(Drawing::Freehand(points)) => {
                 for point in points {
                     *point += delta;

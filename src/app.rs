@@ -7,10 +7,12 @@ use eframe::egui::{
 
 use crate::{
     canvas::Camera,
+    document::{CanvasId, Document, ROOT},
     editor::{EditorAction, NoteEditor},
     items::{ACCENT, Drawing, Item, NoteKind, TextNote},
+    links::{CanvasTarget, LinkAction, LinkBlock, LinkDestination, LinkEditor, show_choices},
     selection::{Selection, hit_test},
-    storage::{Board, EXTENSION, Storage},
+    storage::{EXTENSION, Storage},
     waypoints::{self, WaypointAction, WaypointEditor},
 };
 
@@ -21,6 +23,7 @@ enum Tool {
     Latex,
     Pen,
     Arrow,
+    Link,
 }
 
 impl Tool {
@@ -31,12 +34,13 @@ impl Tool {
             Self::Arrow => "Glissez du départ vers la pointe de la flèche",
             Self::Pen => "Glissez pour dessiner à main levée",
             Self::Text => "Cliquez sur le tableau pour écrire",
+            Self::Link => "Cliquez pour créer ou modifier un lien",
         }
     }
 
     fn note_kind(self) -> Option<NoteKind> {
         match self {
-            Self::Select | Self::Pen | Self::Arrow => None,
+            Self::Select | Self::Pen | Self::Arrow | Self::Link => None,
             Self::Text => Some(NoteKind::Text),
             Self::Latex => Some(NoteKind::Latex),
         }
@@ -107,8 +111,20 @@ impl Palette {
     }
 }
 
+enum Navigation {
+    Back,
+    Open(CanvasTarget),
+}
+
+#[derive(Default)]
+struct CanvasBrowser {
+    query: String,
+    selected: Option<CanvasId>,
+    autofocus: bool,
+}
+
 pub struct NotesGraph {
-    board: Board,
+    document: Document,
     storage: Storage,
     pan: Option<(PointerButton, Pos2)>,
     viewport: Rect,
@@ -116,6 +132,10 @@ pub struct NotesGraph {
     selection: Selection,
     tool: Tool,
     editor: Option<NoteEditor>,
+    link_editor: Option<LinkEditor>,
+    browser: Option<CanvasBrowser>,
+    history: Vec<CanvasTarget>,
+    navigation: Option<Navigation>,
     waypoints_visible: bool,
     waypoint_editor: Option<WaypointEditor>,
     file_error: Option<String>,
@@ -124,14 +144,14 @@ pub struct NotesGraph {
 }
 
 impl NotesGraph {
-    pub fn new(cc: &eframe::CreationContext<'_>, storage: Storage, board: Board) -> Self {
-        cc.egui_ctx.set_theme(if board.dark {
+    pub fn new(cc: &eframe::CreationContext<'_>, storage: Storage, document: Document) -> Self {
+        cc.egui_ctx.set_theme(if document.dark {
             Theme::Dark
         } else {
             Theme::Light
         });
         let app = Self {
-            board,
+            document,
             storage,
             pan: None,
             viewport: Rect::NOTHING,
@@ -139,6 +159,10 @@ impl NotesGraph {
             selection: Selection::default(),
             tool: Tool::Select,
             editor: None,
+            link_editor: None,
+            browser: None,
+            history: Vec::new(),
+            navigation: None,
             waypoints_visible: true,
             waypoint_editor: None,
             file_error: None,
@@ -152,9 +176,10 @@ impl NotesGraph {
 
 impl eframe::App for NotesGraph {
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
-        let (camera, dark) = (self.board.camera, self.board.dark);
+        let (camera, dark) = (self.document.active().camera, self.document.dark);
         let palette = Palette::new(dark);
         let file_action = self.show_toolbar(ctx, palette);
+        self.show_navigation(ctx, palette);
         self.show_status(ctx, palette);
         self.show_waypoints(ctx, palette);
         egui::CentralPanel::default()
@@ -162,23 +187,30 @@ impl eframe::App for NotesGraph {
             .show(ctx, |ui| self.show_canvas(ui, palette));
         self.show_editor(ctx, palette);
         self.show_waypoint_editor(ctx);
-        if self.board.camera != camera || self.board.dark != dark {
+        self.show_link_editor(ctx, frame);
+        self.show_canvas_browser(ctx);
+        if self.document.active().camera != camera || self.document.dark != dark {
             self.storage.changed();
         }
-        if let Some(action) = file_action {
-            if let Err(error) = self.handle_file_action(ctx, frame, action) {
-                self.file_error = Some(error.to_string());
-            }
+        let result = if let Some(action) = file_action {
+            self.handle_file_action(ctx, frame, action)
+        } else if let Some(navigation) = self.navigation.take() {
+            self.navigate(ctx, navigation)
+        } else {
+            Ok(())
+        };
+        if let Err(error) = result {
+            self.file_error = Some(error.to_string());
             ctx.request_repaint();
         }
-        self.storage.autosave(ctx, &self.board);
+        self.storage.autosave(ctx, &self.document);
         self.show_file_error(ctx);
         self.handle_close(ctx);
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         if !self.discard_changes
-            && !self.storage.flush(&self.board)
+            && !self.storage.flush(&self.document)
             && let Some(error) = &self.storage.error
         {
             eprintln!("{error}");
@@ -225,6 +257,7 @@ impl NotesGraph {
                         (Tool::Latex, "LaTeX"),
                         (Tool::Pen, "Stylo"),
                         (Tool::Arrow, "Flèche"),
+                        (Tool::Link, "Lien"),
                     ] {
                         let selected = self.tool == tool;
                         let mut button = Button::new(label)
@@ -242,14 +275,14 @@ impl NotesGraph {
                         }
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let label = if self.board.dark {
+                        let label = if self.document.dark {
                             "Mode clair"
                         } else {
                             "Mode sombre"
                         };
                         if ui.button(label).clicked() {
-                            self.board.dark = !self.board.dark;
-                            ctx.set_theme(if self.board.dark {
+                            self.document.dark = !self.document.dark;
+                            ctx.set_theme(if self.document.dark {
                                 Theme::Dark
                             } else {
                                 Theme::Light
@@ -286,6 +319,109 @@ impl NotesGraph {
         action
     }
 
+    fn show_navigation(&mut self, ctx: &egui::Context, palette: Palette) {
+        let available = !self.modal_open()
+            && self.drawing.is_none()
+            && self.pan.is_none()
+            && !self.selection.is_dragging();
+        egui::TopBottomPanel::top("tableaux")
+            .frame(chrome(palette, Margin::symmetric(16, 5)))
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    let back = ui
+                        .add_enabled(available && !self.history.is_empty(), Button::new("Retour"));
+                    if back.on_hover_text("Revenir au tableau précédent").clicked()
+                        || (available
+                            && !self.history.is_empty()
+                            && ctx.input_mut(|input| {
+                                input.consume_key(Modifiers::ALT, Key::ArrowLeft)
+                            }))
+                    {
+                        self.navigation = Some(Navigation::Back);
+                    }
+                    if ui
+                        .add_enabled(available, Button::new("Tableaux…"))
+                        .clicked()
+                    {
+                        self.browser = Some(CanvasBrowser {
+                            query: String::new(),
+                            selected: Some(self.document.active_id()),
+                            autofocus: true,
+                        });
+                    }
+                    ui.separator();
+                    let trail = self.document.ancestry();
+                    let width = (ui.available_width() - 70.0) / trail.len().min(3) as f32;
+                    for (index, &(id, name)) in trail.iter().enumerate() {
+                        if index > 0 && index < trail.len().saturating_sub(2) {
+                            if index == 1 {
+                                ui.label(RichText::new(" / …").color(palette.muted));
+                            }
+                            continue;
+                        }
+                        if index > 0 {
+                            ui.label(RichText::new("/").color(palette.muted));
+                        }
+                        let active = id == self.document.active_id();
+                        let response = ui
+                            .scope(|ui| {
+                                ui.set_max_width(width.clamp(80.0, 210.0));
+                                if active {
+                                    ui.add(
+                                        egui::Label::new(RichText::new(name).strong()).truncate(),
+                                    )
+                                } else {
+                                    ui.add_enabled(available, Button::new(name).truncate())
+                                }
+                            })
+                            .inner;
+                        if response.on_hover_text(name).clicked() {
+                            self.navigation = Some(Navigation::Open(CanvasTarget::local(id)));
+                        }
+                    }
+                });
+            });
+    }
+
+    fn show_canvas_browser(&mut self, ctx: &egui::Context) {
+        let Some(browser) = &mut self.browser else {
+            return;
+        };
+        let choices = self.document.choices();
+        let confirm = ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Enter));
+        let dialog = egui::Modal::new(egui::Id::new("canvas_browser")).show(ctx, |ui| {
+            ui.set_width(460.0);
+            ui.heading("Tableaux de ce fichier");
+            ui.add_space(8.0);
+            let result = show_choices(
+                ui,
+                &mut browser.query,
+                &choices,
+                browser.selected,
+                std::mem::take(&mut browser.autofocus),
+            );
+            if let Some(id) = result.selected {
+                browser.selected = Some(id);
+            }
+            ui.add_space(8.0);
+            let destination = result.selected.or(result.only_match);
+            let open = ui
+                .add_enabled(destination.is_some(), Button::new("Ouvrir"))
+                .clicked();
+            if open || confirm {
+                destination
+            } else {
+                result.opened
+            }
+        });
+        if let Some(id) = dialog.inner {
+            self.navigation = Some(Navigation::Open(CanvasTarget::local(id)));
+            self.browser = None;
+        } else if dialog.should_close() {
+            self.browser = None;
+        }
+    }
+
     fn show_status(&mut self, ctx: &egui::Context, palette: Palette) {
         egui::TopBottomPanel::bottom("status")
             .frame(chrome(palette, Margin::symmetric(16, 6)))
@@ -306,15 +442,18 @@ impl NotesGraph {
                             .on_hover_text("Recentrer le tableau et rétablir le zoom")
                             .clicked()
                         {
-                            self.board.camera = Camera::default();
+                            self.document.active_mut().camera = Camera::default();
                         }
                         if ui.button("+").on_hover_text("Zoom avant").clicked() {
                             self.zoom_at_center(1.25);
                         }
                         ui.label(
-                            RichText::new(format!("{:.0} %", self.board.camera.zoom * 100.0))
-                                .monospace()
-                                .color(palette.ink),
+                            RichText::new(format!(
+                                "{:.0} %",
+                                self.document.active().camera.zoom * 100.0
+                            ))
+                            .monospace()
+                            .color(palette.ink),
                         );
                         if ui.button("−").on_hover_text("Zoom arrière").clicked() {
                             self.zoom_at_center(0.8);
@@ -338,20 +477,28 @@ impl NotesGraph {
             .width_range(190.0..=340.0)
             .frame(chrome(palette, Margin::same(13)))
             .show(ctx, |ui| {
-                waypoints::show_list(ui, &self.board.waypoints, self.board.camera, palette)
+                waypoints::show_list(
+                    ui,
+                    &self.document.active().waypoints,
+                    self.document.active().camera,
+                    palette,
+                )
             })
             .inner;
         match action {
             Some(WaypointAction::Add) => {
-                self.waypoint_editor =
-                    Some(WaypointEditor::new(None, String::new(), self.board.camera));
+                self.waypoint_editor = Some(WaypointEditor::new(
+                    None,
+                    String::new(),
+                    self.document.active().camera,
+                ));
             }
             Some(WaypointAction::Go(index)) => {
-                self.board.camera = self.board.waypoints[index].camera;
+                self.document.active_mut().camera = self.document.active().waypoints[index].camera;
                 self.selection.clear();
             }
             Some(WaypointAction::Rename(index)) => {
-                let waypoint = &self.board.waypoints[index];
+                let waypoint = &self.document.active().waypoints[index];
                 self.waypoint_editor = Some(WaypointEditor::new(
                     Some(index),
                     waypoint.name.clone(),
@@ -359,7 +506,7 @@ impl NotesGraph {
                 ));
             }
             Some(WaypointAction::Remove(index)) => {
-                self.board.waypoints.remove(index);
+                self.document.active_mut().waypoints.remove(index);
                 self.storage.changed();
                 ctx.request_repaint();
             }
@@ -385,9 +532,9 @@ impl NotesGraph {
                 } = editor;
                 waypoint.name = waypoint.name.trim().to_owned();
                 if let Some(index) = index {
-                    self.board.waypoints[index] = waypoint;
+                    self.document.active_mut().waypoints[index] = waypoint;
                 } else {
-                    self.board.waypoints.push(waypoint);
+                    self.document.active_mut().waypoints.push(waypoint);
                 }
                 self.storage.changed();
                 ctx.request_repaint();
@@ -397,9 +544,11 @@ impl NotesGraph {
 
     fn zoom_at_center(&mut self, factor: f32) {
         if self.viewport.is_positive() {
-            self.board
-                .camera
-                .zoom_at(factor, self.viewport.center(), self.viewport);
+            self.document.active_mut().camera.zoom_at(
+                factor,
+                self.viewport.center(),
+                self.viewport,
+            );
         }
     }
 
@@ -414,27 +563,32 @@ impl NotesGraph {
         if !navigating && !modal_open && matches!(self.tool, Tool::Pen | Tool::Arrow) {
             self.handle_drawing(ui, &response);
         }
+        let camera = self.document.active().camera;
         let selecting = !navigating && !modal_open && self.tool == Tool::Select;
         let selection_count = self.selection.len();
         if selecting
             && self
                 .selection
-                .translate(ui, self.board.camera, &mut self.board.items)
+                .translate(ui, camera, &mut self.document.active_mut().items)
         {
             self.storage.changed();
         }
-        self.board
-            .camera
-            .paint_grid(&painter, self.viewport, palette.canvas, palette.dots);
+        camera.paint_grid(&painter, self.viewport, palette.canvas, palette.dots);
 
         let geometry: Vec<_> = self
-            .board
+            .document
+            .active_mut()
             .items
             .iter_mut()
-            .map(|item| item.paint(&painter, self.board.camera, self.viewport, palette))
+            .map(|item| item.paint(&painter, camera, self.viewport, palette))
             .collect();
         if let Some(drawing) = &self.drawing {
-            drawing.paint(&painter, self.board.camera, self.viewport, palette.ink);
+            drawing.paint(
+                &painter,
+                self.document.active().camera,
+                self.viewport,
+                palette.ink,
+            );
         }
         if selecting {
             self.selection.update(ui, &response, &geometry);
@@ -444,7 +598,7 @@ impl NotesGraph {
         }
         self.selection.paint(&painter, &geometry);
 
-        if self.board.items.is_empty() && self.drawing.is_none() {
+        if self.document.active().items.is_empty() && self.drawing.is_none() {
             let middle = self.viewport.center();
             painter.text(
                 middle - Vec2::new(0.0, 15.0),
@@ -462,28 +616,122 @@ impl NotesGraph {
             );
         }
 
-        if !navigating && !modal_open {
-            let kind = self.tool.note_kind();
-            if kind.is_some() {
-                response.clone().on_hover_cursor(CursorIcon::Crosshair);
-            }
-            if (kind.is_some() && response.clicked())
-                || (self.tool == Tool::Select && response.double_clicked())
-            {
-                let pointer = response.interact_pointer_pos();
-                if let Some(index) = pointer.and_then(|position| hit_test(&geometry, position))
-                    && let Item::Note(note) = &self.board.items[index]
-                {
+        if navigating || modal_open {
+            return;
+        }
+        let kind = self.tool.note_kind();
+        if kind.is_some() || self.tool == Tool::Link {
+            response.clone().on_hover_cursor(CursorIcon::Crosshair);
+        }
+        if self.tool == Tool::Select
+            && let Some(position) = response.hover_pos()
+            && hit_test(&geometry, position)
+                .is_some_and(|index| matches!(&self.document.active().items[index], Item::Link(_)))
+        {
+            response
+                .clone()
+                .on_hover_cursor(CursorIcon::PointingHand)
+                .on_hover_text("Double-cliquez pour ouvrir le tableau");
+        }
+
+        let use_tool = (kind.is_some() || self.tool == Tool::Link) && response.clicked();
+        let select_double = self.tool == Tool::Select && response.double_clicked();
+        if (use_tool || select_double)
+            && let Some(position) = response.interact_pointer_pos()
+        {
+            let hit = hit_test(&geometry, position);
+            let world = camera.to_world(position, self.viewport);
+            match hit.map(|index| (index, &self.document.active().items[index])) {
+                Some((index, Item::Link(link))) if self.tool == Tool::Link => {
+                    let mut editor = LinkEditor::edit(index, link);
+                    if let Some(path) = &link.target.file {
+                        match Storage::read_file(path) {
+                            Ok(document) => {
+                                editor.use_external(path.clone(), &document, Some(link.target.id))
+                            }
+                            Err(error) => editor.error = Some(error.to_string()),
+                        }
+                    }
+                    self.link_editor = Some(editor);
+                }
+                Some((_, Item::Link(link))) if select_double => {
+                    self.navigation = Some(Navigation::Open(link.target.clone()));
+                }
+                Some((index, Item::Note(note))) if self.tool != Tool::Link => {
                     self.editor = Some(NoteEditor::new(
                         Some(index),
                         note.position,
                         note.source.clone(),
                         note.kind,
                     ));
-                } else if let (Some(kind), Some(position)) = (kind, pointer) {
-                    let world = self.board.camera.to_world(position, self.viewport);
-                    self.editor = Some(NoteEditor::new(None, world, String::new(), kind));
                 }
+                _ if self.tool == Tool::Link => self.link_editor = Some(LinkEditor::new(world)),
+                _ => {
+                    if let Some(kind) = kind {
+                        self.editor = Some(NoteEditor::new(None, world, String::new(), kind));
+                    }
+                }
+            }
+        }
+    }
+
+    fn show_link_editor(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
+        let Some(editor) = &mut self.link_editor else {
+            return;
+        };
+        match editor.show(ctx, &self.document) {
+            LinkAction::Pending => {}
+            LinkAction::Cancel => self.link_editor = None,
+            LinkAction::Browse => {
+                let Some(path) = self
+                    .file_dialog(frame, "Choisir un fichier de tableau")
+                    .pick_file()
+                else {
+                    return;
+                };
+                let opened = Storage::canonical_path(&path).and_then(|path| {
+                    let catalog = if path == self.storage.path() {
+                        None
+                    } else {
+                        Some(Storage::read_file(&path)?)
+                    };
+                    Ok((path, catalog))
+                });
+                if let Some(editor) = &mut self.link_editor {
+                    match opened {
+                        Ok((path, Some(document))) => editor.use_external(path, &document, None),
+                        Ok((_, None)) => editor.use_local(None),
+                        Err(error) => editor.error = Some(error.to_string()),
+                    }
+                }
+                ctx.request_repaint();
+            }
+            LinkAction::Save(destination, label) => {
+                let target = match destination {
+                    LinkDestination::Existing(target) => target,
+                    LinkDestination::New(name) => match self.document.add_child(name) {
+                        Ok(id) => CanvasTarget::local(id),
+                        Err(error) => {
+                            editor.error = Some(error.to_string());
+                            ctx.request_repaint();
+                            return;
+                        }
+                    },
+                };
+                let link = Item::Link(LinkBlock {
+                    position: editor.position,
+                    label,
+                    target,
+                });
+                let items = &mut self.document.active_mut().items;
+                if let Some(index) = editor.index {
+                    items[index] = link;
+                } else {
+                    items.push(link);
+                }
+                self.link_editor = None;
+                self.storage.changed();
+                ctx.request_repaint();
             }
         }
     }
@@ -519,9 +767,9 @@ impl NotesGraph {
                     return;
                 }
                 if let Some(index) = editor.index {
-                    self.board.items[index] = Item::Note(note);
+                    self.document.active_mut().items[index] = Item::Note(note);
                 } else {
-                    self.board.items.push(Item::Note(note));
+                    self.document.active_mut().items.push(Item::Note(note));
                 }
                 self.editor = None;
                 self.storage.changed();
@@ -532,6 +780,7 @@ impl NotesGraph {
 
     fn handle_drawing(&mut self, ui: &Ui, response: &egui::Response) {
         response.clone().on_hover_cursor(CursorIcon::Crosshair);
+        let camera = self.document.active().camera;
         ui.input(|input| {
             if !input.focused || input.key_pressed(Key::Escape) {
                 self.drawing = None;
@@ -546,7 +795,7 @@ impl NotesGraph {
                         pressed: true,
                         ..
                     } if response.contains_pointer() && self.viewport.contains(pos) => {
-                        let point = self.board.camera.to_world(pos, self.viewport);
+                        let point = camera.to_world(pos, self.viewport);
                         self.drawing = Some(if self.tool == Tool::Arrow {
                             Drawing::Arrow {
                                 start: point,
@@ -558,10 +807,7 @@ impl NotesGraph {
                     }
                     Event::PointerMoved(pos) => {
                         if let Some(drawing) = &mut self.drawing {
-                            drawing.extend(
-                                self.board.camera.to_world(pos, self.viewport),
-                                self.board.camera.zoom,
-                            );
+                            drawing.extend(camera.to_world(pos, self.viewport), camera.zoom);
                         }
                     }
                     Event::PointerButton {
@@ -571,12 +817,12 @@ impl NotesGraph {
                         ..
                     } => {
                         if let Some(mut drawing) = self.drawing.take() {
-                            drawing.extend(
-                                self.board.camera.to_world(pos, self.viewport),
-                                self.board.camera.zoom,
-                            );
-                            if drawing.is_visible(self.board.camera.zoom) {
-                                self.board.items.push(Item::Drawing(drawing));
+                            drawing.extend(camera.to_world(pos, self.viewport), camera.zoom);
+                            if drawing.is_visible(camera.zoom) {
+                                self.document
+                                    .active_mut()
+                                    .items
+                                    .push(Item::Drawing(drawing));
                                 self.storage.changed();
                             }
                         }
@@ -589,6 +835,8 @@ impl NotesGraph {
 
     fn modal_open(&self) -> bool {
         self.editor.is_some()
+            || self.link_editor.is_some()
+            || self.browser.is_some()
             || self.waypoint_editor.is_some()
             || self.file_error.is_some()
             || self.close_warning
@@ -601,7 +849,24 @@ impl NotesGraph {
             .file_stem()
             .unwrap_or_default()
             .to_string_lossy();
-        ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!("{name} — NotesGraph")));
+        let title = if self.document.active_id() == ROOT {
+            format!("{name} — NotesGraph")
+        } else {
+            format!("{} · {name} — NotesGraph", self.document.active().name)
+        };
+        ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
+    }
+
+    fn file_dialog(&self, frame: &eframe::Frame, title: &str) -> rfd::FileDialog {
+        let dialog = rfd::FileDialog::new()
+            .set_parent(frame)
+            .set_title(title)
+            .add_filter("Tableau NotesGraph", &[EXTENSION]);
+        if let Some(folder) = self.storage.path().parent() {
+            dialog.set_directory(folder)
+        } else {
+            dialog
+        }
     }
 
     fn handle_file_action(
@@ -615,15 +880,7 @@ impl NotesGraph {
             return self.flush_current();
         }
 
-        let dialog = rfd::FileDialog::new()
-            .set_parent(frame)
-            .set_title(action.label())
-            .add_filter("Tableau NotesGraph", &[EXTENSION]);
-        let dialog = if let Some(folder) = self.storage.path().parent() {
-            dialog.set_directory(folder)
-        } else {
-            dialog
-        };
+        let dialog = self.file_dialog(frame, action.label());
 
         match action {
             FileAction::Open => {
@@ -632,9 +889,9 @@ impl NotesGraph {
                 };
                 let path = Storage::canonical_path(&path)?;
                 if path != self.storage.path() {
-                    let (storage, board) = Storage::open_file(path)?;
+                    let (storage, document) = Storage::open_file(path)?;
                     self.flush_current()?;
-                    self.switch_board(ctx, storage, board);
+                    self.change_file(ctx, storage, document);
                 }
             }
             FileAction::New => {
@@ -649,9 +906,9 @@ impl NotesGraph {
                     return Err(io::Error::other("Choisissez un nouveau nom de fichier."));
                 }
                 self.flush_current()?;
-                let board = Board::default();
-                let storage = Storage::save_as(path, &board, false)?;
-                self.switch_board(ctx, storage, board);
+                let document = Document::default();
+                let storage = Storage::save_as(path, &document, false)?;
+                self.change_file(ctx, storage, document);
             }
             FileAction::SaveAs => {
                 let Some(path) = dialog.set_file_name("Copie.notesgraph").save_file() else {
@@ -662,7 +919,13 @@ impl NotesGraph {
                     self.storage.changed();
                     self.flush_current()?;
                 } else {
-                    self.storage = Storage::save_as(path, &self.board, replace)?;
+                    let storage = Storage::save_as(path, &self.document, replace)?;
+                    for location in &mut self.history {
+                        if location.file.as_deref() == Some(self.storage.path()) {
+                            location.file = Some(storage.path().to_path_buf());
+                        }
+                    }
+                    self.storage = storage;
                     self.update_title(ctx);
                 }
             }
@@ -672,7 +935,7 @@ impl NotesGraph {
     }
 
     fn flush_current(&mut self) -> io::Result<()> {
-        if self.storage.flush(&self.board) {
+        if self.storage.flush(&self.document) {
             Ok(())
         } else {
             Err(io::Error::other(
@@ -681,19 +944,75 @@ impl NotesGraph {
         }
     }
 
-    fn switch_board(&mut self, ctx: &egui::Context, storage: Storage, board: Board) {
+    fn current_location(&self) -> CanvasTarget {
+        CanvasTarget {
+            id: self.document.active_id(),
+            file: Some(self.storage.path().to_owned()),
+        }
+    }
+
+    fn navigate(&mut self, ctx: &egui::Context, action: Navigation) -> io::Result<()> {
+        let previous = self.current_location();
+        let (target, back) = match action {
+            Navigation::Open(target) => (target, false),
+            Navigation::Back => {
+                let Some(target) = self.history.last() else {
+                    return Ok(());
+                };
+                (target.clone(), true)
+            }
+        };
+        if let Some(path) = target
+            .file
+            .as_deref()
+            .map(Storage::canonical_path)
+            .transpose()?
+            && path != self.storage.path()
+        {
+            let (storage, mut document) = Storage::open_file(path)?;
+            document.activate(target.id)?;
+            self.flush_current()?;
+            self.storage = storage;
+            self.document = document;
+        } else if target.id != previous.id {
+            self.document.activate(target.id)?;
+        } else {
+            if back {
+                self.history.pop();
+            }
+            return Ok(());
+        }
+        if back {
+            self.history.pop();
+        } else {
+            self.history.push(previous);
+        }
+        self.storage.changed();
+        self.refresh_canvas(ctx);
+        Ok(())
+    }
+
+    fn change_file(&mut self, ctx: &egui::Context, storage: Storage, document: Document) {
+        if self.storage.path().is_file() {
+            self.history.push(self.current_location());
+        }
         self.storage = storage;
-        self.board = board;
+        self.document = document;
+        self.refresh_canvas(ctx);
+    }
+
+    fn refresh_canvas(&mut self, ctx: &egui::Context) {
         self.pan = None;
         self.drawing = None;
         self.selection.clear();
         self.tool = Tool::Select;
-        ctx.set_theme(if self.board.dark {
+        ctx.set_theme(if self.document.dark {
             Theme::Dark
         } else {
             Theme::Light
         });
         self.update_title(ctx);
+        ctx.request_repaint();
     }
 
     fn show_file_error(&mut self, ctx: &egui::Context) {
@@ -715,7 +1034,7 @@ impl NotesGraph {
     fn handle_close(&mut self, ctx: &egui::Context) {
         if !self.discard_changes
             && ctx.input(|input| input.viewport().close_requested())
-            && !self.storage.flush(&self.board)
+            && !self.storage.flush(&self.document)
         {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.close_warning = true;
@@ -758,7 +1077,7 @@ impl NotesGraph {
             let pointer = &input.pointer;
             if let Some((button, previous)) = self.pan {
                 if let Some(position) = pointer.interact_pos() {
-                    self.board.camera.pan(position - previous);
+                    self.document.active_mut().camera.pan(position - previous);
                     self.pan = Some((button, position));
                 }
                 if !pointer.button_down(button) || !input.focused {
@@ -790,7 +1109,10 @@ impl NotesGraph {
                     (input.raw_scroll_delta.y * 0.002).exp()
                 };
                 if factor != 1.0 {
-                    self.board.camera.zoom_at(factor, position, response.rect);
+                    self.document
+                        .active_mut()
+                        .camera
+                        .zoom_at(factor, position, response.rect);
                 }
             }
         });

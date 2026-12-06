@@ -20,10 +20,20 @@ Avec Rust 1.88 ou plus récent, lancez `cargo run --locked` depuis le dépôt. S
 | Ajouter ou retirer un objet de la sélection | Maj + clic. **Suppr** efface la sélection |
 | Retrouver un endroit | **Repères** → **+ Ajouter** enregistre la vue et le zoom. Cliquer sur le nom pour y revenir |
 
+## Relier des tableaux
+
+1. Choisissez **Lien** et cliquez à l’emplacement du bloc.
+2. Choisissez **Nouveau sous-tableau** pour créer un enfant du tableau actuel, **Dans ce fichier** pour relier un tableau existant, ou **Autre fichier** pour ouvrir un sélecteur de fichier. La liste affiche le chemin de chaque tableau dans la hiérarchie. Vous pouvez la filtrer par nom.
+3. Validez. Avec **Sélection**, double-cliquez sur le bloc pour rejoindre la destination. Avec **Lien**, cliquez sur le bloc pour modifier son libellé ou sa destination.
+
+Utilisez **Retour** ou Alt + Flèche gauche pour revenir au tableau précédent, même après avoir changé de fichier. Le fil d’Ariane remonte aux tableaux parents. **Tableaux…** permet d’ouvrir directement n’importe quel tableau du fichier. Chaque tableau conserve sa vue et ses repères. Supprimer un bloc de lien laisse sa destination accessible depuis **Tableaux…**.
+
 ## Fichiers de tableau
 
-**Fichier** permet de créer un tableau, d’ouvrir un fichier `.notesgraph`, d’enregistrer le tableau actif ou de l’enregistrer sous un autre nom. Les changements sont aussi enregistrés automatiquement dans le fichier actif.
+**Fichier** permet de créer un tableau, d’ouvrir un fichier `.notesgraph`, d’enregistrer le tableau actif ou de l’enregistrer sous un autre nom. Les changements sont aussi enregistrés automatiquement dans le fichier actif, qui contient tous ses tableaux et sous-tableaux.
 
-Au démarrage, NotesGraph ouvre le tableau par défaut. Sous Linux, son chemin est `${XDG_DATA_HOME:-~/.local/share}/NotesGraph/Tableau.notesgraph`. Les autres tableaux restent accessibles depuis **Fichier** → **Ouvrir**.
+Au démarrage, NotesGraph ouvre le fichier par défaut et retrouve le dernier tableau actif de ce fichier. Sous Linux, son chemin est `${XDG_DATA_HOME:-~/.local/share}/NotesGraph/Tableau.notesgraph`. Les autres tableaux restent accessibles depuis **Fichier** → **Ouvrir**.
 
 Un fichier `.notesgraph` est un document JSON versionné contenant les notes, les formules sources, les coordonnées des traits et des flèches, les repères, la vue et le thème. Sa taille dépend du nombre d’objets et de points dessinés. Deux points distants de 10 000 unités occupent autant d’entrées que deux points adjacents.
+
+Les fichiers de la première version s’ouvrent comme des fichiers à tableau unique et adoptent le nouveau format à la prochaine sauvegarde. Un lien externe utilise le chemin du fichier cible. Si vous déplacez ce fichier, modifiez la destination du lien avec l’outil **Lien**.

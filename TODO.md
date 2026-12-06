@@ -1,0 +1,13 @@
+# A faire
+
+# Fait
+
+Pouvoir écrire en language naturel, en latex.
+Pouvoir faire des flèches etc
+Pouvoir sélectionner des zones et les bouger
+Faire des sortes de waypoint que l'on pourra mettre par terme clé, chapitre, partie...
+Pouvoir dessiner au stylo libre.
+
+Fais un système pour sauvegarder / ouvrir des canvas, avec un format de sauvegarde custom (et intelligent, genre si je dessine en (0, 0) et en (10000, 10000), tu stockes pas un truc 10k/10k stp)
+
+Rajouter un nouveau type de block (en plus de texte, flèche etc : lien, où je peux faire un lien vers un autre canvas, et ou on peut aller dans un canvas dans un canvas etc. Un lien peut faire reference à n'importe quel canvas à n'importe quel niveau de hauteur dans un fichier, ou même a un canvas dans un autre fichier !! je veux que ça soit pratique à utiliser)

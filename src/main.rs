@@ -1,14 +1,16 @@
 mod app;
 mod canvas;
+mod document;
 mod editor;
 mod formula;
 mod items;
+mod links;
 mod selection;
 mod storage;
 mod waypoints;
 
 fn main() -> std::process::ExitCode {
-    let (storage, board) = match storage::Storage::open() {
+    let (storage, document) = match storage::Storage::open() {
         Ok(opened) => opened,
         Err(error) => {
             eprintln!("NotesGraph : impossible d’ouvrir le tableau. {error}");
@@ -24,7 +26,7 @@ fn main() -> std::process::ExitCode {
     let result = eframe::run_native(
         "NotesGraph",
         options,
-        Box::new(move |cc| Ok(Box::new(app::NotesGraph::new(cc, storage, board)))),
+        Box::new(move |cc| Ok(Box::new(app::NotesGraph::new(cc, storage, document)))),
     );
     match result {
         Ok(()) => std::process::ExitCode::SUCCESS,
