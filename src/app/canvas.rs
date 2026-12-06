@@ -18,7 +18,7 @@ use super::{
     link_editor::LinkEditor,
     navigation::Navigation,
     ocr::Ocr,
-    selection::{SelectionEdit, hit_test},
+    selection::{SelectionEdit, SelectionView, hit_test},
     theme::{ACCENT, Palette},
 };
 
@@ -30,7 +30,7 @@ pub(super) struct DrawingGesture {
 impl DrawingGesture {
     fn extend(&mut self, point: WorldPoint, zoom: Zoom) {
         if self.straight
-            && let DrawingPath::Freehand(points) = &mut self.drawing.path
+            && let DrawingPath::Freehand(points) = self.drawing.path_mut()
         {
             points.truncate(1);
         }
@@ -94,13 +94,19 @@ impl NotesGraph {
                 .drawing
                 .paint(&painter, &camera, self.viewport, palette.ink);
         }
+        let selection_view = SelectionView {
+            items: &self.document.active().items,
+            geometry: &geometry,
+            camera: &camera,
+            viewport: self.viewport,
+        };
         if selecting {
-            self.selection.update(ui, &response, &geometry);
+            self.selection.update(ui, &response, &selection_view);
         }
         if self.selection.len() != selection_count {
             ui.ctx().request_repaint();
         }
-        self.selection.paint(&painter, &geometry);
+        self.selection.paint(&painter, &selection_view);
 
         if self.document.active().background.is_grid()
             && self.document.active().items.is_empty()
@@ -230,8 +236,9 @@ impl NotesGraph {
                             ),
                         });
                         if let Some(gesture) = &mut self.drawing {
-                            gesture.drawing.width =
-                                Some(camera.zoom.world_length(self.brush_width));
+                            gesture
+                                .drawing
+                                .set_width(camera.zoom.world_length(self.brush_width));
                         }
                     }
                     Event::PointerMoved(pos) => {
@@ -247,7 +254,7 @@ impl NotesGraph {
                     } => {
                         if let Some(mut gesture) = self.drawing.take() {
                             gesture.extend(camera.to_world(pos, self.viewport), camera.zoom);
-                            if let DrawingPath::Freehand(points) = &mut gesture.drawing.path {
+                            if let DrawingPath::Freehand(points) = gesture.drawing.path_mut() {
                                 let end = points.last().expect("point de départ du stylo").clone();
                                 if gesture.straight
                                     && points.len() == 1

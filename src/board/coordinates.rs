@@ -239,6 +239,65 @@ pub struct WorldPoint {
     pub y: Coordinate,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorldBounds {
+    pub min: WorldPoint,
+    pub max: WorldPoint,
+}
+
+impl WorldBounds {
+    pub fn from_points<'a>(mut points: impl Iterator<Item = &'a WorldPoint>) -> Option<Self> {
+        let first = points.next()?;
+        let bounds = points.fold(WorldBoundsRef::point(first), |bounds, point| {
+            bounds.union(WorldBoundsRef::point(point))
+        });
+        Some(Self {
+            min: WorldPoint {
+                x: bounds.min_x.clone(),
+                y: bounds.min_y.clone(),
+            },
+            max: WorldPoint {
+                x: bounds.max_x.clone(),
+                y: bounds.max_y.clone(),
+            },
+        })
+    }
+
+    pub fn expand(&mut self, radius: &Coordinate) {
+        self.min.x = &self.min.x - radius;
+        self.min.y = &self.min.y - radius;
+        self.max.x = &self.max.x + radius;
+        self.max.y = &self.max.y + radius;
+    }
+}
+
+struct WorldBoundsRef<'a> {
+    min_x: &'a Coordinate,
+    min_y: &'a Coordinate,
+    max_x: &'a Coordinate,
+    max_y: &'a Coordinate,
+}
+
+impl<'a> WorldBoundsRef<'a> {
+    fn point(point: &'a WorldPoint) -> Self {
+        Self {
+            min_x: &point.x,
+            min_y: &point.y,
+            max_x: &point.x,
+            max_y: &point.y,
+        }
+    }
+
+    fn union(self, other: Self) -> Self {
+        Self {
+            min_x: self.min_x.min(other.min_x),
+            min_y: self.min_y.min(other.min_y),
+            max_x: self.max_x.max(other.max_x),
+            max_y: self.max_y.max(other.max_y),
+        }
+    }
+}
+
 impl WorldPoint {
     pub const ZERO: Self = Self {
         x: Coordinate::ZERO,

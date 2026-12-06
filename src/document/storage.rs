@@ -237,11 +237,10 @@ mod tests {
 
         let (_, document) = Storage::open_in(directory.path().to_path_buf()).unwrap();
         assert_eq!(document.active().items.len(), 2);
-        let Item::Drawing(Drawing {
-            path: DrawingPath::Freehand(points),
-            ..
-        }) = &document.active().items[1]
-        else {
+        let Item::Drawing(drawing) = &document.active().items[1] else {
+            panic!("Le second objet n’est plus un trait");
+        };
+        let DrawingPath::Freehand(points) = drawing.path() else {
             panic!("Le second trait a changé de type");
         };
         assert_eq!(points, std::slice::from_ref(&remote));

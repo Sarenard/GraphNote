@@ -271,7 +271,7 @@ mod tests {
     use super::*;
     use crate::board::coordinates::WorldPoint;
     use crate::board::{
-        items::{Drawing, DrawingPath},
+        items::DrawingPath,
         link::{CanvasTarget, LinkBlock},
     };
 
@@ -292,7 +292,7 @@ mod tests {
         );
         assert_eq!(document.active().waypoints[0].name, "Chapitre");
         assert!(matches!(&document.active().items[0],
-            Item::Drawing(Drawing { path: DrawingPath::Freehand(points), .. }) if points == &[WorldPoint::ZERO]));
+            Item::Drawing(drawing) if matches!(drawing.path(), DrawingPath::Freehand(points) if points == &[WorldPoint::ZERO])));
         let saved = serde_json::to_value(&document).unwrap();
         assert_eq!(saved["version"], VERSION);
     }

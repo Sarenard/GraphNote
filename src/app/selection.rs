@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 
 use eframe::egui::{
     Color32, CursorIcon, Key, Painter, PointerButton, Pos2, Rect, Response, Stroke, StrokeKind, Ui,
+    Vec2,
 };
 
 use crate::{
@@ -36,6 +37,19 @@ enum Drag {
 pub enum SelectionEdit {
     Move(Vec<(usize, ItemPosition)>),
     Delete(Vec<usize>),
+}
+
+pub struct SelectionView<'a> {
+    pub items: &'a [Item],
+    pub geometry: &'a [ItemGeometry],
+    pub camera: &'a Camera,
+    pub viewport: Rect,
+}
+
+impl SelectionView<'_> {
+    fn outline(&self, index: usize) -> Rect {
+        self.items[index].selection_bounds(&self.geometry[index], self.camera, self.viewport)
+    }
 }
 
 impl Selection {
@@ -141,7 +155,7 @@ impl Selection {
         })
     }
 
-    pub fn update(&mut self, ui: &Ui, response: &Response, geometry: &[ItemGeometry]) {
+    pub fn update(&mut self, ui: &Ui, response: &Response, view: &SelectionView<'_>) {
         ui.input(|input| {
             if !input.focused || input.key_pressed(Key::Escape) {
                 return;
@@ -153,7 +167,7 @@ impl Selection {
                 && let Some(position) = pointer.press_origin().or_else(|| pointer.interact_pos())
                 && response.rect.contains(position)
             {
-                self.begin(position, input.modifiers.shift, geometry);
+                self.begin(position, input.modifiers.shift, view, ui.pixels_per_point());
             }
 
             if let Some(Drag::Area { end, .. }) = &mut self.drag
@@ -175,7 +189,7 @@ impl Selection {
                 if start.distance(end) >= DRAG_THRESHOLD {
                     let area = Rect::from_two_pos(start, end);
                     self.indices.extend(
-                        geometry
+                        view.geometry
                             .iter()
                             .enumerate()
                             .filter(|(_, item)| item.intersects(area))
@@ -190,8 +204,14 @@ impl Selection {
         }
     }
 
-    fn begin(&mut self, position: Pos2, additive: bool, geometry: &[ItemGeometry]) {
-        if let Some(index) = hit_test(geometry, position) {
+    fn begin(
+        &mut self,
+        position: Pos2,
+        additive: bool,
+        view: &SelectionView<'_>,
+        pixels_per_point: f32,
+    ) {
+        if let Some(index) = hit_test(view.geometry, position) {
             if additive && self.indices.remove(&index) {
                 return;
             }
@@ -206,7 +226,7 @@ impl Selection {
             });
         } else if !additive
             && self.indices.len() > 1
-            && self.bounds(geometry).expand(4.0).contains(position)
+            && selection_frame(self.bounds(view), 7.0, pixels_per_point).contains(position)
         {
             self.drag = Some(Drag::Move {
                 start: position,
@@ -222,33 +242,39 @@ impl Selection {
         }
     }
 
-    fn bounds(&self, geometry: &[ItemGeometry]) -> Rect {
+    fn bounds(&self, view: &SelectionView<'_>) -> Rect {
         self.indices.iter().fold(Rect::NOTHING, |bounds, &index| {
-            bounds.union(geometry[index].bounds)
+            bounds.union(view.outline(index))
         })
     }
 
-    pub fn paint(&self, painter: &Painter, geometry: &[ItemGeometry]) {
-        let stroke = Stroke::new(1.0_f32, ACCENT);
+    pub fn paint(&self, painter: &Painter, view: &SelectionView<'_>) {
+        let pixels_per_point = painter.pixels_per_point();
+        let pixel = pixels_per_point.recip();
+        let stroke = Stroke::new(pixel, ACCENT);
+        let clip = view.viewport.expand(8.0 * pixel);
         for &index in &self.indices {
-            if geometry[index].bounds.is_negative() {
-                continue;
+            let frame = selection_frame(view.outline(index), 3.0, pixels_per_point);
+            if frame.intersects(view.viewport) {
+                painter.rect_stroke(
+                    frame.intersect(clip),
+                    4.0 * pixel,
+                    stroke,
+                    StrokeKind::Outside,
+                );
             }
-            painter.rect_stroke(
-                geometry[index].bounds.expand(3.0),
-                4.0,
-                stroke,
-                StrokeKind::Outside,
-            );
         }
-        if self.indices.len() > 1 && !self.bounds(geometry).is_negative() {
-            let outer = Stroke::new(1.0_f32, ACCENT.gamma_multiply(0.55));
-            painter.rect_stroke(
-                self.bounds(geometry).expand(7.0),
-                4.0,
-                outer,
-                StrokeKind::Outside,
-            );
+        if self.indices.len() > 1 {
+            let frame = selection_frame(self.bounds(view), 7.0, pixels_per_point);
+            if frame.intersects(view.viewport) {
+                let outer = Stroke::new(pixel, ACCENT.gamma_multiply(0.55));
+                painter.rect_stroke(
+                    frame.intersect(clip),
+                    4.0 * pixel,
+                    outer,
+                    StrokeKind::Outside,
+                );
+            }
         }
         if let Some(Drag::Area { start, end, .. }) = self.drag
             && start.distance(end) >= DRAG_THRESHOLD
@@ -264,6 +290,71 @@ impl Selection {
     }
 }
 
+fn selection_frame(bounds: Rect, padding: f32, pixels_per_point: f32) -> Rect {
+    if bounds.is_negative() {
+        return Rect::NOTHING;
+    }
+    let extent = bounds.size() * (pixels_per_point * 0.5) + Vec2::splat(padding);
+    let extent = extent.ceil().max(Vec2::splat(5.0));
+    let center = (bounds.center().to_vec2() * pixels_per_point).round();
+    Rect::from_center_size(
+        (center / pixels_per_point).to_pos2(),
+        extent * (2.0 / pixels_per_point),
+    )
+}
+
 pub fn hit_test(geometry: &[ItemGeometry], position: Pos2) -> Option<usize> {
     geometry.iter().rposition(|item| item.contains(position))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{Context, LayerId, RawInput, pos2};
+
+    use crate::{
+        app::theme::Palette,
+        board::{
+            coordinates::WorldPoint,
+            items::{Drawing, DrawingPath},
+        },
+    };
+
+    #[test]
+    fn outlines_keep_a_physical_minimum_for_tiny_objects() {
+        let bounds = Rect::from_min_size(pos2(10.03, 20.02), Vec2::splat(0.01));
+        let frame = selection_frame(bounds, 3.0, 2.0);
+        let shifted = bounds.translate(Vec2::splat(0.10));
+        assert_eq!(frame, selection_frame(shifted, 3.0, 2.0));
+        assert_eq!(frame.size() * 2.0, Vec2::splat(10.0));
+    }
+
+    #[test]
+    fn selection_uses_the_whole_drawing_when_the_painted_path_is_clipped() {
+        let viewport = Rect::from_min_size(Pos2::ZERO, Vec2::splat(100.0));
+        let camera = Camera::default();
+        let mut item = Item::Drawing(Drawing::new(
+            DrawingPath::Freehand(vec![
+                WorldPoint::from_units(-100_000.0, 0.0),
+                WorldPoint::from_units(20.0, 0.0),
+            ]),
+            None,
+        ));
+        let ctx = Context::default();
+        let _ = ctx.run(RawInput::default(), |ctx| {
+            let painter = Painter::new(ctx.clone(), LayerId::background(), viewport);
+            let shape = item.paint(&painter, &camera, viewport, Palette::new(true));
+            let bounds = item.selection_bounds(&shape, &camera, viewport);
+            assert!(shape.bounds.left() > -20.0);
+            assert!(bounds.left() < -99_000.0);
+
+            let original = item.position();
+            item.move_from(&original, &WorldPoint::from_units(15.0, 8.0));
+            let shape = item.paint(&painter, &camera, viewport, Palette::new(true));
+            let moved = item.selection_bounds(&shape, &camera, viewport);
+            let expected = bounds.translate(Vec2::new(15.0, 8.0));
+            assert!(moved.min.distance(expected.min) < 0.02);
+            assert!(moved.max.distance(expected.max) < 0.02);
+        });
+    }
 }

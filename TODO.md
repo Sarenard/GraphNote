@@ -2,6 +2,8 @@
 
 # Fait
 
+Les boites de sélection sont un peu janky quand on zoome dessus alors qu'elles sont touuutes petites.
+
 Si jamais j'ai un brush de stylo TRES grand et que je zoome très très fort à coté parfois il disparait alors qu'on devrait encore le voir un peu. Fais en sorte que le zooming in soit parfait
 
 Fais une meilleure arborescence de fichiers découpés en bouts et pas juste une montagne de .rs

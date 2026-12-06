@@ -66,6 +66,20 @@ impl Item {
         }
     }
 
+    pub fn selection_bounds(
+        &self,
+        geometry: &ItemGeometry,
+        camera: &Camera,
+        viewport: Rect,
+    ) -> Rect {
+        match self {
+            Self::Drawing(drawing) => drawing
+                .selection_bounds(camera, viewport)
+                .union(geometry.bounds),
+            _ => geometry.bounds,
+        }
+    }
+
     pub fn position(&self) -> ItemPosition {
         match self {
             Self::Note(note) => ItemPosition::Point(note.position.clone()),

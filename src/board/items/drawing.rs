@@ -1,9 +1,11 @@
+use std::{cell::OnceCell, sync::OnceLock};
+
 use egui::{Color32, Painter, Pos2, Rect, Shape, Stroke};
 
 use super::{ItemGeometry, ItemPosition, brush};
 use crate::board::{
     camera::{Camera, Zoom},
-    coordinates::{Coordinate, WorldPoint},
+    coordinates::{Coordinate, WorldBounds, WorldPoint},
 };
 
 #[derive(PartialEq, serde::Deserialize, serde::Serialize)]
@@ -12,14 +14,16 @@ pub enum DrawingPath {
     Arrow { start: WorldPoint, end: WorldPoint },
 }
 
-#[derive(PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(serde::Serialize, serde::Deserialize)]
 #[serde(from = "SavedDrawing")]
 pub struct Drawing {
-    pub path: DrawingPath,
+    path: DrawingPath,
     #[serde(skip_serializing_if = "Option::is_none")]
     color: Option<Color32>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub width: Option<Coordinate>,
+    width: Option<Coordinate>,
+    #[serde(skip)]
+    bounds: OnceCell<Option<WorldBounds>>,
 }
 
 #[derive(serde::Deserialize)]
@@ -38,9 +42,19 @@ enum SavedDrawing {
 impl From<SavedDrawing> for Drawing {
     fn from(saved: SavedDrawing) -> Self {
         match saved {
-            SavedDrawing::Styled { path, color, width } => Self { path, color, width },
+            SavedDrawing::Styled { path, color, width } => {
+                let mut drawing = Self::new(path, color);
+                drawing.width = width;
+                drawing
+            }
             SavedDrawing::Legacy(path) => Self::new(path, None),
         }
+    }
+}
+
+impl PartialEq for Drawing {
+    fn eq(&self, other: &Self) -> bool {
+        self.path == other.path && self.color == other.color && self.width == other.width
     }
 }
 
@@ -50,7 +64,54 @@ impl Drawing {
             path,
             color,
             width: None,
+            bounds: OnceCell::new(),
         }
+    }
+
+    #[cfg(test)]
+    pub fn path(&self) -> &DrawingPath {
+        &self.path
+    }
+
+    pub fn path_mut(&mut self) -> &mut DrawingPath {
+        self.bounds.take();
+        &mut self.path
+    }
+
+    pub fn set_width(&mut self, width: Coordinate) {
+        self.bounds.take();
+        self.width = Some(width);
+    }
+
+    fn world_width(&self) -> &Coordinate {
+        static DEFAULT_WIDTH: OnceLock<Coordinate> = OnceLock::new();
+        self.width
+            .as_ref()
+            .unwrap_or_else(|| DEFAULT_WIDTH.get_or_init(|| Coordinate::from_float(2.6)))
+    }
+
+    pub(super) fn world_bounds(&self) -> Option<&WorldBounds> {
+        self.bounds
+            .get_or_init(|| {
+                let mut bounds = match &self.path {
+                    DrawingPath::Freehand(points) => WorldBounds::from_points(points.iter())?,
+                    DrawingPath::Arrow { start, end } => {
+                        WorldBounds::from_points([start, end].into_iter())?
+                    }
+                };
+                bounds.expand(&self.world_width().clone().shift(-1));
+                Some(bounds)
+            })
+            .as_ref()
+    }
+
+    pub(super) fn selection_bounds(&self, camera: &Camera, viewport: Rect) -> Rect {
+        self.world_bounds().map_or(Rect::NOTHING, |bounds| {
+            Rect::from_min_max(
+                camera.to_screen(&bounds.min, viewport),
+                camera.to_screen(&bounds.max, viewport),
+            )
+        })
     }
 
     pub(super) fn is_valid(&self) -> bool {
@@ -71,7 +132,7 @@ impl Drawing {
     }
 
     pub(super) fn move_from(&mut self, position: &ItemPosition, delta: &WorldPoint) {
-        match (&mut self.path, position) {
+        match (self.path_mut(), position) {
             (DrawingPath::Freehand(points), ItemPosition::Stroke(original)) => {
                 for (point, start) in points.iter_mut().zip(original) {
                     *point = start.offset(delta);
@@ -87,7 +148,7 @@ impl Drawing {
 
     pub(super) fn swap_position(&mut self, position: &mut ItemPosition) {
         use std::mem::swap;
-        match (&mut self.path, position) {
+        match (self.path_mut(), position) {
             (DrawingPath::Freehand(points), ItemPosition::Stroke(original)) => {
                 swap(points, original)
             }
@@ -99,7 +160,7 @@ impl Drawing {
         }
     }
     pub fn extend(&mut self, point: WorldPoint, zoom: Zoom) {
-        match &mut self.path {
+        match self.path_mut() {
             DrawingPath::Freehand(points) => {
                 if points
                     .last()
@@ -129,8 +190,7 @@ impl Drawing {
         ink: Color32,
     ) -> ItemGeometry {
         let ink = self.color.unwrap_or(ink);
-        let fallback = Coordinate::from_float(2.6);
-        let world_width = self.width.as_ref().unwrap_or(&fallback);
+        let world_width = self.world_width();
         let screen_width = camera.zoom.screen_length(world_width);
         if screen_width > (4.0 * viewport.size().max_elem()).max(4096.0)
             && let DrawingPath::Freehand(points) = &self.path
