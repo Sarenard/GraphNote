@@ -495,6 +495,9 @@ impl NotesGraph {
 
     fn show_status(&mut self, ctx: &egui::Context, palette: Palette) {
         let available = self.controls_available();
+        let recenter = available
+            && !ctx.wants_keyboard_input()
+            && ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Enter));
         egui::TopBottomPanel::bottom("status")
             .frame(chrome(palette, Margin::symmetric(16, 6)))
             .show(ctx, |ui| {
@@ -511,8 +514,9 @@ impl NotesGraph {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui
                             .add_enabled(available, Button::new("Origine"))
-                            .on_hover_text("Recentrer le tableau et rétablir le zoom")
+                            .on_hover_text("Recentrer le tableau et rétablir le zoom (Entrée)")
                             .clicked()
+                            || recenter
                         {
                             self.document.active_mut().camera = Camera::default();
                         }

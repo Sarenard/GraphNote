@@ -2,6 +2,8 @@
 
 # Fait
 
+Fais en sorte d'avoir un bouton (Entrée?) qui recenter.
+
 Rajoute un ctrl+Z et un ctrl+Y (undo et redo)
 
 Pouvoir écrire en language naturel, en latex.
