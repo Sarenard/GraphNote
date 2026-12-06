@@ -1,5 +1,6 @@
 mod app;
 mod canvas;
+mod clipboard;
 mod document;
 mod editor;
 mod formula;

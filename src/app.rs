@@ -7,6 +7,7 @@ use eframe::egui::{
 
 use crate::{
     canvas::{Background, Camera},
+    clipboard,
     document::{CanvasId, Document, ROOT},
     editor::{EditorAction, NoteEditor},
     history::EditHistory,
@@ -81,6 +82,9 @@ impl FileAction {
 enum EditAction {
     Undo,
     Redo,
+    Cut,
+    Copy,
+    Paste,
 }
 
 impl EditAction {
@@ -88,6 +92,9 @@ impl EditAction {
         match self {
             Self::Undo => "Annuler",
             Self::Redo => "Rétablir",
+            Self::Cut => "Couper",
+            Self::Copy => "Copier",
+            Self::Paste => "Coller",
         }
     }
 
@@ -95,14 +102,19 @@ impl EditAction {
         let key = match self {
             Self::Undo => Key::Z,
             Self::Redo => Key::Y,
+            Self::Cut => Key::X,
+            Self::Copy => Key::C,
+            Self::Paste => Key::V,
         };
         egui::KeyboardShortcut::new(Modifiers::COMMAND, key)
     }
 
-    fn available(self, edits: &EditHistory) -> bool {
+    fn available(self, edits: &EditHistory, selection: &Selection) -> bool {
         match self {
             Self::Undo => edits.can_undo(),
             Self::Redo => edits.can_redo(),
+            Self::Cut | Self::Copy => selection.len() > 0,
+            Self::Paste => true,
         }
     }
 }
@@ -230,6 +242,9 @@ impl eframe::App for NotesGraph {
         let (file_action, edit_action) = self.show_toolbar(ctx, palette);
         if let Some(action) = edit_action {
             self.handle_edit_action(ctx, action);
+        }
+        if self.controls_available() && !ctx.wants_keyboard_input() {
+            self.handle_clipboard_events(ctx);
         }
         self.show_navigation(ctx, palette);
         self.show_status(ctx, palette);
@@ -389,11 +404,17 @@ impl NotesGraph {
                             }
                         });
                         ui.menu_button("Édition", |ui| {
-                            for choice in [EditAction::Undo, EditAction::Redo] {
+                            for choice in [
+                                EditAction::Undo,
+                                EditAction::Redo,
+                                EditAction::Cut,
+                                EditAction::Copy,
+                                EditAction::Paste,
+                            ] {
                                 let shortcut = ctx.format_shortcut(&choice.shortcut());
                                 if ui
                                     .add_enabled(
-                                        available && choice.available(&self.edits),
+                                        available && choice.available(&self.edits, &self.selection),
                                         Button::new(choice.label()).shortcut_text(shortcut),
                                     )
                                     .clicked()
@@ -976,6 +997,14 @@ impl NotesGraph {
         let changed = match action {
             EditAction::Undo => self.edits.undo(&mut self.document),
             EditAction::Redo => self.edits.redo(&mut self.document),
+            EditAction::Copy | EditAction::Cut => {
+                self.copy_selection(ctx, matches!(action, EditAction::Cut));
+                return;
+            }
+            EditAction::Paste => {
+                ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+                return;
+            }
         };
         if !changed {
             return;
@@ -991,6 +1020,81 @@ impl NotesGraph {
         } else {
             self.selection.clear();
             ctx.request_repaint();
+        }
+    }
+
+    fn handle_clipboard_events(&mut self, ctx: &egui::Context) {
+        let events = ctx.input_mut(|input| {
+            input
+                .events
+                .extract_if(.., |event| {
+                    matches!(event, Event::Cut | Event::Copy | Event::Paste(_))
+                })
+                .collect::<Vec<_>>()
+        });
+        for event in events {
+            match event {
+                Event::Copy => self.copy_selection(ctx, false),
+                Event::Cut => self.copy_selection(ctx, true),
+                Event::Paste(text) if self.viewport.is_positive() => {
+                    let position = ctx
+                        .pointer_hover_pos()
+                        .filter(|&point| self.viewport.contains(point))
+                        .unwrap_or_else(|| self.viewport.center());
+                    let at = self
+                        .document
+                        .active()
+                        .camera
+                        .to_world(position, self.viewport);
+                    let items =
+                        match clipboard::paste(&text, self.storage.path(), &self.document, at) {
+                            Ok(Some(items)) => items,
+                            Ok(None) if !text.trim().is_empty() => {
+                                vec![Item::Note(TextNote::new(at, text, NoteKind::Text))]
+                            }
+                            Ok(None) => continue,
+                            Err(error) => {
+                                self.file_error = Some(error);
+                                ctx.request_repaint();
+                                return;
+                            }
+                        };
+                    if !items.is_empty() {
+                        let start = self.document.active().items.len();
+                        let end = start + items.len();
+                        self.edits.append_items(&mut self.document, items);
+                        self.selection.select(start..end);
+                        self.tool = Tool::Select;
+                        self.storage.changed();
+                        ctx.request_repaint();
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn copy_selection(&mut self, ctx: &egui::Context, cut: bool) {
+        if self.selection.len() == 0 {
+            return;
+        }
+        let items = self
+            .selection
+            .indices()
+            .map(|index| &self.document.active().items[index])
+            .collect();
+        match clipboard::copy(self.storage.path(), items) {
+            Ok(text) => {
+                ctx.copy_text(text);
+                if cut {
+                    self.edits
+                        .delete_items(&mut self.document, self.selection.indices().collect());
+                    self.selection.clear();
+                    self.storage.changed();
+                    ctx.request_repaint();
+                }
+            }
+            Err(error) => self.file_error = Some(error.to_string()),
         }
     }
 

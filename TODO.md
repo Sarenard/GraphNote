@@ -2,6 +2,9 @@
 
 # Fait
 
+Rajoute un truc pour couper (ctrl+X)
+fais en sorte que la copie le pasting et le ctrl X mettent vraiment des trucs dans le presse papier (?) La vraie idée derrière est plutôt de pouvoir permettre de copier/coller entre les fichiers et instances de l'app pas forcément de vraiment avoir des trucs dans le presse papier btw
+
 A la souris, shift maintenu+souris fait une ligne droite entre le premier et le dernier click
 
 Permettre de changer le fond (pour du full blanc/noir pour pouvoir dessiner).

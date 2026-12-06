@@ -150,6 +150,12 @@ impl EditHistory {
         self.apply(document, Change::Items(ListEdit::Delete(indices)));
     }
 
+    pub fn append_items(&mut self, document: &mut Document, items: Vec<Item>) {
+        let start = document.active().items.len();
+        let entries = (start..).zip(items).collect();
+        self.apply(document, Change::Items(ListEdit::Insert(entries)));
+    }
+
     pub fn moved(&mut self, canvas: CanvasId, origins: Vec<(usize, ItemPosition)>) {
         self.record(canvas, Change::Move(origins));
     }

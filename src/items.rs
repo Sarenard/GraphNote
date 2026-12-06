@@ -217,6 +217,15 @@ pub enum ItemPosition {
     Arrow(Pos2, Pos2),
 }
 
+impl ItemPosition {
+    pub fn anchor(&self) -> Pos2 {
+        match self {
+            Self::Point(point) | Self::Arrow(point, _) => *point,
+            Self::Stroke(points) => points[0],
+        }
+    }
+}
+
 pub struct ItemGeometry {
     pub bounds: Rect,
     shape: ShapeHit,

@@ -1,0 +1,60 @@
+use std::path::{Path, PathBuf};
+
+use egui::Pos2;
+use serde::{Deserialize, Serialize};
+
+use crate::{document::Document, items::Item};
+
+const PREFIX: &str = "NotesGraph:1\n";
+
+#[derive(Serialize, Deserialize)]
+struct Clipboard<T> {
+    file: PathBuf,
+    items: T,
+}
+
+pub fn copy(file: &Path, items: Vec<&Item>) -> serde_json::Result<String> {
+    let payload = Clipboard {
+        file: file.to_owned(),
+        items,
+    };
+    Ok(format!("{PREFIX}{}", serde_json::to_string(&payload)?))
+}
+
+pub fn paste(
+    text: &str,
+    file: &Path,
+    document: &Document,
+    at: Pos2,
+) -> Result<Option<Vec<Item>>, String> {
+    let Some(text) = text.strip_prefix(PREFIX) else {
+        return Ok(None);
+    };
+    let Clipboard {
+        file: origin,
+        mut items,
+    }: Clipboard<Vec<Item>> = serde_json::from_str(text).map_err(|error| error.to_string())?;
+    if !origin.is_absolute() || items.iter().any(|item| !item.is_valid()) {
+        return Err("La sélection copiée contient des objets invalides.".into());
+    }
+    let Some(first) = items.first() else {
+        return Ok(Some(items));
+    };
+    let delta = at - first.position().anchor();
+    for item in &mut items {
+        if let Item::Link(link) = item
+            && link.target.file.is_none()
+        {
+            if origin != file {
+                link.target.file = Some(origin.clone());
+            } else if !document.contains(link.target.id) {
+                return Err("Un tableau lié dans la sélection copiée est introuvable.".into());
+            }
+        }
+        item.move_from(&item.position(), delta);
+        if !item.is_valid() {
+            return Err("La sélection est trop éloignée pour être collée ici.".into());
+        }
+    }
+    Ok(Some(items))
+}

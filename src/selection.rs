@@ -45,6 +45,14 @@ impl Selection {
         self.indices.len()
     }
 
+    pub fn indices(&self) -> impl Iterator<Item = usize> + '_ {
+        self.indices.iter().copied()
+    }
+
+    pub fn select(&mut self, indices: std::ops::Range<usize>) {
+        self.indices = indices.collect();
+    }
+
     pub fn is_dragging(&self) -> bool {
         self.drag.is_some()
     }
