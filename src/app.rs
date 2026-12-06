@@ -9,9 +9,10 @@ use crate::{
     canvas::Camera,
     document::{CanvasId, Document, ROOT},
     editor::{EditorAction, NoteEditor},
+    history::EditHistory,
     items::{ACCENT, Drawing, Item, NoteKind, TextNote},
-    links::{CanvasTarget, LinkAction, LinkBlock, LinkDestination, LinkEditor, show_choices},
-    selection::{Selection, hit_test},
+    links::{CanvasTarget, LinkAction, LinkEditor, show_choices},
+    selection::{Selection, SelectionEdit, hit_test},
     storage::{EXTENSION, Storage},
     waypoints::{self, WaypointAction, WaypointEditor},
 };
@@ -77,6 +78,36 @@ impl FileAction {
 }
 
 #[derive(Clone, Copy)]
+enum EditAction {
+    Undo,
+    Redo,
+}
+
+impl EditAction {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Undo => "Annuler",
+            Self::Redo => "Rétablir",
+        }
+    }
+
+    fn shortcut(self) -> egui::KeyboardShortcut {
+        let key = match self {
+            Self::Undo => Key::Z,
+            Self::Redo => Key::Y,
+        };
+        egui::KeyboardShortcut::new(Modifiers::COMMAND, key)
+    }
+
+    fn available(self, edits: &EditHistory) -> bool {
+        match self {
+            Self::Undo => edits.can_undo(),
+            Self::Redo => edits.can_redo(),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
 pub struct Palette {
     pub canvas: Color32,
     pub chrome: Color32,
@@ -135,6 +166,7 @@ pub struct NotesGraph {
     link_editor: Option<LinkEditor>,
     browser: Option<CanvasBrowser>,
     history: Vec<CanvasTarget>,
+    edits: EditHistory,
     navigation: Option<Navigation>,
     waypoints_visible: bool,
     waypoint_editor: Option<WaypointEditor>,
@@ -162,6 +194,7 @@ impl NotesGraph {
             link_editor: None,
             browser: None,
             history: Vec::new(),
+            edits: EditHistory::default(),
             navigation: None,
             waypoints_visible: true,
             waypoint_editor: None,
@@ -178,7 +211,10 @@ impl eframe::App for NotesGraph {
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         let (camera, dark) = (self.document.active().camera, self.document.dark);
         let palette = Palette::new(dark);
-        let file_action = self.show_toolbar(ctx, palette);
+        let (file_action, edit_action) = self.show_toolbar(ctx, palette);
+        if let Some(action) = edit_action {
+            self.handle_edit_action(ctx, action);
+        }
         self.show_navigation(ctx, palette);
         self.show_status(ctx, palette);
         self.show_waypoints(ctx, palette);
@@ -203,12 +239,16 @@ impl eframe::App for NotesGraph {
             self.file_error = Some(error.to_string());
             ctx.request_repaint();
         }
-        self.storage.autosave(ctx, &self.document);
+        if !self.selection.is_moving() {
+            self.storage.autosave(ctx, &self.document);
+        }
         self.show_file_error(ctx);
         self.handle_close(ctx);
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.selection
+            .cancel_move(&mut self.document.active_mut().items);
         if !self.discard_changes
             && !self.storage.flush(&self.document)
             && let Some(error) = &self.storage.error
@@ -219,23 +259,31 @@ impl eframe::App for NotesGraph {
 }
 
 impl NotesGraph {
-    fn show_toolbar(&mut self, ctx: &egui::Context, palette: Palette) -> Option<FileAction> {
-        let mut action = None;
-        let actions = [
-            FileAction::New,
-            FileAction::Open,
-            FileAction::SaveAs,
-            FileAction::Save,
-        ];
-        if !self.modal_open()
-            && !self.selection.is_dragging()
-            && self.drawing.is_none()
-            && self.pan.is_none()
-        {
-            action = ctx.input_mut(|input| {
-                actions
-                    .into_iter()
-                    .find(|action| input.consume_shortcut(&action.shortcut()))
+    fn show_toolbar(
+        &mut self,
+        ctx: &egui::Context,
+        palette: Palette,
+    ) -> (Option<FileAction>, Option<EditAction>) {
+        let available = self.controls_available();
+        let mut file_action = None;
+        let mut edit_action = None;
+        if available {
+            ctx.input_mut(|input| {
+                file_action = [
+                    FileAction::New,
+                    FileAction::Open,
+                    FileAction::SaveAs,
+                    FileAction::Save,
+                ]
+                .into_iter()
+                .find(|action| input.consume_shortcut(&action.shortcut()));
+                edit_action = if input.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) {
+                    Some(EditAction::Redo)
+                } else {
+                    [EditAction::Undo, EditAction::Redo]
+                        .into_iter()
+                        .find(|action| input.consume_shortcut(&action.shortcut()))
+                };
             });
         }
         egui::TopBottomPanel::top("toolbar")
@@ -269,7 +317,12 @@ impl NotesGraph {
                                 .fill(palette.canvas);
                         }
 
-                        if ui.add(button).on_hover_text(tool.hint()).clicked() && !selected {
+                        if ui
+                            .add_enabled(available, button)
+                            .on_hover_text(tool.hint())
+                            .clicked()
+                            && !selected
+                        {
                             self.selection.clear();
                             self.tool = tool;
                         }
@@ -290,7 +343,10 @@ impl NotesGraph {
                             ctx.request_repaint();
                         }
                         if ui
-                            .selectable_label(self.waypoints_visible, "Repères")
+                            .add_enabled(
+                                available,
+                                Button::new("Repères").selected(self.waypoints_visible),
+                            )
                             .clicked()
                         {
                             self.waypoints_visible = !self.waypoints_visible;
@@ -305,10 +361,28 @@ impl NotesGraph {
                             ] {
                                 let shortcut = ctx.format_shortcut(&choice.shortcut());
                                 if ui
-                                    .add(Button::new(choice.label()).shortcut_text(shortcut))
+                                    .add_enabled(
+                                        available,
+                                        Button::new(choice.label()).shortcut_text(shortcut),
+                                    )
                                     .clicked()
                                 {
-                                    action = Some(choice);
+                                    file_action = Some(choice);
+                                    ui.close();
+                                }
+                            }
+                        });
+                        ui.menu_button("Édition", |ui| {
+                            for choice in [EditAction::Undo, EditAction::Redo] {
+                                let shortcut = ctx.format_shortcut(&choice.shortcut());
+                                if ui
+                                    .add_enabled(
+                                        available && choice.available(&self.edits),
+                                        Button::new(choice.label()).shortcut_text(shortcut),
+                                    )
+                                    .clicked()
+                                {
+                                    edit_action = Some(choice);
                                     ui.close();
                                 }
                             }
@@ -316,14 +390,11 @@ impl NotesGraph {
                     });
                 });
             });
-        action
+        (file_action, edit_action)
     }
 
     fn show_navigation(&mut self, ctx: &egui::Context, palette: Palette) {
-        let available = !self.modal_open()
-            && self.drawing.is_none()
-            && self.pan.is_none()
-            && !self.selection.is_dragging();
+        let available = self.controls_available();
         egui::TopBottomPanel::top("tableaux")
             .frame(chrome(palette, Margin::symmetric(16, 5)))
             .show(ctx, |ui| {
@@ -423,6 +494,7 @@ impl NotesGraph {
     }
 
     fn show_status(&mut self, ctx: &egui::Context, palette: Palette) {
+        let available = self.controls_available();
         egui::TopBottomPanel::bottom("status")
             .frame(chrome(palette, Margin::symmetric(16, 6)))
             .show(ctx, |ui| {
@@ -438,13 +510,17 @@ impl NotesGraph {
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui
-                            .button("Origine")
+                            .add_enabled(available, Button::new("Origine"))
                             .on_hover_text("Recentrer le tableau et rétablir le zoom")
                             .clicked()
                         {
                             self.document.active_mut().camera = Camera::default();
                         }
-                        if ui.button("+").on_hover_text("Zoom avant").clicked() {
+                        if ui
+                            .add_enabled(available, Button::new("+"))
+                            .on_hover_text("Zoom avant")
+                            .clicked()
+                        {
                             self.zoom_at_center(1.25);
                         }
                         ui.label(
@@ -455,7 +531,11 @@ impl NotesGraph {
                             .monospace()
                             .color(palette.ink),
                         );
-                        if ui.button("−").on_hover_text("Zoom arrière").clicked() {
+                        if ui
+                            .add_enabled(available, Button::new("−"))
+                            .on_hover_text("Zoom arrière")
+                            .clicked()
+                        {
                             self.zoom_at_center(0.8);
                         }
                         if let Some(error) = &self.storage.error {
@@ -477,6 +557,9 @@ impl NotesGraph {
             .width_range(190.0..=340.0)
             .frame(chrome(palette, Margin::same(13)))
             .show(ctx, |ui| {
+                if !self.controls_available() {
+                    ui.disable();
+                }
                 waypoints::show_list(
                     ui,
                     &self.document.active().waypoints,
@@ -506,7 +589,7 @@ impl NotesGraph {
                 ));
             }
             Some(WaypointAction::Remove(index)) => {
-                self.document.active_mut().waypoints.remove(index);
+                self.edits.delete_waypoint(&mut self.document, index);
                 self.storage.changed();
                 ctx.request_repaint();
             }
@@ -531,12 +614,9 @@ impl NotesGraph {
                     ..
                 } = editor;
                 waypoint.name = waypoint.name.trim().to_owned();
-                if let Some(index) = index {
-                    self.document.active_mut().waypoints[index] = waypoint;
-                } else {
-                    self.document.active_mut().waypoints.push(waypoint);
+                if self.edits.put_waypoint(&mut self.document, index, waypoint) {
+                    self.storage.changed();
                 }
-                self.storage.changed();
                 ctx.request_repaint();
             }
         }
@@ -567,10 +647,18 @@ impl NotesGraph {
         let selecting = !navigating && !modal_open && self.tool == Tool::Select;
         let selection_count = self.selection.len();
         if selecting
-            && self
-                .selection
-                .translate(ui, camera, &mut self.document.active_mut().items)
+            && let Some(edit) =
+                self.selection
+                    .edit(ui, camera, &mut self.document.active_mut().items)
         {
+            match edit {
+                SelectionEdit::Move(origins) => {
+                    self.edits.moved(self.document.active_id(), origins)
+                }
+                SelectionEdit::Delete(indices) => {
+                    self.edits.delete_items(&mut self.document, indices)
+                }
+            }
             self.storage.changed();
         }
         camera.paint_grid(&painter, self.viewport, palette.canvas, palette.dots);
@@ -707,30 +795,21 @@ impl NotesGraph {
                 ctx.request_repaint();
             }
             LinkAction::Save(destination, label) => {
-                let target = match destination {
-                    LinkDestination::Existing(target) => target,
-                    LinkDestination::New(name) => match self.document.add_child(name) {
-                        Ok(id) => CanvasTarget::local(id),
-                        Err(error) => {
-                            editor.error = Some(error.to_string());
-                            ctx.request_repaint();
-                            return;
-                        }
-                    },
-                };
-                let link = Item::Link(LinkBlock {
-                    position: editor.position,
+                match self.edits.put_link(
+                    &mut self.document,
+                    editor.index,
+                    editor.position,
                     label,
-                    target,
-                });
-                let items = &mut self.document.active_mut().items;
-                if let Some(index) = editor.index {
-                    items[index] = link;
-                } else {
-                    items.push(link);
+                    destination,
+                ) {
+                    Ok(changed) => {
+                        self.link_editor = None;
+                        if changed {
+                            self.storage.changed();
+                        }
+                    }
+                    Err(error) => editor.error = Some(error.to_string()),
                 }
-                self.link_editor = None;
-                self.storage.changed();
                 ctx.request_repaint();
             }
         }
@@ -766,13 +845,13 @@ impl NotesGraph {
                     ctx.request_repaint();
                     return;
                 }
-                if let Some(index) = editor.index {
-                    self.document.active_mut().items[index] = Item::Note(note);
-                } else {
-                    self.document.active_mut().items.push(Item::Note(note));
+                if self
+                    .edits
+                    .put_item(&mut self.document, editor.index, Item::Note(note))
+                {
+                    self.storage.changed();
                 }
                 self.editor = None;
-                self.storage.changed();
                 ctx.request_repaint();
             }
         }
@@ -819,10 +898,11 @@ impl NotesGraph {
                         if let Some(mut drawing) = self.drawing.take() {
                             drawing.extend(camera.to_world(pos, self.viewport), camera.zoom);
                             if drawing.is_visible(camera.zoom) {
-                                self.document
-                                    .active_mut()
-                                    .items
-                                    .push(Item::Drawing(drawing));
+                                self.edits.put_item(
+                                    &mut self.document,
+                                    None,
+                                    Item::Drawing(drawing),
+                                );
                                 self.storage.changed();
                             }
                         }
@@ -831,6 +911,36 @@ impl NotesGraph {
                 }
             }
         });
+    }
+
+    fn controls_available(&self) -> bool {
+        !self.modal_open()
+            && !self.selection.is_dragging()
+            && self.drawing.is_none()
+            && self.pan.is_none()
+    }
+
+    fn handle_edit_action(&mut self, ctx: &egui::Context, action: EditAction) {
+        let active = self.document.active_id();
+        let changed = match action {
+            EditAction::Undo => self.edits.undo(&mut self.document),
+            EditAction::Redo => self.edits.redo(&mut self.document),
+        };
+        if !changed {
+            return;
+        }
+
+        self.history.retain(|location| {
+            location.file.as_deref() != Some(self.storage.path())
+                || self.document.contains(location.id)
+        });
+        self.storage.changed();
+        if self.document.active_id() != active {
+            self.refresh_canvas(ctx);
+        } else {
+            self.selection.clear();
+            ctx.request_repaint();
+        }
     }
 
     fn modal_open(&self) -> bool {
@@ -974,6 +1084,7 @@ impl NotesGraph {
             self.flush_current()?;
             self.storage = storage;
             self.document = document;
+            self.edits = EditHistory::default();
         } else if target.id != previous.id {
             self.document.activate(target.id)?;
         } else {
@@ -998,6 +1109,7 @@ impl NotesGraph {
         }
         self.storage = storage;
         self.document = document;
+        self.edits = EditHistory::default();
         self.refresh_canvas(ctx);
     }
 
@@ -1032,12 +1144,13 @@ impl NotesGraph {
     }
 
     fn handle_close(&mut self, ctx: &egui::Context) {
-        if !self.discard_changes
-            && ctx.input(|input| input.viewport().close_requested())
-            && !self.storage.flush(&self.document)
-        {
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.close_warning = true;
+        if !self.discard_changes && ctx.input(|input| input.viewport().close_requested()) {
+            self.selection
+                .cancel_move(&mut self.document.active_mut().items);
+            if !self.storage.flush(&self.document) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                self.close_warning = true;
+            }
         }
         if !self.close_warning {
             return;

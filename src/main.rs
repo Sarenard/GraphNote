@@ -3,6 +3,7 @@ mod canvas;
 mod document;
 mod editor;
 mod formula;
+mod history;
 mod items;
 mod links;
 mod selection;

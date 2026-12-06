@@ -19,6 +19,9 @@ Avec Rust 1.88 ou plus récent, lancez `cargo run --locked` depuis le dépôt. S
 | Déplacer plusieurs objets | **Sélection**, puis tracer un rectangle depuis une zone vide et glisser la sélection |
 | Ajouter ou retirer un objet de la sélection | Maj + clic. **Suppr** efface la sélection |
 | Retrouver un endroit | **Repères** → **+ Ajouter** enregistre la vue et le zoom. Cliquer sur le nom pour y revenir |
+| Annuler ou rétablir une modification | **Ctrl+Z** ou **Ctrl+Y**, disponibles aussi dans **Édition** |
+
+L’historique s’applique aux modifications du contenu et aux repères du fichier ouvert, y compris dans ses sous-tableaux. Un trait ou un déplacement groupé compte pour une action. Ouvrir un autre fichier ou relancer NotesGraph repart avec un historique vide.
 
 ## Relier des tableaux
 

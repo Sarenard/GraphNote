@@ -2,6 +2,8 @@
 
 # Fait
 
+Rajoute un ctrl+Z et un ctrl+Y (undo et redo)
+
 Pouvoir écrire en language naturel, en latex.
 Pouvoir faire des flèches etc
 Pouvoir sélectionner des zones et les bouger

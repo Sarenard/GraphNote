@@ -17,6 +17,12 @@ pub struct TextNote {
     formula: Option<(Color32, Result<Formula, String>)>,
 }
 
+impl PartialEq for TextNote {
+    fn eq(&self, other: &Self) -> bool {
+        self.position == other.position && self.source == other.source && self.kind == other.kind
+    }
+}
+
 impl TextNote {
     pub fn new(position: Pos2, source: String, kind: NoteKind) -> Self {
         Self {
@@ -104,7 +110,7 @@ fn paint_card(painter: &Painter, bounds: Rect, palette: Palette) {
 
 pub const ACCENT: Color32 = Color32::from_rgb(79, 156, 133);
 
-#[derive(serde::Deserialize, serde::Serialize)]
+#[derive(PartialEq, serde::Deserialize, serde::Serialize)]
 pub enum Item {
     Note(TextNote),
     Drawing(Drawing),
@@ -156,21 +162,59 @@ impl Item {
         }
     }
 
-    pub fn translate(&mut self, delta: Vec2) {
-        match self {
-            Self::Note(note) => note.position += delta,
-            Self::Link(link) => link.position += delta,
-            Self::Drawing(Drawing::Freehand(points)) => {
-                for point in points {
-                    *point += delta;
-                }
-            }
-            Self::Drawing(Drawing::Arrow { start, end }) => {
-                *start += delta;
-                *end += delta;
-            }
+    pub fn clear_preview(&mut self) {
+        if let Self::Note(note) = self {
+            note.formula = None;
         }
     }
+
+    pub fn position(&self) -> ItemPosition {
+        match self {
+            Self::Note(note) => ItemPosition::Point(note.position),
+            Self::Link(link) => ItemPosition::Point(link.position),
+            Self::Drawing(Drawing::Freehand(points)) => ItemPosition::Stroke(points.clone()),
+            Self::Drawing(Drawing::Arrow { start, end }) => ItemPosition::Arrow(*start, *end),
+        }
+    }
+
+    pub fn move_from(&mut self, origin: &ItemPosition, delta: Vec2) {
+        match (self, origin) {
+            (Self::Note(note), ItemPosition::Point(point)) => note.position = *point + delta,
+            (Self::Link(link), ItemPosition::Point(point)) => link.position = *point + delta,
+            (Self::Drawing(Drawing::Freehand(points)), ItemPosition::Stroke(original)) => {
+                for (point, &start) in points.iter_mut().zip(original) {
+                    *point = start + delta;
+                }
+            }
+            (Self::Drawing(Drawing::Arrow { start, end }), ItemPosition::Arrow(from, to)) => {
+                *start = *from + delta;
+                *end = *to + delta;
+            }
+            _ => unreachable!("position d’un autre type d’objet"),
+        }
+    }
+
+    pub fn swap_position(&mut self, position: &mut ItemPosition) {
+        use std::mem::swap;
+        match (self, position) {
+            (Self::Note(note), ItemPosition::Point(point)) => swap(&mut note.position, point),
+            (Self::Link(link), ItemPosition::Point(point)) => swap(&mut link.position, point),
+            (Self::Drawing(Drawing::Freehand(points)), ItemPosition::Stroke(original)) => {
+                swap(points, original);
+            }
+            (Self::Drawing(Drawing::Arrow { start, end }), ItemPosition::Arrow(from, to)) => {
+                swap(start, from);
+                swap(end, to);
+            }
+            _ => unreachable!("position d’un autre type d’objet"),
+        }
+    }
+}
+
+pub enum ItemPosition {
+    Point(Pos2),
+    Stroke(Vec<Pos2>),
+    Arrow(Pos2, Pos2),
 }
 
 pub struct ItemGeometry {
@@ -237,7 +281,7 @@ impl ItemGeometry {
     }
 }
 
-#[derive(serde::Deserialize, serde::Serialize)]
+#[derive(PartialEq, serde::Deserialize, serde::Serialize)]
 pub enum Drawing {
     Freehand(Vec<Pos2>),
     Arrow { start: Pos2, end: Pos2 },

@@ -29,6 +29,8 @@ pub struct Document {
     pub dark: bool,
     active: CanvasId,
     boards: BTreeMap<CanvasId, Board>,
+    #[serde(default)]
+    last_canvas_id: CanvasId,
 }
 
 #[derive(Deserialize)]
@@ -52,6 +54,7 @@ impl Default for Document {
             version: VERSION,
             dark: true,
             active: ROOT,
+            last_canvas_id: ROOT,
             boards: BTreeMap::from([(
                 ROOT,
                 Board {
@@ -122,7 +125,7 @@ impl Document {
         let id = self
             .boards
             .last_key_value()
-            .and_then(|(&last, _)| last.checked_add(1))
+            .and_then(|(&last, _)| last.max(self.last_canvas_id).checked_add(1))
             .ok_or_else(|| io::Error::other("Impossible d’ajouter un identifiant de tableau."))?;
         self.boards.insert(
             id,
@@ -132,7 +135,23 @@ impl Document {
                 ..Board::default()
             },
         );
+        self.last_canvas_id = id;
         Ok(id)
+    }
+
+    pub fn contains(&self, id: CanvasId) -> bool {
+        self.boards.contains_key(&id)
+    }
+
+    pub fn take_child(&mut self, id: CanvasId) -> Board {
+        debug_assert!(id != ROOT && id != self.active);
+        self.boards
+            .remove(&id)
+            .expect("sous-tableau de la révision")
+    }
+
+    pub fn restore_child(&mut self, id: CanvasId, board: Board) {
+        assert!(self.boards.insert(id, board).is_none());
     }
 
     pub fn ancestry(&self) -> Vec<(CanvasId, &str)> {

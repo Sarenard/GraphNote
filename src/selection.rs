@@ -6,7 +6,7 @@ use eframe::egui::{
 
 use crate::{
     canvas::Camera,
-    items::{ACCENT, Item, ItemGeometry},
+    items::{ACCENT, Item, ItemGeometry, ItemPosition},
 };
 
 const DRAG_THRESHOLD: f32 = 3.0;
@@ -21,12 +21,18 @@ enum Drag {
     Move {
         start: Pos2,
         last: Pos2,
+        origins: Option<Vec<(usize, ItemPosition)>>,
     },
     Area {
         start: Pos2,
         end: Pos2,
         additive: bool,
     },
+}
+
+pub enum SelectionEdit {
+    Move(Vec<(usize, ItemPosition)>),
+    Delete(Vec<usize>),
 }
 
 impl Selection {
@@ -43,51 +49,84 @@ impl Selection {
         self.drag.is_some()
     }
 
-    pub fn translate(&mut self, ui: &Ui, camera: Camera, items: &mut Vec<Item>) -> bool {
+    pub fn is_moving(&self) -> bool {
+        matches!(
+            self.drag,
+            Some(Drag::Move {
+                origins: Some(_),
+                ..
+            })
+        )
+    }
+
+    pub fn cancel_move(&mut self, items: &mut [Item]) {
+        if let Some(Drag::Move {
+            origins: Some(origins),
+            ..
+        }) = self.drag.take()
+        {
+            for (index, mut original) in origins {
+                items[index].swap_position(&mut original);
+            }
+        }
+    }
+
+    pub fn edit(&mut self, ui: &Ui, camera: Camera, items: &mut [Item]) -> Option<SelectionEdit> {
         ui.input(|input| {
             if input.key_pressed(Key::Escape) {
-                let mut changed = false;
-                if let Some(Drag::Move { start, last }) = self.drag
-                    && start != last
-                {
-                    for &index in &self.indices {
-                        items[index].translate((start - last) / camera.zoom);
-                    }
-                    changed = true;
-                }
+                self.cancel_move(items);
                 self.clear();
-                return changed;
+                return None;
             }
             if !input.focused {
-                self.drag = None;
-                return false;
+                self.cancel_move(items);
+                return None;
             }
-            if let Some(Drag::Move { start, last }) = &mut self.drag
-                && let Some(position) = input.pointer.interact_pos()
-                && position != *last
-                && (*start != *last || start.distance(position) >= DRAG_THRESHOLD)
+
+            if let Some(Drag::Move {
+                start,
+                last,
+                origins,
+            }) = &mut self.drag
             {
-                let delta = (position - *last) / camera.zoom;
-                for &index in &self.indices {
-                    items[index].translate(delta);
+                if let Some(position) = input.pointer.interact_pos()
+                    && position != *last
+                    && (origins.is_some() || start.distance(position) >= DRAG_THRESHOLD)
+                {
+                    let origins = origins.get_or_insert_with(|| {
+                        self.indices
+                            .iter()
+                            .map(|&index| (index, items[index].position()))
+                            .collect()
+                    });
+                    let delta = (position - *start) / camera.zoom;
+                    for (index, origin) in origins {
+                        items[*index].move_from(origin, delta);
+                    }
+                    *last = position;
                 }
-                *last = position;
-                return true;
+                if !input.pointer.button_down(PointerButton::Primary)
+                    && let Some(Drag::Move {
+                        start,
+                        last,
+                        origins: Some(origins),
+                    }) = self.drag.take()
+                    && last != start
+                {
+                    return Some(SelectionEdit::Move(origins));
+                }
+                return None;
             }
+
             if self.drag.is_none()
                 && !self.indices.is_empty()
                 && (input.key_pressed(Key::Delete) || input.key_pressed(Key::Backspace))
             {
-                let mut index = 0;
-                items.retain(|_| {
-                    let keep = !self.indices.contains(&index);
-                    index += 1;
-                    keep
-                });
-                self.clear();
-                return true;
+                return Some(SelectionEdit::Delete(
+                    std::mem::take(&mut self.indices).into_iter().collect(),
+                ));
             }
-            false
+            None
         })
     }
 
@@ -152,6 +191,7 @@ impl Selection {
             self.drag = Some(Drag::Move {
                 start: position,
                 last: position,
+                origins: None,
             });
         } else if !additive
             && self.indices.len() > 1
@@ -160,6 +200,7 @@ impl Selection {
             self.drag = Some(Drag::Move {
                 start: position,
                 last: position,
+                origins: None,
             });
         } else {
             self.drag = Some(Drag::Area {

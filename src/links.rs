@@ -26,7 +26,7 @@ impl CanvasTarget {
     }
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(PartialEq, Deserialize, Serialize)]
 pub struct LinkBlock {
     pub position: Pos2,
     pub label: String,
