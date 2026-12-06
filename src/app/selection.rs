@@ -11,6 +11,7 @@ use crate::{
         camera::Camera,
         items::{Item, ItemGeometry, ItemPosition},
     },
+    document::Board,
 };
 
 const DRAG_THRESHOLD: f32 = 3.0;
@@ -41,14 +42,19 @@ pub enum SelectionEdit {
 
 pub struct SelectionView<'a> {
     pub items: &'a [Item],
-    pub geometry: &'a [ItemGeometry],
+    pub geometry: &'a [(usize, ItemGeometry)],
     pub camera: &'a Camera,
     pub viewport: Rect,
 }
 
 impl SelectionView<'_> {
     fn outline(&self, index: usize) -> Rect {
-        self.items[index].selection_bounds(&self.geometry[index], self.camera, self.viewport)
+        let geometry = self
+            .geometry
+            .binary_search_by_key(&index, |(item, _)| *item)
+            .ok()
+            .map(|position| &self.geometry[position].1);
+        self.items[index].selection_bounds(geometry, self.camera, self.viewport)
     }
 }
 
@@ -84,27 +90,25 @@ impl Selection {
         )
     }
 
-    pub fn cancel_move(&mut self, items: &mut [Item]) {
+    pub fn cancel_move(&mut self, board: &mut Board) {
         if let Some(Drag::Move {
-            origins: Some(origins),
+            origins: Some(mut origins),
             ..
         }) = self.drag.take()
         {
-            for (index, mut original) in origins {
-                items[index].swap_position(&mut original);
-            }
+            board.swap_item_positions(&mut origins);
         }
     }
 
-    pub fn edit(&mut self, ui: &Ui, camera: &Camera, items: &mut [Item]) -> Option<SelectionEdit> {
+    pub fn edit(&mut self, ui: &Ui, camera: &Camera, board: &mut Board) -> Option<SelectionEdit> {
         ui.input(|input| {
             if input.key_pressed(Key::Escape) {
-                self.cancel_move(items);
+                self.cancel_move(board);
                 self.clear();
                 return None;
             }
             if !input.focused {
-                self.cancel_move(items);
+                self.cancel_move(board);
                 return None;
             }
 
@@ -121,13 +125,11 @@ impl Selection {
                     let origins = origins.get_or_insert_with(|| {
                         self.indices
                             .iter()
-                            .map(|&index| (index, items[index].position()))
+                            .map(|&index| (index, board.items()[index].position()))
                             .collect()
                     });
                     let delta = camera.zoom.world_delta(position - *start);
-                    for (index, origin) in origins {
-                        items[*index].move_from(origin, &delta);
-                    }
+                    board.move_items(origins, &delta);
                     *last = position;
                 }
                 if !input.pointer.button_down(PointerButton::Primary)
@@ -191,9 +193,8 @@ impl Selection {
                     self.indices.extend(
                         view.geometry
                             .iter()
-                            .enumerate()
                             .filter(|(_, item)| item.intersects(area))
-                            .map(|(index, _)| index),
+                            .map(|&(index, _)| index),
                     );
                 }
             }
@@ -303,8 +304,12 @@ fn selection_frame(bounds: Rect, padding: f32, pixels_per_point: f32) -> Rect {
     )
 }
 
-pub fn hit_test(geometry: &[ItemGeometry], position: Pos2) -> Option<usize> {
-    geometry.iter().rposition(|item| item.contains(position))
+pub fn hit_test(geometry: &[(usize, ItemGeometry)], position: Pos2) -> Option<usize> {
+    geometry
+        .iter()
+        .rev()
+        .find(|(_, item)| item.contains(position))
+        .map(|&(index, _)| index)
 }
 
 #[cfg(test)]
@@ -344,14 +349,14 @@ mod tests {
         let _ = ctx.run(RawInput::default(), |ctx| {
             let painter = Painter::new(ctx.clone(), LayerId::background(), viewport);
             let shape = item.paint(&painter, &camera, viewport, Palette::new(true));
-            let bounds = item.selection_bounds(&shape, &camera, viewport);
+            let bounds = item.selection_bounds(Some(&shape), &camera, viewport);
             assert!(shape.bounds.left() > -20.0);
             assert!(bounds.left() < -99_000.0);
 
             let original = item.position();
             item.move_from(&original, &WorldPoint::from_units(15.0, 8.0));
             let shape = item.paint(&painter, &camera, viewport, Palette::new(true));
-            let moved = item.selection_bounds(&shape, &camera, viewport);
+            let moved = item.selection_bounds(Some(&shape), &camera, viewport);
             let expected = bounds.translate(Vec2::new(15.0, 8.0));
             assert!(moved.min.distance(expected.min) < 0.02);
             assert!(moved.max.distance(expected.max) < 0.02);

@@ -1,0 +1,222 @@
+use std::collections::BTreeSet;
+
+use crate::board::{
+    coordinates::{Coordinate, WorldBounds},
+    items::Item,
+};
+
+const LEAF_SIZE: usize = 16;
+const MAX_PENDING: usize = 128;
+
+#[derive(Default)]
+pub(super) struct VisibilityIndex {
+    indexed: Option<Box<IndexedScene>>,
+    modified: BTreeSet<usize>,
+}
+
+impl VisibilityIndex {
+    pub(super) fn invalidate(&mut self) {
+        self.indexed = None;
+        self.modified.clear();
+    }
+
+    pub(super) fn item_changed(&mut self, index: usize) {
+        if self.indexed.as_ref().is_some_and(|scene| index < scene.len) {
+            self.modified.insert(index);
+        }
+    }
+
+    pub(super) fn visible(
+        &mut self,
+        items: &[Item],
+        area: &WorldBounds,
+        pixel: &Coordinate,
+    ) -> Vec<usize> {
+        if self.indexed.as_ref().is_none_or(|scene| {
+            items.len() < scene.len || items.len() - scene.len + self.modified.len() > MAX_PENDING
+        }) {
+            self.indexed = Some(Box::new(IndexedScene::new(items)));
+            self.modified.clear();
+        }
+        let scene = self
+            .indexed
+            .as_ref()
+            .expect("index de visibilité initialisé");
+        let mut visible = Vec::new();
+        if let Some(tree) = &scene.tree {
+            tree.query(&scene.entries, area, pixel, &self.modified, &mut visible);
+        }
+
+        // Recheck edits in place and new tail items while the tree remains reusable.
+        visible.extend(
+            self.modified
+                .iter()
+                .copied()
+                .chain(scene.len..items.len())
+                .filter(|&index| {
+                    items[index]
+                        .visibility_bounds()
+                        .is_some_and(|bounds| bounds.intersects(area) && bounds.extent() >= *pixel)
+                }),
+        );
+        visible.sort_unstable();
+        visible
+    }
+}
+
+struct IndexedScene {
+    len: usize,
+    entries: Vec<Entry>,
+    tree: Option<Node>,
+}
+
+impl IndexedScene {
+    fn new(items: &[Item]) -> Self {
+        let mut entries: Vec<_> = items
+            .iter()
+            .enumerate()
+            .filter_map(|(index, item)| {
+                let bounds = item.visibility_bounds()?;
+                Some(Entry {
+                    index,
+                    extent: bounds.extent(),
+                    bounds,
+                })
+            })
+            .collect();
+        let tree = (!entries.is_empty()).then(|| Node::build(&mut entries, false));
+        Self {
+            len: items.len(),
+            entries,
+            tree,
+        }
+    }
+}
+
+struct Entry {
+    index: usize,
+    bounds: WorldBounds,
+    extent: Coordinate,
+}
+
+struct Node {
+    bounds: WorldBounds,
+    max_extent: Coordinate,
+    split: Option<Split>,
+}
+
+struct Split {
+    middle: usize,
+    low: Box<Node>,
+    high: Box<Node>,
+}
+
+impl Node {
+    fn build(entries: &mut [Entry], vertical: bool) -> Self {
+        if entries.len() <= LEAF_SIZE {
+            let mut bounds = entries[0].bounds.clone();
+            let mut max_extent = &entries[0].extent;
+            for entry in &entries[1..] {
+                bounds.include(&entry.bounds);
+                max_extent = max_extent.max(&entry.extent);
+            }
+            return Self {
+                bounds,
+                max_extent: max_extent.clone(),
+                split: None,
+            };
+        }
+
+        let middle = entries.len() / 2;
+        entries.select_nth_unstable_by(middle, |first, second| {
+            if vertical {
+                first.bounds.min.y.cmp(&second.bounds.min.y)
+            } else {
+                first.bounds.min.x.cmp(&second.bounds.min.x)
+            }
+            .then_with(|| first.index.cmp(&second.index))
+        });
+        let (low, high) = entries.split_at_mut(middle);
+        let low = Box::new(Self::build(low, !vertical));
+        let high = Box::new(Self::build(high, !vertical));
+        let mut bounds = low.bounds.clone();
+        bounds.include(&high.bounds);
+        let max_extent = (&low.max_extent).max(&high.max_extent).clone();
+        Self {
+            bounds,
+            max_extent,
+            split: Some(Split { middle, low, high }),
+        }
+    }
+
+    fn query(
+        &self,
+        entries: &[Entry],
+        area: &WorldBounds,
+        pixel: &Coordinate,
+        modified: &BTreeSet<usize>,
+        found: &mut Vec<usize>,
+    ) {
+        if self.max_extent < *pixel || !self.bounds.intersects(area) {
+            return;
+        }
+        if let Some(split) = &self.split {
+            let (low, high) = entries.split_at(split.middle);
+            split.low.query(low, area, pixel, modified, found);
+            split.high.query(high, area, pixel, modified, found);
+        } else {
+            found.extend(
+                entries
+                    .iter()
+                    .filter(|entry| {
+                        entry.extent >= *pixel
+                            && entry.bounds.intersects(area)
+                            && !modified.contains(&entry.index)
+                    })
+                    .map(|entry| entry.index),
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::board::{
+        coordinates::WorldPoint,
+        items::{Drawing, DrawingPath},
+    };
+
+    fn dot(x: f64, width: f64) -> Item {
+        let mut drawing = Drawing::new(
+            DrawingPath::Freehand(vec![WorldPoint::from_units(x, 0.0)]),
+            None,
+        );
+        drawing.set_width(Coordinate::from_float(width));
+        Item::Drawing(drawing)
+    }
+
+    #[test]
+    fn visibility_keeps_paint_order_and_accounts_for_edits_and_physical_pixels() {
+        let mut items = vec![dot(4.0, 2.0), dot(8.0, 0.75), dot(200.0, 2.0)];
+        items.extend((0..40).map(|index| dot(10_000.0 - f64::from(index), 2.0)));
+        let area = WorldBounds {
+            min: WorldPoint::from_units(-10.0, -10.0),
+            max: WorldPoint::from_units(10.0, 10.0),
+        };
+        let mut index = VisibilityIndex::default();
+        let one = Coordinate::from_float(1.0);
+        let half = Coordinate::from_float(0.5);
+        assert_eq!(index.visible(&items, &area, &one), [0]);
+        assert_eq!(index.visible(&items, &area, &half), [0, 1]);
+        items[2] = dot(2.0, 2.0);
+        index.item_changed(2);
+        items[0] = dot(300.0, 2.0);
+        index.item_changed(0);
+        items.push(dot(-4.0, 2.0));
+        assert_eq!(index.visible(&items, &area, &one), [2, items.len() - 1]);
+        items.remove(0);
+        index.invalidate();
+        assert_eq!(index.visible(&items, &area, &one), [1, items.len() - 1]);
+    }
+}

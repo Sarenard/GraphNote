@@ -7,10 +7,14 @@ pub use drawing::{Drawing, DrawingPath};
 pub use geometry::ItemGeometry;
 pub use note::{Alignment, NoteKind, NoteStyle, TextNote};
 
-use egui::{Painter, Rect};
+use egui::{Painter, Rect, Vec2};
 
 use self::geometry::ShapeHit;
-use super::{camera::Camera, coordinates::WorldPoint, link::LinkBlock};
+use super::{
+    camera::{Camera, Zoom},
+    coordinates::{WorldBounds, WorldPoint},
+    link::LinkBlock,
+};
 use crate::app::theme::Palette;
 
 #[derive(PartialEq, serde::Deserialize, serde::Serialize)]
@@ -66,17 +70,32 @@ impl Item {
         }
     }
 
+    pub fn visibility_bounds(&self) -> Option<WorldBounds> {
+        let card = |position: &WorldPoint, scale: Zoom, size: Vec2| WorldBounds {
+            min: position.clone(),
+            max: position.offset(&scale.world_delta(size)),
+        };
+        match self {
+            Self::Drawing(drawing) => drawing.visibility_bounds(),
+            Self::Note(note) => Some(card(&note.position, note.scale, note.size_upper_bound())),
+            Self::Link(link) => Some(card(&link.position, link.scale, link.size_upper_bound())),
+        }
+    }
+
     pub fn selection_bounds(
         &self,
-        geometry: &ItemGeometry,
+        geometry: Option<&ItemGeometry>,
         camera: &Camera,
         viewport: Rect,
     ) -> Rect {
+        let anchor =
+            |point: &WorldPoint| Rect::from_min_size(camera.to_screen(point, viewport), Vec2::ZERO);
+        let bounds = geometry.map_or(Rect::NOTHING, |geometry| geometry.bounds);
         match self {
-            Self::Drawing(drawing) => drawing
-                .selection_bounds(camera, viewport)
-                .union(geometry.bounds),
-            _ => geometry.bounds,
+            Self::Drawing(drawing) => drawing.selection_bounds(camera, viewport).union(bounds),
+            Self::Note(note) if bounds.is_negative() => anchor(&note.position),
+            Self::Link(link) if bounds.is_negative() => anchor(&link.position),
+            _ => bounds,
         }
     }
 

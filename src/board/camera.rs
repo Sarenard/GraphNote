@@ -373,11 +373,15 @@ mod tests {
 
         let mut note = TextNote::new(point.clone(), "Note profonde".into(), NoteKind::Text);
         note.scale = camera.zoom;
-        document.active_mut().items.push(Item::Note(note));
+        crate::document::history::EditHistory::default().put_item(
+            &mut document,
+            None,
+            Item::Note(note),
+        );
         let bytes = serde_json::to_vec(&document).unwrap();
         let read = Document::read(bytes.as_slice()).unwrap();
         assert_eq!(read.active().camera, document.active().camera);
-        let Item::Note(note) = &read.active().items[0] else {
+        let Item::Note(note) = &read.active().items()[0] else {
             panic!("note attendue");
         };
         assert_eq!(note.position, point);

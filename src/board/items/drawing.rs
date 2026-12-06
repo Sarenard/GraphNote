@@ -114,6 +114,14 @@ impl Drawing {
         })
     }
 
+    pub(super) fn visibility_bounds(&self) -> Option<WorldBounds> {
+        let mut bounds = self.world_bounds()?.clone();
+        if matches!(self.path, DrawingPath::Arrow { .. }) {
+            bounds.expand(&Coordinate::from_float(20.0));
+        }
+        Some(bounds)
+    }
+
     pub(super) fn is_valid(&self) -> bool {
         if self.width.as_ref().is_some_and(|width| !width.positive()) {
             return false;

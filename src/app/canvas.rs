@@ -55,9 +55,7 @@ impl NotesGraph {
         let selecting = !navigating && !modal_open && self.tool == Tool::Select;
         let selection_count = self.selection.len();
         if selecting
-            && let Some(edit) =
-                self.selection
-                    .edit(ui, &camera, &mut self.document.active_mut().items)
+            && let Some(edit) = self.selection.edit(ui, &camera, self.document.active_mut())
         {
             match edit {
                 SelectionEdit::Move(origins) => {
@@ -82,20 +80,17 @@ impl NotesGraph {
             }
         }
 
-        let geometry: Vec<_> = self
-            .document
-            .active_mut()
-            .items
-            .iter_mut()
-            .map(|item| item.paint(&painter, &camera, self.viewport, palette))
-            .collect();
+        let geometry =
+            self.document
+                .active_mut()
+                .paint_items(&painter, &camera, self.viewport, palette);
         if let Some(gesture) = &self.drawing {
             gesture
                 .drawing
                 .paint(&painter, &camera, self.viewport, palette.ink);
         }
         let selection_view = SelectionView {
-            items: &self.document.active().items,
+            items: self.document.active().items(),
             geometry: &geometry,
             camera: &camera,
             viewport: self.viewport,
@@ -109,7 +104,7 @@ impl NotesGraph {
         self.selection.paint(&painter, &selection_view);
 
         if self.document.active().background.is_grid()
-            && self.document.active().items.is_empty()
+            && self.document.active().items().is_empty()
             && self.drawing.is_none()
         {
             let middle = self.viewport.center();
@@ -142,8 +137,9 @@ impl NotesGraph {
         }
         if self.tool == Tool::Select
             && let Some(position) = response.hover_pos()
-            && hit_test(&geometry, position)
-                .is_some_and(|index| matches!(&self.document.active().items[index], Item::Link(_)))
+            && hit_test(&geometry, position).is_some_and(|index| {
+                matches!(&self.document.active().items()[index], Item::Link(_))
+            })
         {
             response
                 .clone()
@@ -158,7 +154,7 @@ impl NotesGraph {
         {
             let hit = hit_test(&geometry, position);
             let world = camera.to_world(position, self.viewport);
-            match hit.map(|index| (index, &self.document.active().items[index])) {
+            match hit.map(|index| (index, &self.document.active().items()[index])) {
                 Some((index, Item::Link(link))) if self.tool == Tool::Link => {
                     let mut editor = LinkEditor::edit(index, link);
                     if let Some(path) = &link.target.file {

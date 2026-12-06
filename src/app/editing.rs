@@ -195,7 +195,7 @@ impl NotesGraph {
                             }
                         };
                     if !items.is_empty() {
-                        let start = self.document.active().items.len();
+                        let start = self.document.active().items().len();
                         let end = start + items.len();
                         self.edits.append_items(&mut self.document, items);
                         self.selection.select(start..end);
@@ -216,7 +216,7 @@ impl NotesGraph {
         let items = self
             .selection
             .indices()
-            .map(|index| &self.document.active().items[index])
+            .map(|index| &self.document.active().items()[index])
             .collect();
         match clipboard::copy(self.storage.path(), items) {
             Ok(text) => {

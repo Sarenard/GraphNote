@@ -2,6 +2,8 @@
 
 # Fait
 
+Est ce que ça lag si jamais y a BEAUCOUP TROP d'objets? Si oui regarde comment optimiser pour ne pas afficher les objets qu'on ne devrait pas voir (off screen, ou plus petits qu'un pixel (vérifie la taille d'un pixel))
+
 Les boites de sélection sont un peu janky quand on zoome dessus alors qu'elles sont touuutes petites.
 
 Si jamais j'ai un brush de stylo TRES grand et que je zoome très très fort à coté parfois il disparait alors qu'on devrait encore le voir un peu. Fais en sorte que le zooming in soit parfait

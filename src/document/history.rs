@@ -37,7 +37,7 @@ enum Change {
 
 enum ChildEdit {
     Remove(CanvasId),
-    Restore(CanvasId, Board),
+    Restore(CanvasId, Box<Board>),
 }
 
 enum ListEdit<T> {
@@ -93,25 +93,39 @@ impl<T: PartialEq> ListEdit<T> {
     }
 }
 
+impl ListEdit<Item> {
+    fn apply_items(self, board: &mut Board) -> Self {
+        match &self {
+            Self::Replace(index, _) => board.visibility.item_changed(*index),
+            Self::Insert(entries)
+                if entries
+                    .first()
+                    .is_none_or(|(index, _)| *index == board.items.len()) => {}
+            _ => board.visibility.invalidate(),
+        }
+        self.apply(&mut board.items)
+    }
+}
+
 impl Change {
     fn apply(self, document: &mut Document) -> Self {
         match self {
-            Self::Items(items) => Self::Items(items.apply(&mut document.active_mut().items)),
+            Self::Items(items) => Self::Items(items.apply_items(document.active_mut())),
             Self::Move(mut positions) => {
-                for (index, position) in &mut positions {
-                    document.active_mut().items[*index].swap_position(position);
-                }
+                document.active_mut().swap_item_positions(&mut positions);
                 Self::Move(positions)
             }
             Self::Waypoint(waypoint) => {
                 Self::Waypoint(waypoint.apply(&mut document.active_mut().waypoints))
             }
             Self::ChildLink { link, child } => {
-                let link = link.apply(&mut document.active_mut().items);
+                let link = link.apply_items(document.active_mut());
                 let child = match child {
-                    ChildEdit::Remove(id) => ChildEdit::Restore(id, document.take_child(id)),
+                    ChildEdit::Remove(id) => {
+                        ChildEdit::Restore(id, Box::new(document.take_child(id)))
+                    }
                     ChildEdit::Restore(id, board) => {
-                        document.restore_child(id, board);
+                        document.restore_child(id, *board);
                         ChildEdit::Remove(id)
                     }
                 };
@@ -209,7 +223,7 @@ impl EditHistory {
         let Some(edit) = ListEdit::put(&document.active().items, index, link) else {
             return Ok(false);
         };
-        let inverse = edit.apply(&mut document.active_mut().items);
+        let inverse = edit.apply_items(document.active_mut());
         let change = if let Some(id) = child {
             Change::ChildLink {
                 link: inverse,

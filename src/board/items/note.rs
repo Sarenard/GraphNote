@@ -114,6 +114,29 @@ impl TextNote {
         self.formula = None;
     }
 
+    pub(super) fn size_upper_bound(&self) -> Vec2 {
+        let font = f32::from(self.style.font_size);
+        let wrap = 512.0_f32.max(f32::from(self.style.min_width) - 28.0);
+        let length = self.source.len() as f32;
+        // A byte can occupy at most a row. Leave room for glyph overhang and fallback fonts.
+        let text = Vec2::new(wrap + 4.0 * font, 4.0 * font * (length + 1.0));
+        let content = if self.kind == NoteKind::Latex {
+            let delimiters = self.source.bytes().filter(|&ch| ch == b'$').count();
+            let formula_side = 4098.0 * font / 17.0;
+            // Text within LaTeX can also contain an unbroken run.
+            Vec2::new(
+                text.x.max(4.0 * font * length) + formula_side,
+                text.y + formula_side,
+            ) + Vec2::splat(formula_side * (delimiters / 2) as f32)
+        } else {
+            text
+        };
+        (content + Vec2::splat(28.0)).max(Vec2::new(
+            self.style.min_width.into(),
+            self.style.min_height.into(),
+        ))
+    }
+
     pub fn prepare_formula(
         &mut self,
         ctx: &eframe::egui::Context,
@@ -165,7 +188,9 @@ impl TextNote {
         if let Some((_, Ok(formula))) = &self.formula {
             let layout = formula.layout(painter, font, ink, wrap);
             let (bounds, size) = card(layout.size);
-            if viewport.intersects(bounds) {
+            if viewport.intersects(bounds)
+                && bounds.size().max_elem() * painter.pixels_per_point() >= 1.0
+            {
                 paint_card(painter, bounds, palette);
                 if let Some(scale) = camera.zoom.text_scale(self.scale) {
                     let position = self
@@ -187,7 +212,9 @@ impl TextNote {
         job.halign = self.style.horizontal.horizontal();
         let text = painter.layout_job(job);
         let (bounds, size) = card(text.size());
-        if viewport.intersects(bounds) {
+        if viewport.intersects(bounds)
+            && bounds.size().max_elem() * painter.pixels_per_point() >= 1.0
+        {
             paint_card(painter, bounds, palette);
             if let Some(scale) = camera.zoom.text_scale(self.scale) {
                 let position = self.position.offset(

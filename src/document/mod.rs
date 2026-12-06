@@ -9,11 +9,19 @@ use serde::{Deserialize, Serialize};
 pub mod clipboard;
 pub mod history;
 pub mod storage;
+mod visibility;
 
-use crate::board::{
-    camera::{Background, Camera},
-    items::Item,
+use egui::{Painter, Rect};
+
+use crate::{
+    app::theme::Palette,
+    board::{
+        camera::{Background, Camera},
+        coordinates::{WorldBounds, WorldPoint},
+        items::{Item, ItemGeometry, ItemPosition},
+    },
 };
+use visibility::VisibilityIndex;
 
 const FORMAT: &str = "notesgraph";
 const VERSION: u32 = 3;
@@ -34,8 +42,57 @@ pub struct Board {
     pub camera: Camera,
     #[serde(default, skip_serializing_if = "Background::is_grid")]
     pub background: Background,
-    pub items: Vec<Item>,
+    items: Vec<Item>,
     pub waypoints: Vec<Waypoint>,
+    #[serde(skip)]
+    visibility: VisibilityIndex,
+}
+
+impl Board {
+    pub fn items(&self) -> &[Item] {
+        &self.items
+    }
+
+    pub fn move_items(&mut self, origins: &[(usize, ItemPosition)], delta: &WorldPoint) {
+        for (index, position) in origins {
+            self.items[*index].move_from(position, delta);
+            self.visibility.item_changed(*index);
+        }
+    }
+
+    pub fn swap_item_positions(&mut self, positions: &mut [(usize, ItemPosition)]) {
+        for (index, position) in positions {
+            self.items[*index].swap_position(position);
+            self.visibility.item_changed(*index);
+        }
+    }
+
+    pub fn paint_items(
+        &mut self,
+        painter: &Painter,
+        camera: &Camera,
+        viewport: Rect,
+        palette: Palette,
+    ) -> Vec<(usize, ItemGeometry)> {
+        let pixel = painter.pixels_per_point().recip();
+        let margin = viewport.expand(pixel);
+        let area = WorldBounds {
+            min: camera.to_world(margin.min, viewport),
+            max: camera.to_world(margin.max, viewport),
+        };
+        let pixel = camera.zoom.world_length(pixel);
+        self.visibility
+            .visible(&self.items, &area, &pixel)
+            .into_iter()
+            .map(|index| {
+                (
+                    index,
+                    self.items[index].paint(painter, camera, viewport, palette),
+                )
+            })
+            .filter(|(_, geometry)| !geometry.bounds.is_negative())
+            .collect()
+    }
 }
 
 #[derive(Deserialize, Serialize)]

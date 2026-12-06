@@ -269,6 +269,24 @@ impl WorldBounds {
         self.max.x = &self.max.x + radius;
         self.max.y = &self.max.y + radius;
     }
+
+    pub fn include(&mut self, other: &Self) {
+        self.min.x = (&self.min.x).min(&other.min.x).clone();
+        self.min.y = (&self.min.y).min(&other.min.y).clone();
+        self.max.x = (&self.max.x).max(&other.max.x).clone();
+        self.max.y = (&self.max.y).max(&other.max.y).clone();
+    }
+
+    pub fn intersects(&self, other: &Self) -> bool {
+        self.min.x <= other.max.x
+            && self.max.x >= other.min.x
+            && self.min.y <= other.max.y
+            && self.max.y >= other.min.y
+    }
+
+    pub fn extent(&self) -> Coordinate {
+        (&self.max.x - &self.min.x).max(&self.max.y - &self.min.y)
+    }
 }
 
 struct WorldBoundsRef<'a> {

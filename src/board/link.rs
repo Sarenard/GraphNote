@@ -35,6 +35,19 @@ pub struct LinkBlock {
 }
 
 impl LinkBlock {
+    pub fn size_upper_bound(&self) -> Vec2 {
+        let target_length = self
+            .target
+            .file
+            .as_deref()
+            .and_then(|path| path.file_name())
+            .map_or(16, |name| name.to_string_lossy().len());
+        Vec2::new(
+            266.0,
+            32.0 + 68.0 * (self.label.len() + 1) as f32 + 48.0 * (target_length + 1) as f32,
+        )
+    }
+
     pub fn paint(
         &self,
         painter: &Painter,
@@ -71,7 +84,9 @@ impl LinkBlock {
             self.scale,
             viewport,
         );
-        if viewport.intersects(bounds) {
+        if viewport.intersects(bounds)
+            && bounds.size().max_elem() * painter.pixels_per_point() >= 1.0
+        {
             painter.rect(
                 bounds,
                 7.0,

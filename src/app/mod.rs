@@ -176,8 +176,7 @@ impl eframe::App for NotesGraph {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        self.selection
-            .cancel_move(&mut self.document.active_mut().items);
+        self.selection.cancel_move(self.document.active_mut());
         if !self.discard_changes
             && !self.storage.flush(&self.document)
             && let Some(error) = &self.storage.error
