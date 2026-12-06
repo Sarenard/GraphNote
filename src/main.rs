@@ -3,6 +3,7 @@ mod canvas;
 mod editor;
 mod formula;
 mod items;
+mod selection;
 
 fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {

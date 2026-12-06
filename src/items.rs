@@ -107,6 +107,103 @@ pub enum Item {
     Drawing(Drawing),
 }
 
+impl Item {
+    pub fn paint(
+        &mut self,
+        painter: &Painter,
+        camera: Camera,
+        viewport: Rect,
+        palette: Palette,
+    ) -> ItemGeometry {
+        match self {
+            Self::Note(note) => ItemGeometry {
+                bounds: note.paint(painter, camera, viewport, palette),
+                shape: ShapeHit::Card,
+            },
+            Self::Drawing(drawing) => drawing.paint(painter, camera, viewport, palette.ink),
+        }
+    }
+
+    pub fn translate(&mut self, delta: Vec2) {
+        match self {
+            Self::Note(note) => note.position += delta,
+            Self::Drawing(Drawing::Freehand(points)) => {
+                for point in points {
+                    *point += delta;
+                }
+            }
+            Self::Drawing(Drawing::Arrow { start, end }) => {
+                *start += delta;
+                *end += delta;
+            }
+        }
+    }
+}
+
+pub struct ItemGeometry {
+    pub bounds: Rect,
+    shape: ShapeHit,
+}
+
+enum ShapeHit {
+    Card,
+    Path { points: Vec<Pos2>, width: f32 },
+}
+
+impl ItemGeometry {
+    fn path(points: Vec<Pos2>, width: f32) -> Self {
+        let bounds = Rect::from_points(&points).expand(width * 0.5);
+        Self {
+            bounds,
+            shape: ShapeHit::Path { points, width },
+        }
+    }
+
+    pub fn contains(&self, position: Pos2) -> bool {
+        match &self.shape {
+            ShapeHit::Card => self.bounds.contains(position),
+            ShapeHit::Path { points, width } => {
+                let tolerance = 5.0 + width * 0.5;
+                self.bounds.expand(5.0).contains(position)
+                    && match points.as_slice() {
+                        [single] => single.distance(position) <= tolerance,
+                        _ => points.windows(2).any(|segment| {
+                            let [start, end] = [segment[0], segment[1]];
+                            let line = end - start;
+                            let t = if line == Vec2::ZERO {
+                                0.0
+                            } else {
+                                ((position - start).dot(line) / line.length_sq()).clamp(0.0, 1.0)
+                            };
+                            position.distance(start + line * t) <= tolerance
+                        }),
+                    }
+            }
+        }
+    }
+
+    pub fn intersects(&self, area: Rect) -> bool {
+        if !self.bounds.intersects(area) {
+            return false;
+        }
+        match &self.shape {
+            ShapeHit::Card => true,
+            ShapeHit::Path { points, width } => {
+                let area = area.expand(width * 0.5);
+                match points.as_slice() {
+                    [single] => area.contains(*single),
+                    _ => points.windows(2).any(|segment| {
+                        let [start, end] = [segment[0], segment[1]];
+                        area.intersects(Rect::from_two_pos(start, end))
+                            && (start == end
+                                || area.intersects_ray(start, (end - start).normalized()))
+                    }),
+                }
+            }
+        }
+    }
+}
+
 pub enum Drawing {
     Freehand(Vec<Pos2>),
     Arrow { start: Pos2, end: Pos2 },
@@ -134,27 +231,41 @@ impl Drawing {
         }
     }
 
-    pub fn paint(&self, painter: &Painter, camera: Camera, viewport: Rect, ink: Color32) {
+    pub fn paint(
+        &self,
+        painter: &Painter,
+        camera: Camera,
+        viewport: Rect,
+        ink: Color32,
+    ) -> ItemGeometry {
         let stroke = Stroke::new((2.6 * camera.zoom).max(0.9), ink);
         let screen = |point| camera.to_screen(point, viewport);
-        match self {
-            Self::Freehand(points) => match points.as_slice() {
-                [] => {}
-                [single] => {
-                    painter.circle_filled(screen(*single), stroke.width * 0.5, ink);
+        let points = match self {
+            Self::Freehand(points) => {
+                let path: Vec<_> = points.iter().copied().map(screen).collect();
+                match path.as_slice() {
+                    [] => {}
+                    [single] => {
+                        painter.circle_filled(*single, stroke.width * 0.5, ink);
+                    }
+                    _ => {
+                        if viewport.intersects(Rect::from_points(&path).expand(stroke.width * 0.5))
+                        {
+                            painter.add(Shape::line(path.clone(), stroke));
+                        }
+                    }
                 }
-                _ => {
-                    let path = points.iter().copied().map(screen).collect();
-                    painter.add(Shape::line(path, stroke));
-                }
-            },
+                path
+            }
             Self::Arrow { start, end } => {
                 let [start, tip, left, right] =
                     arrow_points(screen(*start), screen(*end), camera.zoom);
                 painter.line_segment([start, tip], stroke);
                 painter.add(Shape::line(vec![left, tip, right], stroke));
+                vec![start, tip, left, tip, right]
             }
-        }
+        };
+        ItemGeometry::path(points, stroke.width)
     }
 }
 

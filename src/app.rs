@@ -7,6 +7,7 @@ use crate::{
     canvas::Camera,
     editor::{EditorAction, NoteEditor},
     items::{ACCENT, Drawing, Item, NoteKind, TextNote},
+    selection::{Selection, hit_test},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -21,7 +22,7 @@ enum Tool {
 impl Tool {
     fn hint(self) -> &'static str {
         match self {
-            Self::Select => "Double-cliquez sur une note pour la modifier",
+            Self::Select => "Glissez pour sélectionner ou déplacer",
             Self::Latex => "Cliquez sur le tableau pour ajouter une formule",
             Self::Arrow => "Glissez du départ vers la pointe de la flèche",
             Self::Pen => "Glissez pour dessiner à main levée",
@@ -80,6 +81,7 @@ pub struct NotesGraph {
     viewport: Rect,
     items: Vec<Item>,
     drawing: Option<Drawing>,
+    selection: Selection,
     tool: Tool,
     editor: Option<NoteEditor>,
 }
@@ -93,6 +95,7 @@ impl Default for NotesGraph {
             viewport: Rect::NOTHING,
             items: Vec::new(),
             drawing: None,
+            selection: Selection::default(),
             tool: Tool::Select,
             editor: None,
         }
@@ -142,7 +145,9 @@ impl NotesGraph {
                                 .stroke(Stroke::new(1.0_f32, ACCENT))
                                 .fill(palette.canvas);
                         }
-                        if ui.add(button).on_hover_text(tool.hint()).clicked() {
+
+                        if ui.add(button).on_hover_text(tool.hint()).clicked() && !selected {
+                            self.selection.clear();
                             self.tool = tool;
                         }
                     }
@@ -166,12 +171,14 @@ impl NotesGraph {
             .frame(chrome(palette, Margin::symmetric(16, 6)))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
+                    let hint = match self.selection.len() {
+                        0 => self.tool.hint().to_owned(),
+                        1 => "1 objet sélectionné  ·  Suppr pour effacer".to_owned(),
+                        count => format!("{count} objets sélectionnés  ·  Suppr pour effacer"),
+                    };
                     ui.label(
-                        RichText::new(format!(
-                            "{}  ·  Espace + glisser  ·  Molette pour zoomer",
-                            self.tool.hint()
-                        ))
-                        .color(palette.muted),
+                        RichText::new(format!("{hint}  ·  Espace + glisser  ·  Molette"))
+                            .color(palette.muted),
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui
@@ -209,31 +216,34 @@ impl NotesGraph {
         self.viewport = response.rect;
         let navigating = self.editor.is_none()
             && self.drawing.is_none()
+            && !self.selection.is_dragging()
             && self.handle_navigation(ui, &response);
         if !navigating && self.editor.is_none() && matches!(self.tool, Tool::Pen | Tool::Arrow) {
             self.handle_drawing(ui, &response);
         }
+        let selecting = !navigating && self.editor.is_none() && self.tool == Tool::Select;
+        let selection_count = self.selection.len();
+        if selecting {
+            self.selection.translate(ui, self.camera, &mut self.items);
+        }
         self.camera
             .paint_grid(&painter, self.viewport, palette.canvas, palette.dots);
 
-        let pointer = response.interact_pointer_pos();
-        let mut hit = None;
-        for (index, item) in self.items.iter_mut().enumerate() {
-            match item {
-                Item::Note(note) => {
-                    let bounds = note.paint(&painter, self.camera, self.viewport, palette);
-                    if pointer.is_some_and(|position| bounds.contains(position)) {
-                        hit = Some(index);
-                    }
-                }
-                Item::Drawing(drawing) => {
-                    drawing.paint(&painter, self.camera, self.viewport, palette.ink);
-                }
-            }
-        }
+        let geometry: Vec<_> = self
+            .items
+            .iter_mut()
+            .map(|item| item.paint(&painter, self.camera, self.viewport, palette))
+            .collect();
         if let Some(drawing) = &self.drawing {
             drawing.paint(&painter, self.camera, self.viewport, palette.ink);
         }
+        if selecting {
+            self.selection.update(ui, &response, &geometry);
+        }
+        if self.selection.len() != selection_count {
+            ui.ctx().request_repaint();
+        }
+        self.selection.paint(&painter, &geometry);
 
         if self.items.is_empty() && self.drawing.is_none() {
             let middle = self.viewport.center();
@@ -261,7 +271,8 @@ impl NotesGraph {
             if (kind.is_some() && response.clicked())
                 || (self.tool == Tool::Select && response.double_clicked())
             {
-                if let Some(index) = hit
+                let pointer = response.interact_pointer_pos();
+                if let Some(index) = pointer.and_then(|position| hit_test(&geometry, position))
                     && let Item::Note(note) = &self.items[index]
                 {
                     self.editor = Some(NoteEditor::new(
@@ -372,8 +383,7 @@ impl NotesGraph {
     }
 
     fn handle_navigation(&mut self, ui: &Ui, response: &egui::Response) -> bool {
-        let space =
-            !ui.ctx().wants_keyboard_input() && ui.input(|input| input.key_down(Key::Space));
+        let space = ui.input(|input| input.key_down(Key::Space));
 
         let was_panning = self.pan.is_some();
         ui.input(|input| {
