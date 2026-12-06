@@ -1,23 +1,78 @@
 use eframe::egui::{Color32, FontId, Painter, Pos2, Rect, Stroke, StrokeKind, Vec2};
 
-use crate::{app::Palette, canvas::Camera};
+use crate::{app::Palette, canvas::Camera, formula::Formula};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum NoteKind {
+    Text,
+    Latex,
+}
 
 pub struct TextNote {
     pub position: Pos2,
     pub source: String,
+    pub kind: NoteKind,
+    formula: Option<(Color32, Result<Formula, String>)>,
 }
 
 impl TextNote {
+    pub fn new(position: Pos2, source: String, kind: NoteKind) -> Self {
+        Self {
+            position,
+            source,
+            kind,
+            formula: None,
+        }
+    }
+
+    pub fn prepare_formula(
+        &mut self,
+        ctx: &eframe::egui::Context,
+        ink: Color32,
+    ) -> Result<(), String> {
+        if self.kind == NoteKind::Text {
+            return Ok(());
+        }
+        let (_, result) = self
+            .formula
+            .insert((ink, Formula::render(ctx, &self.source, ink)));
+        result.as_ref().map(|_| ()).map_err(Clone::clone)
+    }
+
     pub fn paint(
-        &self,
+        &mut self,
         painter: &Painter,
         camera: Camera,
         viewport: Rect,
         palette: Palette,
     ) -> Rect {
         let start = camera.to_screen(self.position, viewport);
-        let width = 266.0 * camera.zoom;
         let padding = 14.0 * camera.zoom;
+        if self.kind == NoteKind::Latex {
+            if self
+                .formula
+                .as_ref()
+                .is_none_or(|(ink, _)| *ink != palette.ink)
+            {
+                let _ = self.prepare_formula(painter.ctx(), palette.ink);
+            }
+            if let Some((_, Ok(formula))) = &self.formula {
+                let size = formula.size * camera.zoom;
+                let bounds = Rect::from_min_size(start, size + Vec2::splat(2.0 * padding));
+                if viewport.intersects(bounds) {
+                    paint_card(painter, bounds, palette);
+                    painter.image(
+                        formula.texture.id(),
+                        Rect::from_min_size(start + Vec2::splat(padding), size),
+                        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                        Color32::WHITE,
+                    );
+                }
+                return bounds;
+            }
+        }
+
+        let width = 266.0 * camera.zoom;
         let font = FontId::proportional(17.0 * camera.zoom);
         let text = painter.layout(
             self.source.clone(),

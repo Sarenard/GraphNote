@@ -1,6 +1,7 @@
 mod app;
 mod canvas;
 mod editor;
+mod formula;
 mod items;
 
 fn main() -> eframe::Result<()> {

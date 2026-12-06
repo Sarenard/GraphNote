@@ -6,20 +6,30 @@ use eframe::egui::{
 use crate::{
     canvas::Camera,
     editor::{EditorAction, NoteEditor},
-    items::{ACCENT, TextNote},
+    items::{ACCENT, NoteKind, TextNote},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Tool {
     Select,
     Text,
+    Latex,
 }
 
 impl Tool {
     fn hint(self) -> &'static str {
         match self {
             Self::Select => "Double-cliquez sur une note pour la modifier",
+            Self::Latex => "Cliquez sur le tableau pour ajouter une formule",
             Self::Text => "Cliquez sur le tableau pour écrire",
+        }
+    }
+
+    fn note_kind(self) -> Option<NoteKind> {
+        match self {
+            Self::Select => None,
+            Self::Text => Some(NoteKind::Text),
+            Self::Latex => Some(NoteKind::Latex),
         }
     }
 }
@@ -91,7 +101,7 @@ impl eframe::App for NotesGraph {
         egui::CentralPanel::default()
             .frame(Frame::NONE)
             .show(ctx, |ui| self.show_canvas(ui, palette));
-        self.show_editor(ctx);
+        self.show_editor(ctx, palette);
     }
 }
 
@@ -110,7 +120,11 @@ impl NotesGraph {
                     ui.add_space(16.0);
                     ui.separator();
                     ui.add_space(8.0);
-                    for (tool, label) in [(Tool::Select, "Sélection"), (Tool::Text, "Texte")] {
+                    for (tool, label) in [
+                        (Tool::Select, "Sélection"),
+                        (Tool::Text, "Texte"),
+                        (Tool::Latex, "LaTeX"),
+                    ] {
                         let selected = self.tool == tool;
                         let mut button = Button::new(label)
                             .selected(selected)
@@ -191,7 +205,7 @@ impl NotesGraph {
 
         let pointer = response.interact_pointer_pos();
         let mut hit = None;
-        for (index, note) in self.notes.iter().enumerate() {
+        for (index, note) in self.notes.iter_mut().enumerate() {
             let bounds = note.paint(&painter, self.camera, self.viewport, palette);
             if pointer.is_some_and(|position| bounds.contains(position)) {
                 hit = Some(index);
@@ -210,35 +224,35 @@ impl NotesGraph {
             painter.text(
                 middle + Vec2::new(0.0, 19.0),
                 Align2::CENTER_CENTER,
-                "Choisissez Texte, puis cliquez sur le tableau.",
+                "Choisissez Texte ou LaTeX, puis cliquez sur le tableau.",
                 FontId::proportional(15.0),
                 palette.muted,
             );
         }
 
         if !navigating && self.editor.is_none() {
-            if self.tool == Tool::Text {
+            let kind = self.tool.note_kind();
+            if kind.is_some() {
                 response.clone().on_hover_cursor(CursorIcon::Crosshair);
             }
-            if self.tool == Tool::Text && response.clicked() || response.double_clicked() {
+            if (kind.is_some() && response.clicked()) || response.double_clicked() {
                 if let Some(index) = hit {
                     let note = &self.notes[index];
                     self.editor = Some(NoteEditor::new(
                         Some(index),
                         note.position,
                         note.source.clone(),
+                        note.kind,
                     ));
-                } else if self.tool == Tool::Text
-                    && let Some(position) = pointer
-                {
+                } else if let (Some(kind), Some(position)) = (kind, pointer) {
                     let world = self.camera.to_world(position, self.viewport);
-                    self.editor = Some(NoteEditor::new(None, world, String::new()));
+                    self.editor = Some(NoteEditor::new(None, world, String::new(), kind));
                 }
             }
         }
     }
 
-    fn show_editor(&mut self, ctx: &egui::Context) {
+    fn show_editor(&mut self, ctx: &egui::Context, palette: Palette) {
         let Some(editor) = &mut self.editor else {
             return;
         };
@@ -246,16 +260,35 @@ impl NotesGraph {
             EditorAction::Pending => {}
             EditorAction::Cancel => self.editor = None,
             EditorAction::Save => {
-                let note = TextNote {
-                    position: editor.position,
-                    source: std::mem::take(&mut editor.source),
+                let source = editor.source.trim();
+                let source = if editor.kind == NoteKind::Latex {
+                    source
+                        .strip_prefix("$$")
+                        .and_then(|inner| inner.strip_suffix("$$"))
+                        .or_else(|| {
+                            source
+                                .strip_prefix('$')
+                                .and_then(|inner| inner.strip_suffix('$'))
+                        })
+                        .unwrap_or(source)
+                        .trim()
+                } else {
+                    editor.source.as_str()
                 };
+                let mut note = TextNote::new(editor.position, source.to_owned(), editor.kind);
+                if let Err(error) = note.prepare_formula(ctx, palette.ink) {
+                    editor.error =
+                        Some(format!("Formule invalide ou non prise en charge. {error}"));
+                    ctx.request_repaint();
+                    return;
+                }
                 if let Some(index) = editor.index {
                     self.notes[index] = note;
                 } else {
                     self.notes.push(note);
                 }
                 self.editor = None;
+                ctx.request_repaint();
             }
         }
     }
