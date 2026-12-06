@@ -1,4 +1,4 @@
-use eframe::egui::{Color32, FontId, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2};
+use eframe::egui::{self, Color32, FontId, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2};
 
 use crate::{app::Palette, canvas::Camera, formula::Formula, links::LinkBlock};
 
@@ -8,18 +8,85 @@ pub enum NoteKind {
     Latex,
 }
 
+#[derive(Clone, Copy, Default, PartialEq, serde::Deserialize, serde::Serialize)]
+pub enum Alignment {
+    #[default]
+    Start,
+    Center,
+    End,
+}
+
+impl Alignment {
+    fn fraction(self) -> f32 {
+        match self {
+            Self::Start => 0.0,
+            Self::Center => 0.5,
+            Self::End => 1.0,
+        }
+    }
+
+    fn horizontal(self) -> egui::Align {
+        match self {
+            Self::Start => egui::Align::LEFT,
+            Self::Center => egui::Align::Center,
+            Self::End => egui::Align::RIGHT,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(default)]
+pub struct NoteStyle {
+    pub font_size: u16,
+    pub min_width: u16,
+    pub min_height: u16,
+    pub horizontal: Alignment,
+    pub vertical: Alignment,
+    pub color: Option<Color32>,
+}
+
+impl Default for NoteStyle {
+    fn default() -> Self {
+        Self {
+            font_size: 17,
+            min_width: 64,
+            min_height: 56,
+            horizontal: Alignment::Start,
+            vertical: Alignment::Start,
+            color: None,
+        }
+    }
+}
+
+impl NoteStyle {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    fn is_valid(self) -> bool {
+        (8..=96).contains(&self.font_size)
+            && (32..=2000).contains(&self.min_width)
+            && (32..=2000).contains(&self.min_height)
+    }
+}
+
 #[derive(serde::Deserialize, serde::Serialize)]
 pub struct TextNote {
     pub position: Pos2,
     pub source: String,
     pub kind: NoteKind,
+    #[serde(default, skip_serializing_if = "NoteStyle::is_default")]
+    pub style: NoteStyle,
     #[serde(skip)]
     formula: Option<(Color32, Result<Formula, String>)>,
 }
 
 impl PartialEq for TextNote {
     fn eq(&self, other: &Self) -> bool {
-        self.position == other.position && self.source == other.source && self.kind == other.kind
+        self.position == other.position
+            && self.source == other.source
+            && self.kind == other.kind
+            && self.style == other.style
     }
 }
 
@@ -29,6 +96,7 @@ impl TextNote {
             position,
             source,
             kind,
+            style: NoteStyle::default(),
             formula: None,
         }
     }
@@ -41,6 +109,7 @@ impl TextNote {
         if self.kind == NoteKind::Text {
             return Ok(());
         }
+        let ink = self.style.color.unwrap_or(ink);
         let (_, result) = self
             .formula
             .insert((ink, Formula::render(ctx, &self.source, ink)));
@@ -56,22 +125,34 @@ impl TextNote {
     ) -> Rect {
         let start = camera.to_screen(self.position, viewport);
         let padding = 14.0 * camera.zoom;
+        let ink = self.style.color.unwrap_or(palette.ink);
+        let minimum =
+            Vec2::new(self.style.min_width.into(), self.style.min_height.into()) * camera.zoom;
+        let card = |content: Vec2| {
+            Rect::from_min_size(start, (content + Vec2::splat(2.0 * padding)).max(minimum))
+        };
+        let horizontal = self.style.horizontal.fraction();
+        let vertical = self.style.vertical.fraction();
+        let content_origin = |bounds: Rect, size: Vec2| {
+            let extra = bounds.size() - size - Vec2::splat(2.0 * padding);
+            start + Vec2::new(padding + extra.x * horizontal, padding + extra.y * vertical)
+        };
         if self.kind == NoteKind::Latex {
             if self
                 .formula
                 .as_ref()
-                .is_none_or(|(ink, _)| *ink != palette.ink)
+                .is_none_or(|(cached_ink, _)| *cached_ink != ink)
             {
                 let _ = self.prepare_formula(painter.ctx(), palette.ink);
             }
             if let Some((_, Ok(formula))) = &self.formula {
-                let size = formula.size * camera.zoom;
-                let bounds = Rect::from_min_size(start, size + Vec2::splat(2.0 * padding));
+                let size = formula.size * (f32::from(self.style.font_size) / 17.0 * camera.zoom);
+                let bounds = card(size);
                 if viewport.intersects(bounds) {
                     paint_card(painter, bounds, palette);
                     painter.image(
                         formula.texture.id(),
-                        Rect::from_min_size(start + Vec2::splat(padding), size),
+                        Rect::from_min_size(content_origin(bounds, size), size),
                         Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
                         Color32::WHITE,
                     );
@@ -80,14 +161,20 @@ impl TextNote {
             }
         }
 
-        let font = FontId::proportional(17.0 * camera.zoom);
-        let text = painter.layout(self.source.clone(), font, palette.ink, 512.0 * camera.zoom);
-        let width = (text.size().x + 2.0 * padding).max(64.0 * camera.zoom);
-        let height = (text.size().y + 2.0 * padding).max(56.0 * camera.zoom);
-        let bounds = Rect::from_min_size(start, Vec2::new(width, height));
+        let font = FontId::proportional(f32::from(self.style.font_size) * camera.zoom);
+        let mut job = egui::text::LayoutJob::simple(
+            self.source.clone(),
+            font,
+            ink,
+            (512.0_f32.max(f32::from(self.style.min_width) - 28.0)) * camera.zoom,
+        );
+        job.halign = self.style.horizontal.horizontal();
+        let text = painter.layout_job(job);
+        let bounds = card(text.size());
         if viewport.intersects(bounds) {
             paint_card(painter, bounds, palette);
-            painter.galley(start + Vec2::splat(padding), text, palette.ink);
+            let origin = content_origin(bounds, text.size()) - text.rect.min.to_vec2();
+            painter.galley(origin, text, ink);
         }
         bounds
     }
@@ -119,6 +206,7 @@ impl Item {
             Self::Note(note) => {
                 finite(&note.position)
                     && !note.source.trim().is_empty()
+                    && note.style.is_valid()
                     && (note.kind != NoteKind::Latex || note.source.chars().count() <= 4096)
             }
             Self::Drawing(Drawing::Freehand(points)) => {

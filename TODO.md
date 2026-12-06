@@ -2,6 +2,8 @@
 
 # Fait
 
+Rajouter de quoi modifier des cellules de texte : taille, centré/gauche/droite haut/bas/centré, couleur
+
 Faire en sorte qu'une boite de texte soit responsive en taille en fonction du texte dedans, en hauteur comme en largeur.
 
 Améliorer le système de save : juste serialize ça risque de faire des trop gros fichiers, fais un truc dense bordel.

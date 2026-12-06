@@ -1,6 +1,6 @@
-use eframe::egui::{self, Context, Id, Key, Modal, Modifiers, Pos2, TextEdit};
+use eframe::egui::{self, Color32, Context, Id, Key, Modal, Modifiers, Pos2, TextEdit, Ui};
 
-use crate::items::NoteKind;
+use crate::items::{Alignment, NoteKind, NoteStyle, TextNote};
 
 pub enum EditorAction {
     Pending,
@@ -13,6 +13,7 @@ pub struct NoteEditor {
     pub position: Pos2,
     pub source: String,
     pub kind: NoteKind,
+    pub style: NoteStyle,
     pub error: Option<String>,
     autofocus: bool,
 }
@@ -24,9 +25,16 @@ impl NoteEditor {
             position,
             source,
             kind,
+            style: NoteStyle::default(),
             error: None,
             autofocus: true,
         }
+    }
+
+    pub fn edit(index: usize, note: &TextNote) -> Self {
+        let mut editor = Self::new(Some(index), note.position, note.source.clone(), note.kind);
+        editor.style = note.style;
+        editor
     }
 
     pub fn show(&mut self, ctx: &Context) -> EditorAction {
@@ -63,6 +71,8 @@ impl NoteEditor {
                 input.request_focus();
             }
             ui.add_space(8.0);
+            self.show_style(ui);
+            ui.add_space(8.0);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let save =
                     ui.add_enabled(!self.source.trim().is_empty(), egui::Button::new("Valider"));
@@ -83,4 +93,72 @@ impl NoteEditor {
             dialog.inner
         }
     }
+
+    fn show_style(&mut self, ui: &mut Ui) {
+        egui::Grid::new("note-style").show(ui, |ui| {
+            ui.label("Taille du texte");
+            ui.add(egui::DragValue::new(&mut self.style.font_size).range(8..=96));
+            ui.end_row();
+            ui.label("Dimensions minimales");
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::DragValue::new(&mut self.style.min_width)
+                        .prefix("L ")
+                        .range(32..=2000),
+                );
+                ui.add(
+                    egui::DragValue::new(&mut self.style.min_height)
+                        .prefix("H ")
+                        .range(32..=2000),
+                );
+            });
+            ui.end_row();
+            ui.label("Alignement");
+            ui.horizontal(|ui| {
+                alignment(
+                    ui,
+                    "horizontal",
+                    &mut self.style.horizontal,
+                    ["Gauche", "Centre", "Droite"],
+                );
+                alignment(
+                    ui,
+                    "vertical",
+                    &mut self.style.vertical,
+                    ["Haut", "Milieu", "Bas"],
+                );
+            });
+            ui.end_row();
+            ui.label("Couleur");
+            ui.horizontal(|ui| {
+                let color = self.style.color.unwrap_or(ui.visuals().text_color());
+                let mut rgb = [color.r(), color.g(), color.b()];
+                if ui.color_edit_button_srgb(&mut rgb).changed() {
+                    self.style.color = Some(Color32::from_rgb(rgb[0], rgb[1], rgb[2]));
+                }
+                if ui
+                    .selectable_label(self.style.color.is_none(), "Automatique")
+                    .clicked()
+                {
+                    self.style.color = None;
+                }
+            });
+            ui.end_row();
+        });
+    }
+}
+
+fn alignment(ui: &mut Ui, id: &str, value: &mut Alignment, names: [&str; 3]) {
+    let modes = [Alignment::Start, Alignment::Center, Alignment::End];
+    let selected = modes
+        .iter()
+        .position(|mode| mode == value)
+        .unwrap_or_default();
+    egui::ComboBox::from_id_salt(id)
+        .selected_text(names[selected])
+        .show_ui(ui, |ui| {
+            for (mode, name) in modes.into_iter().zip(names) {
+                ui.selectable_value(value, mode, name);
+            }
+        });
 }

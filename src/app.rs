@@ -815,12 +815,7 @@ impl NotesGraph {
                     self.navigation = Some(Navigation::Open(link.target.clone()));
                 }
                 Some((index, Item::Note(note))) if self.tool != Tool::Link => {
-                    self.editor = Some(NoteEditor::new(
-                        Some(index),
-                        note.position,
-                        note.source.clone(),
-                        note.kind,
-                    ));
+                    self.editor = Some(NoteEditor::edit(index, note));
                 }
                 _ if self.tool == Tool::Link => self.link_editor = Some(LinkEditor::new(world)),
                 _ => {
@@ -908,6 +903,7 @@ impl NotesGraph {
                     editor.source.as_str()
                 };
                 let mut note = TextNote::new(editor.position, source.to_owned(), editor.kind);
+                note.style = editor.style;
                 if let Err(error) = note.prepare_formula(ctx, palette.ink) {
                     editor.error =
                         Some(format!("Formule invalide ou non prise en charge. {error}"));

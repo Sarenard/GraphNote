@@ -25,7 +25,7 @@ Avec Rust 1.88 ou plus récent, lancez `cargo run --locked` depuis le dépôt. S
 
 L’historique s’applique aux modifications du contenu et aux repères du fichier ouvert, y compris dans ses sous-tableaux. Un trait ou un déplacement groupé compte pour une action. Ouvrir un autre fichier ou relancer NotesGraph repart avec un historique vide.
 
-Les notes s’ajustent à la largeur et à la hauteur du texte. Les longues lignes reviennent automatiquement à la ligne.
+Les notes s’ajustent à la largeur et à la hauteur du texte. Les longues lignes reviennent automatiquement à la ligne. Dans l’éditeur, vous pouvez régler la taille et la couleur du texte, les dimensions minimales de la carte et les alignements horizontal et vertical.
 
 ## Relier des tableaux
 
