@@ -1,4 +1,5 @@
 mod canvas;
+pub(crate) mod desktop;
 mod editing;
 mod editor;
 mod file_picker;

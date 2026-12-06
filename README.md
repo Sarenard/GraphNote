@@ -6,6 +6,8 @@ NotesGraph est un tableau de prise de notes en Rust. Le tableau s’étend dans 
 
 Avec Rust 1.88 ou plus récent, lancez `cargo run --locked` depuis le dépôt.
 
+Sous Linux, NotesGraph enregistre son lanceur et son icône dans le répertoire de données de votre compte. KDE utilise cette association pour afficher le stylo dans la barre des tâches sous Wayland.
+
 ## Utiliser le tableau
 
 | Action | Commande |
