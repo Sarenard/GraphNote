@@ -13,7 +13,7 @@ use crate::{
 };
 
 const FORMAT: &str = "notesgraph";
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 
 pub type CanvasId = u64;
 pub const ROOT: CanvasId = 0;
@@ -87,7 +87,7 @@ impl Document {
         if json.get("format").and_then(|field| field.as_str()) != Some(FORMAT) {
             return Err(io::Error::other("Format de tableau inconnu"));
         }
-        let document = match json.get("version").and_then(|field| field.as_u64()) {
+        let mut document = match json.get("version").and_then(|field| field.as_u64()) {
             Some(1) => {
                 let legacy: LegacyBoard = serde_json::from_value(json)?;
                 let mut document = Self {
@@ -100,7 +100,7 @@ impl Document {
                 board.waypoints = legacy.waypoints;
                 document
             }
-            Some(version) if version == u64::from(VERSION) => serde_json::from_value(json)?,
+            Some(2 | 3) => serde_json::from_value(json)?,
             Some(version) => {
                 return Err(io::Error::other(format!(
                     "Version non prise en charge ({version})"
@@ -108,6 +108,7 @@ impl Document {
             }
             None => return Err(io::Error::other("Version de tableau manquante ou invalide")),
         };
+        document.version = VERSION;
         document.check()?;
         Ok(document)
     }
@@ -238,14 +239,7 @@ impl Document {
         }
 
         for board in self.boards.values() {
-            if board.name.trim().is_empty()
-                || !board.camera.is_valid()
-                || board
-                    .waypoints
-                    .iter()
-                    .any(|waypoint| !waypoint.camera.is_valid())
-                || board.items.iter().any(|item| !item.is_valid())
-            {
+            if board.name.trim().is_empty() || board.items.iter().any(|item| !item.is_valid()) {
                 return Err(io::Error::other(
                     "Le fichier contient des coordonnées ou des objets invalides",
                 ));
@@ -265,9 +259,8 @@ impl Document {
 
 #[cfg(test)]
 mod tests {
-    use egui::{Pos2, pos2};
-
     use super::*;
+    use crate::world::WorldPoint;
     use crate::{
         items::{Drawing, DrawingPath},
         links::{CanvasTarget, LinkBlock},
@@ -284,10 +277,13 @@ mod tests {
         let document = Document::read(legacy.as_slice()).unwrap();
         assert_eq!(document.active_id(), ROOT);
         assert!(!document.dark);
-        assert_eq!(document.active().camera.center, pos2(14.0, 38.0));
+        assert_eq!(
+            document.active().camera.center,
+            WorldPoint::from_units(14.0, 38.0)
+        );
         assert_eq!(document.active().waypoints[0].name, "Chapitre");
         assert!(matches!(&document.active().items[0],
-            Item::Drawing(Drawing { path: DrawingPath::Freehand(points), .. }) if points == &[Pos2::ZERO]));
+            Item::Drawing(Drawing { path: DrawingPath::Freehand(points), .. }) if points == &[WorldPoint::ZERO]));
         let saved = serde_json::to_value(&document).unwrap();
         assert_eq!(saved["version"], VERSION);
     }
@@ -299,15 +295,17 @@ mod tests {
         document.activate(chapter).unwrap();
         let exercise = document.add_child("Exercice".into()).unwrap();
         document.activate(exercise).unwrap();
-        document.active_mut().camera.center = pos2(120.0, -490.0);
+        document.active_mut().camera.center = WorldPoint::from_units(120.0, -490.0);
         document.active_mut().items.push(Item::Link(LinkBlock {
-            position: Pos2::ZERO,
+            position: WorldPoint::ZERO,
+            scale: Default::default(),
             label: "Retour au début".into(),
             target: CanvasTarget::local(ROOT),
         }));
         document.activate(ROOT).unwrap();
         document.active_mut().items.push(Item::Link(LinkBlock {
-            position: Pos2::ZERO,
+            position: WorldPoint::ZERO,
+            scale: Default::default(),
             label: "Accès direct à l’exercice".into(),
             target: CanvasTarget::local(exercise),
         }));
@@ -318,7 +316,10 @@ mod tests {
             panic!("Lien interne manquant");
         };
         reloaded.activate(link.target.id).unwrap();
-        assert_eq!(reloaded.active().camera.center, pos2(120.0, -490.0));
+        assert_eq!(
+            reloaded.active().camera.center,
+            WorldPoint::from_units(120.0, -490.0)
+        );
         assert_eq!(
             reloaded.ancestry(),
             vec![

@@ -1,16 +1,17 @@
 use std::path::PathBuf;
 
 use egui::{
-    Button, Context, FontId, Id, Key, Layout, Modal, Modifiers, Painter, Pos2, Rect, ScrollArea,
-    Stroke, StrokeKind, TextEdit, Ui, Vec2,
+    Button, Context, FontId, Id, Key, Layout, Modal, Modifiers, Painter, Rect, ScrollArea, Stroke,
+    StrokeKind, TextEdit, Ui, Vec2,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::{
     app::Palette,
-    canvas::Camera,
+    canvas::{Camera, Zoom, paint_galley},
     document::{CanvasChoice, CanvasId, Document},
     items::ACCENT,
+    world::WorldPoint,
 };
 
 #[derive(Clone, Deserialize, Eq, PartialEq, Serialize)]
@@ -28,7 +29,9 @@ impl CanvasTarget {
 
 #[derive(PartialEq, Deserialize, Serialize)]
 pub struct LinkBlock {
-    pub position: Pos2,
+    pub position: WorldPoint,
+    #[serde(default, skip_serializing_if = "Zoom::is_default")]
+    pub scale: Zoom,
     pub label: String,
     pub target: CanvasTarget,
 }
@@ -37,18 +40,17 @@ impl LinkBlock {
     pub fn paint(
         &self,
         painter: &Painter,
-        camera: Camera,
+        camera: &Camera,
         viewport: Rect,
         palette: Palette,
     ) -> Rect {
-        let start = camera.to_screen(self.position, viewport);
-        let width = 266.0 * camera.zoom;
-        let padding = 14.0 * camera.zoom;
+        let width = 266.0;
+        let padding = 14.0;
         let text = painter.layout(
             self.label.clone(),
-            FontId::proportional(17.0 * camera.zoom),
+            FontId::proportional(17.0),
             palette.ink,
-            width - 2.0 * padding - 22.0 * camera.zoom,
+            width - 2.0 * padding - 22.0,
         );
         let detail = self
             .target
@@ -59,13 +61,18 @@ impl LinkBlock {
             .unwrap_or_else(|| "Dans ce fichier".into());
         let detail = painter.layout(
             detail.into_owned(),
-            FontId::proportional(12.0 * camera.zoom),
+            FontId::proportional(12.0),
             palette.muted,
             width - 2.0 * padding,
         );
-        let gap = 4.0 * camera.zoom;
+        let gap = 4.0;
         let height = text.size().y + gap + detail.size().y + 2.0 * padding;
-        let bounds = Rect::from_min_size(start, Vec2::new(width, height));
+        let bounds = camera.card_bounds(
+            &self.position,
+            Vec2::new(width, height),
+            self.scale,
+            viewport,
+        );
         if viewport.intersects(bounds) {
             painter.rect(
                 bounds,
@@ -74,18 +81,25 @@ impl LinkBlock {
                 Stroke::new(1.0_f32, ACCENT),
                 StrokeKind::Inside,
             );
-            let text_start = start + Vec2::splat(padding);
-            let detail_start = text_start + Vec2::new(0.0, text.size().y + gap);
-            painter.galley(text_start, text, palette.ink);
-            painter.galley(detail_start, detail, palette.muted);
-            let tip = bounds.right_top() + Vec2::new(-14.0, 15.0) * camera.zoom;
-            let arrow = Stroke::new((1.2 * camera.zoom).max(0.7), ACCENT);
-            for offset in [
-                Vec2::new(-8.0, 8.0),
-                Vec2::new(-7.0, 0.0),
-                Vec2::new(0.0, 7.0),
-            ] {
-                painter.line_segment([tip + offset * camera.zoom, tip], arrow);
+            if let Some(scale) = camera.zoom.text_scale(self.scale) {
+                let text_start = camera.to_screen(
+                    &self
+                        .position
+                        .offset(&self.scale.world_delta(Vec2::splat(padding))),
+                    viewport,
+                );
+                let detail_start = text_start + Vec2::new(0.0, text.size().y + gap) * scale;
+                paint_galley(painter, text_start, text, palette.ink, scale);
+                paint_galley(painter, detail_start, detail, palette.muted, scale);
+                let tip = bounds.right_top() + Vec2::new(-14.0, 15.0) * scale;
+                let arrow = Stroke::new((1.2 * scale).max(0.7), ACCENT);
+                for offset in [
+                    Vec2::new(-8.0, 8.0),
+                    Vec2::new(-7.0, 0.0),
+                    Vec2::new(0.0, 7.0),
+                ] {
+                    painter.line_segment([tip + offset * scale, tip], arrow);
+                }
             }
         }
         bounds
@@ -113,7 +127,8 @@ pub enum LinkAction {
 
 pub struct LinkEditor {
     pub index: Option<usize>,
-    pub position: Pos2,
+    pub position: WorldPoint,
+    pub scale: Zoom,
     pub error: Option<String>,
     mode: TargetMode,
     label: String,
@@ -132,10 +147,11 @@ struct ExternalBoards {
 }
 
 impl LinkEditor {
-    pub fn new(position: Pos2) -> Self {
+    pub fn new(position: WorldPoint, scale: Zoom) -> Self {
         Self {
             index: None,
             position,
+            scale,
             error: None,
             mode: TargetMode::New,
             label: String::new(),
@@ -149,7 +165,7 @@ impl LinkEditor {
     }
 
     pub fn edit(index: usize, link: &LinkBlock) -> Self {
-        let mut editor = Self::new(link.position);
+        let mut editor = Self::new(link.position.clone(), link.scale);
         editor.index = Some(index);
         editor.label = link.label.clone();
         editor.focus_name = false;

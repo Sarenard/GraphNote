@@ -79,7 +79,7 @@ impl Selection {
         }
     }
 
-    pub fn edit(&mut self, ui: &Ui, camera: Camera, items: &mut [Item]) -> Option<SelectionEdit> {
+    pub fn edit(&mut self, ui: &Ui, camera: &Camera, items: &mut [Item]) -> Option<SelectionEdit> {
         ui.input(|input| {
             if input.key_pressed(Key::Escape) {
                 self.cancel_move(items);
@@ -107,9 +107,9 @@ impl Selection {
                             .map(|&index| (index, items[index].position()))
                             .collect()
                     });
-                    let delta = (position - *start) / camera.zoom;
+                    let delta = camera.zoom.world_delta(position - *start);
                     for (index, origin) in origins {
-                        items[*index].move_from(origin, delta);
+                        items[*index].move_from(origin, &delta);
                     }
                     *last = position;
                 }
@@ -228,6 +228,9 @@ impl Selection {
     pub fn paint(&self, painter: &Painter, geometry: &[ItemGeometry]) {
         let stroke = Stroke::new(1.0_f32, ACCENT);
         for &index in &self.indices {
+            if geometry[index].bounds.is_negative() {
+                continue;
+            }
             painter.rect_stroke(
                 geometry[index].bounds.expand(3.0),
                 4.0,
@@ -235,7 +238,7 @@ impl Selection {
                 StrokeKind::Outside,
             );
         }
-        if self.indices.len() > 1 {
+        if self.indices.len() > 1 && !self.bounds(geometry).is_negative() {
             let outer = Stroke::new(1.0_f32, ACCENT.gamma_multiply(0.55));
             painter.rect_stroke(
                 self.bounds(geometry).expand(7.0),

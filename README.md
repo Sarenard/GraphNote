@@ -34,6 +34,8 @@ En mode **LaTeX**, saisissez par exemple `Coucou $1+1=2$` pour insérer une form
 
 L’OCR utilise Tesseract installé sur la machine. Il privilégie les modèles français et anglais disponibles (`fra` et `eng`). Vous pouvez corriger le résultat avant de créer la note à côté de la zone sélectionnée. La précision dépend de la lisibilité du texte, en particulier pour l’écriture manuscrite.
 
+Le zoom conserve le point sous le pointeur et les coordonnées restent précises aux fortes magnifications. Vous pouvez dessiner, écrire et créer des repères à ces échelles. Les notes et liens gardent leur échelle de création. Le garde-fou numérique est fixé à un million de doublements dans chaque sens.
+
 ## Relier des tableaux
 
 1. Choisissez **Lien** et cliquez à l’emplacement du bloc.

@@ -20,7 +20,7 @@ pub enum WaypointAction {
 pub fn show_list(
     ui: &mut Ui,
     waypoints: &[Waypoint],
-    camera: Camera,
+    camera: &Camera,
     palette: Palette,
 ) -> Option<WaypointAction> {
     let mut action = None;
@@ -60,7 +60,7 @@ pub fn show_list(
                     ui.horizontal(|ui| {
                         let go = Button::new(&waypoint.name)
                             .truncate()
-                            .selected(camera == waypoint.camera)
+                            .selected(camera == &waypoint.camera)
                             .min_size(Vec2::new((ui.available_width() - 34.0).max(0.0), 28.0));
                         if ui.add(go).on_hover_text(&waypoint.name).clicked() {
                             action = Some(WaypointAction::Go(index));

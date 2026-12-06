@@ -1,9 +1,8 @@
 use std::path::{Path, PathBuf};
 
-use egui::Pos2;
 use serde::{Deserialize, Serialize};
 
-use crate::{document::Document, items::Item};
+use crate::{document::Document, items::Item, world::WorldPoint};
 
 const PREFIX: &str = "NotesGraph:1\n";
 
@@ -25,7 +24,7 @@ pub fn paste(
     text: &str,
     file: &Path,
     document: &Document,
-    at: Pos2,
+    at: &WorldPoint,
 ) -> Result<Option<Vec<Item>>, String> {
     let Some(text) = text.strip_prefix(PREFIX) else {
         return Ok(None);
@@ -40,7 +39,7 @@ pub fn paste(
     let Some(first) = items.first() else {
         return Ok(Some(items));
     };
-    let delta = at - first.position().anchor();
+    let delta = at.difference(first.position().anchor());
     for item in &mut items {
         if let Item::Link(link) = item
             && link.target.file.is_none()
@@ -51,7 +50,7 @@ pub fn paste(
                 return Err("Un tableau lié dans la sélection copiée est introuvable.".into());
             }
         }
-        item.move_from(&item.position(), delta);
+        item.move_from(&item.position(), &delta);
         if !item.is_valid() {
             return Err("La sélection est trop éloignée pour être collée ici.".into());
         }

@@ -1,6 +1,12 @@
 use eframe::egui::{self, Color32, FontId, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2};
 
-use crate::{app::Palette, canvas::Camera, formula::LatexNote, links::LinkBlock};
+use crate::{
+    app::Palette,
+    canvas::{Camera, Zoom, paint_galley},
+    formula::LatexNote,
+    links::LinkBlock,
+    world::{Coordinate, WorldPoint},
+};
 
 #[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 pub enum NoteKind {
@@ -72,11 +78,13 @@ impl NoteStyle {
 
 #[derive(serde::Deserialize, serde::Serialize)]
 pub struct TextNote {
-    pub position: Pos2,
+    pub position: WorldPoint,
     pub source: String,
     pub kind: NoteKind,
     #[serde(default, skip_serializing_if = "NoteStyle::is_default")]
     pub style: NoteStyle,
+    #[serde(default, skip_serializing_if = "Zoom::is_default")]
+    pub scale: Zoom,
     #[serde(skip)]
     formula: Option<(Color32, Result<LatexNote, String>)>,
 }
@@ -87,16 +95,18 @@ impl PartialEq for TextNote {
             && self.source == other.source
             && self.kind == other.kind
             && self.style == other.style
+            && self.scale == other.scale
     }
 }
 
 impl TextNote {
-    pub fn new(position: Pos2, source: String, kind: NoteKind) -> Self {
+    pub fn new(position: WorldPoint, source: String, kind: NoteKind) -> Self {
         Self {
             position,
             source,
             kind,
             style: NoteStyle::default(),
+            scale: Zoom::default(),
             formula: None,
         }
     }
@@ -119,54 +129,77 @@ impl TextNote {
     pub fn paint(
         &mut self,
         painter: &Painter,
-        camera: Camera,
+        camera: &Camera,
         viewport: Rect,
         palette: Palette,
     ) -> Rect {
-        let start = camera.to_screen(self.position, viewport);
-        let padding = 14.0 * camera.zoom;
+        let padding = 14.0;
         let ink = self.style.color.unwrap_or(palette.ink);
-        let minimum =
-            Vec2::new(self.style.min_width.into(), self.style.min_height.into()) * camera.zoom;
-        let card = |content: Vec2| {
-            Rect::from_min_size(start, (content + Vec2::splat(2.0 * padding)).max(minimum))
-        };
-        let horizontal = self.style.horizontal.fraction();
-        let vertical = self.style.vertical.fraction();
-        let content_origin = |bounds: Rect, size: Vec2| {
-            let extra = bounds.size() - size - Vec2::splat(2.0 * padding);
-            start + Vec2::new(padding + extra.x * horizontal, padding + extra.y * vertical)
-        };
-        let font = FontId::proportional(f32::from(self.style.font_size) * camera.zoom);
-        let wrap = 512.0_f32.max(f32::from(self.style.min_width) - 28.0) * camera.zoom;
-        if self.kind == NoteKind::Latex {
-            if self
+        if self.kind == NoteKind::Latex
+            && self
                 .formula
                 .as_ref()
                 .is_none_or(|(cached_ink, _)| *cached_ink != ink)
-            {
-                let _ = self.prepare_formula(painter.ctx(), palette.ink);
-            }
-            if let Some((_, Ok(formula))) = &self.formula {
-                let layout = formula.layout(painter, font, ink, wrap);
-                let size = layout.size;
-                let bounds = card(size);
-                if viewport.intersects(bounds) {
-                    paint_card(painter, bounds, palette);
-                    layout.paint(painter, content_origin(bounds, size), horizontal, ink);
+        {
+            let _ = self.prepare_formula(painter.ctx(), palette.ink);
+        }
+        let minimum = Vec2::new(self.style.min_width.into(), self.style.min_height.into());
+        let card = |content: Vec2| {
+            let size = (content + Vec2::splat(2.0 * padding)).max(minimum);
+            (
+                camera.card_bounds(&self.position, size, self.scale, viewport),
+                size,
+            )
+        };
+        let horizontal = self.style.horizontal.fraction();
+        let vertical = self.style.vertical.fraction();
+        let origin = |room: Vec2, size: Vec2| {
+            let extra = (room - size - Vec2::splat(2.0 * padding)).max(Vec2::ZERO);
+            Vec2::new(padding + extra.x * horizontal, padding + extra.y * vertical)
+        };
+        let font = FontId::proportional(f32::from(self.style.font_size));
+        let wrap = 512.0_f32.max(f32::from(self.style.min_width) - 28.0);
+        if let Some((_, Ok(formula))) = &self.formula {
+            let layout = formula.layout(painter, font, ink, wrap);
+            let (bounds, size) = card(layout.size);
+            if viewport.intersects(bounds) {
+                paint_card(painter, bounds, palette);
+                if let Some(scale) = camera.zoom.text_scale(self.scale) {
+                    let position = self
+                        .position
+                        .offset(&self.scale.world_delta(origin(size, layout.size)));
+                    layout.paint(
+                        painter,
+                        camera.to_screen(&position, viewport),
+                        horizontal,
+                        ink,
+                        scale,
+                    );
                 }
-                return bounds;
             }
+            return bounds;
         }
 
         let mut job = egui::text::LayoutJob::simple(self.source.clone(), font, ink, wrap);
         job.halign = self.style.horizontal.horizontal();
         let text = painter.layout_job(job);
-        let bounds = card(text.size());
+        let (bounds, size) = card(text.size());
         if viewport.intersects(bounds) {
             paint_card(painter, bounds, palette);
-            let origin = content_origin(bounds, text.size()) - text.rect.min.to_vec2();
-            painter.galley(origin, text, ink);
+            if let Some(scale) = camera.zoom.text_scale(self.scale) {
+                let position = self.position.offset(
+                    &self
+                        .scale
+                        .world_delta(origin(size, text.size()) - text.rect.min.to_vec2()),
+                );
+                paint_galley(
+                    painter,
+                    camera.to_screen(&position, viewport),
+                    text,
+                    ink,
+                    scale,
+                );
+            }
         }
         bounds
     }
@@ -193,18 +226,15 @@ pub enum Item {
 
 impl Item {
     pub fn is_valid(&self) -> bool {
-        let finite = |point: &Pos2| point.x.is_finite() && point.y.is_finite();
         match self {
             Self::Note(note) => {
-                finite(&note.position)
-                    && !note.source.trim().is_empty()
+                !note.source.trim().is_empty()
                     && note.style.is_valid()
                     && (note.kind != NoteKind::Latex || note.source.chars().count() <= 4096)
             }
             Self::Drawing(drawing) => drawing.is_valid(),
             Self::Link(link) => {
-                finite(&link.position)
-                    && !link.label.trim().is_empty()
+                !link.label.trim().is_empty()
                     && link
                         .target
                         .file
@@ -217,7 +247,7 @@ impl Item {
     pub fn paint(
         &mut self,
         painter: &Painter,
-        camera: Camera,
+        camera: &Camera,
         viewport: Rect,
         palette: Palette,
     ) -> ItemGeometry {
@@ -242,16 +272,16 @@ impl Item {
 
     pub fn position(&self) -> ItemPosition {
         match self {
-            Self::Note(note) => ItemPosition::Point(note.position),
-            Self::Link(link) => ItemPosition::Point(link.position),
+            Self::Note(note) => ItemPosition::Point(note.position.clone()),
+            Self::Link(link) => ItemPosition::Point(link.position.clone()),
             Self::Drawing(drawing) => drawing.position(),
         }
     }
 
-    pub fn move_from(&mut self, origin: &ItemPosition, delta: Vec2) {
+    pub fn move_from(&mut self, origin: &ItemPosition, delta: &WorldPoint) {
         match (self, origin) {
-            (Self::Note(note), ItemPosition::Point(point)) => note.position = *point + delta,
-            (Self::Link(link), ItemPosition::Point(point)) => link.position = *point + delta,
+            (Self::Note(note), ItemPosition::Point(point)) => note.position = point.offset(delta),
+            (Self::Link(link), ItemPosition::Point(point)) => link.position = point.offset(delta),
             (Self::Drawing(drawing), position) => drawing.move_from(position, delta),
             _ => unreachable!("position d’un autre type d’objet"),
         }
@@ -269,16 +299,16 @@ impl Item {
 }
 
 pub enum ItemPosition {
-    Point(Pos2),
-    Stroke(Vec<Pos2>),
-    Arrow(Pos2, Pos2),
+    Point(WorldPoint),
+    Stroke(Vec<WorldPoint>),
+    Arrow(WorldPoint, WorldPoint),
 }
 
 impl ItemPosition {
-    pub fn anchor(&self) -> Pos2 {
+    pub fn anchor(&self) -> &WorldPoint {
         match self {
-            Self::Point(point) | Self::Arrow(point, _) => *point,
-            Self::Stroke(points) => points[0],
+            Self::Point(point) | Self::Arrow(point, _) => point,
+            Self::Stroke(points) => &points[0],
         }
     }
 }
@@ -290,27 +320,33 @@ pub struct ItemGeometry {
 
 enum ShapeHit {
     Card,
-    Path { points: Vec<Pos2>, width: f32 },
+    Path { runs: Vec<Vec<Pos2>>, width: f32 },
 }
 
 impl ItemGeometry {
-    fn path(points: Vec<Pos2>, width: f32) -> Self {
-        let bounds = Rect::from_points(&points).expand(width * 0.5);
+    fn path(runs: Vec<Vec<Pos2>>, width: f32) -> Self {
+        let bounds = runs.iter().fold(Rect::NOTHING, |bounds, run| {
+            bounds.union(Rect::from_points(run))
+        });
         Self {
-            bounds,
-            shape: ShapeHit::Path { points, width },
+            bounds: if bounds.is_negative() {
+                bounds
+            } else {
+                bounds.expand(width * 0.5)
+            },
+            shape: ShapeHit::Path { runs, width },
         }
     }
 
     pub fn contains(&self, position: Pos2) -> bool {
         match &self.shape {
             ShapeHit::Card => self.bounds.contains(position),
-            ShapeHit::Path { points, width } => {
+            ShapeHit::Path { runs, width } => {
                 let tolerance = 5.0 + width * 0.5;
                 self.bounds.expand(5.0).contains(position)
-                    && match points.as_slice() {
+                    && runs.iter().any(|run| match run.as_slice() {
                         [single] => single.distance(position) <= tolerance,
-                        _ => points.windows(2).any(|segment| {
+                        points => points.windows(2).any(|segment| {
                             let [start, end] = [segment[0], segment[1]];
                             let line = end - start;
                             let t = if line == Vec2::ZERO {
@@ -320,7 +356,7 @@ impl ItemGeometry {
                             };
                             position.distance(start + line * t) <= tolerance
                         }),
-                    }
+                    })
             }
         }
     }
@@ -331,17 +367,17 @@ impl ItemGeometry {
         }
         match &self.shape {
             ShapeHit::Card => true,
-            ShapeHit::Path { points, width } => {
+            ShapeHit::Path { runs, width } => {
                 let area = area.expand(width * 0.5);
-                match points.as_slice() {
+                runs.iter().any(|run| match run.as_slice() {
                     [single] => area.contains(*single),
-                    _ => points.windows(2).any(|segment| {
+                    points => points.windows(2).any(|segment| {
                         let [start, end] = [segment[0], segment[1]];
                         area.intersects(Rect::from_two_pos(start, end))
                             && (start == end
                                 || area.intersects_ray(start, (end - start).normalized()))
                     }),
-                }
+                })
             }
         }
     }
@@ -349,8 +385,8 @@ impl ItemGeometry {
 
 #[derive(PartialEq, serde::Deserialize, serde::Serialize)]
 pub enum DrawingPath {
-    Freehand(Vec<Pos2>),
-    Arrow { start: Pos2, end: Pos2 },
+    Freehand(Vec<WorldPoint>),
+    Arrow { start: WorldPoint, end: WorldPoint },
 }
 
 #[derive(PartialEq, serde::Serialize, serde::Deserialize)]
@@ -360,7 +396,7 @@ pub struct Drawing {
     #[serde(skip_serializing_if = "Option::is_none")]
     color: Option<Color32>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub width: Option<f32>,
+    pub width: Option<Coordinate>,
 }
 
 #[derive(serde::Deserialize)]
@@ -371,7 +407,7 @@ enum SavedDrawing {
         #[serde(default)]
         color: Option<Color32>,
         #[serde(default)]
-        width: Option<f32>,
+        width: Option<Coordinate>,
     },
     Legacy(DrawingPath),
 }
@@ -395,36 +431,32 @@ impl Drawing {
     }
 
     fn is_valid(&self) -> bool {
-        if self
-            .width
-            .is_some_and(|width| !width.is_finite() || width <= 0.0)
-        {
+        if self.width.as_ref().is_some_and(|width| !width.positive()) {
             return false;
         }
-        let finite = |point: &Pos2| point.x.is_finite() && point.y.is_finite();
         match &self.path {
-            DrawingPath::Freehand(points) => !points.is_empty() && points.iter().all(finite),
-            DrawingPath::Arrow { start, end } => finite(start) && finite(end),
+            DrawingPath::Freehand(points) => !points.is_empty(),
+            DrawingPath::Arrow { .. } => true,
         }
     }
 
     fn position(&self) -> ItemPosition {
         match &self.path {
             DrawingPath::Freehand(points) => ItemPosition::Stroke(points.clone()),
-            DrawingPath::Arrow { start, end } => ItemPosition::Arrow(*start, *end),
+            DrawingPath::Arrow { start, end } => ItemPosition::Arrow(start.clone(), end.clone()),
         }
     }
 
-    fn move_from(&mut self, position: &ItemPosition, delta: Vec2) {
+    fn move_from(&mut self, position: &ItemPosition, delta: &WorldPoint) {
         match (&mut self.path, position) {
             (DrawingPath::Freehand(points), ItemPosition::Stroke(original)) => {
-                for (point, &start) in points.iter_mut().zip(original) {
-                    *point = start + delta;
+                for (point, start) in points.iter_mut().zip(original) {
+                    *point = start.offset(delta);
                 }
             }
             (DrawingPath::Arrow { start, end }, ItemPosition::Arrow(from, to)) => {
-                *start = *from + delta;
-                *end = *to + delta;
+                *start = from.offset(delta);
+                *end = to.offset(delta);
             }
             _ => unreachable!("position d’un autre type de trait"),
         }
@@ -443,12 +475,12 @@ impl Drawing {
             _ => unreachable!("position d’un autre type de trait"),
         }
     }
-    pub fn extend(&mut self, point: Pos2, zoom: f32) {
+    pub fn extend(&mut self, point: WorldPoint, zoom: Zoom) {
         match &mut self.path {
             DrawingPath::Freehand(points) => {
                 if points
                     .last()
-                    .is_none_or(|last| last.distance(point) * zoom >= 0.75)
+                    .is_none_or(|last| zoom.screen_delta(&last.difference(&point)).length() >= 0.75)
                 {
                     points.push(point);
                 }
@@ -457,57 +489,101 @@ impl Drawing {
         }
     }
 
-    pub fn is_visible(&self, zoom: f32) -> bool {
+    pub fn is_visible(&self, zoom: Zoom) -> bool {
         match &self.path {
             DrawingPath::Freehand(points) => !points.is_empty(),
-            DrawingPath::Arrow { start, end } => start.distance(*end) * zoom >= 5.0,
+            DrawingPath::Arrow { start, end } => {
+                zoom.screen_delta(&start.difference(end)).length() >= 5.0
+            }
         }
     }
 
     pub fn paint(
         &self,
         painter: &Painter,
-        camera: Camera,
+        camera: &Camera,
         viewport: Rect,
         ink: Color32,
     ) -> ItemGeometry {
         let ink = self.color.unwrap_or(ink);
-        let stroke = Stroke::new((self.width.unwrap_or(2.6) * camera.zoom).max(0.25), ink);
-        let screen = |point| camera.to_screen(point, viewport);
-        let points = match &self.path {
-            DrawingPath::Freehand(points) => {
-                let path: Vec<_> = points.iter().copied().map(screen).collect();
-                match path.as_slice() {
-                    [] => {}
-                    [single] => {
-                        painter.circle_filled(*single, stroke.width * 0.5, ink);
-                    }
-                    _ => {
-                        if viewport.intersects(Rect::from_points(&path).expand(stroke.width * 0.5))
-                        {
-                            painter.add(Shape::line(path.clone(), stroke));
-                        }
-                    }
-                }
-                path
-            }
+        let fallback = Coordinate::from_float(2.6);
+        let width = camera
+            .zoom
+            .screen_length(self.width.as_ref().unwrap_or(&fallback))
+            .clamp(0.25, 100_000.0);
+        let stroke = Stroke::new(width, ink);
+        let clip = viewport.expand(width * 0.5 + 8.0);
+        let runs = match &self.path {
+            DrawingPath::Freehand(points) => screen_runs(points, camera, viewport, clip),
             DrawingPath::Arrow { start, end } => {
-                let [start, tip, left, right] =
-                    arrow_points(screen(*start), screen(*end), camera.zoom);
-                painter.line_segment([start, tip], stroke);
-                painter.add(Shape::line(vec![left, tip, right], stroke));
-                vec![start, tip, left, tip, right]
+                let start_screen = camera.to_screen(start, viewport);
+                let tip = camera.to_screen(end, viewport);
+                let mut runs = camera
+                    .clip_segment(start, end, [start_screen, tip], viewport, clip)
+                    .map(|pair| vec![pair.to_vec()])
+                    .unwrap_or_default();
+                if clip.expand(128.0).contains(tip) {
+                    let shaft = runs.first().map_or(start_screen, |shaft| shaft[0]);
+                    let line = tip - shaft;
+                    let wing = camera
+                        .zoom
+                        .screen_length(&Coordinate::from_float(14.0))
+                        .min(line.length() * 0.45)
+                        .min(128.0);
+                    let direction = line.normalized();
+                    let base = tip - direction * wing;
+                    let offset = direction.rot90() * (wing * 0.55);
+                    runs.push(vec![base + offset, tip, base - offset]);
+                }
+                runs
             }
         };
-        ItemGeometry::path(points, stroke.width)
+        for run in &runs {
+            match run.as_slice() {
+                [single] => {
+                    painter.circle_filled(*single, width * 0.5, ink);
+                }
+                _ => {
+                    painter.add(Shape::line(run.clone(), stroke));
+                }
+            }
+        }
+        ItemGeometry::path(runs, width)
     }
 }
 
-fn arrow_points(start: Pos2, tip: Pos2, zoom: f32) -> [Pos2; 4] {
-    let line = tip - start;
-    let direction = line.normalized();
-    let wing = (14.0 * zoom).min(line.length() * 0.45);
-    let base = tip - direction * wing;
-    let offset = direction.rot90() * (wing * 0.55);
-    [start, tip, base + offset, base - offset]
+fn screen_runs(
+    points: &[WorldPoint],
+    camera: &Camera,
+    viewport: Rect,
+    clip: Rect,
+) -> Vec<Vec<Pos2>> {
+    let Some(first) = points.first() else {
+        return Vec::new();
+    };
+    let mut projected = camera.to_screen(first, viewport);
+    if points.len() == 1 {
+        return if clip.contains(projected) {
+            vec![vec![projected]]
+        } else {
+            Vec::new()
+        };
+    }
+    let mut runs: Vec<Vec<Pos2>> = Vec::new();
+    for pair in points.windows(2) {
+        let next = camera.to_screen(&pair[1], viewport);
+        if let Some([start, end]) =
+            camera.clip_segment(&pair[0], &pair[1], [projected, next], viewport, clip)
+        {
+            if let Some(last) = runs.last_mut()
+                && last.last() == Some(&start)
+            {
+                last.push(end);
+            } else {
+                runs.push(vec![start, end]);
+            }
+        }
+        projected = next;
+    }
+    runs
 }

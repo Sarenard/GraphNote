@@ -6,7 +6,7 @@ use eframe::egui::{
 };
 
 use crate::{
-    canvas::{Background, Camera},
+    canvas::{Background, Camera, Zoom},
     clipboard,
     document::{CanvasId, Document, ROOT},
     editor::{EditorAction, NoteEditor},
@@ -18,6 +18,7 @@ use crate::{
     selection::{Selection, SelectionEdit, hit_test},
     storage::Storage,
     waypoints::{self, WaypointAction, WaypointEditor},
+    world::WorldPoint,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -176,7 +177,7 @@ struct DrawingGesture {
 }
 
 impl DrawingGesture {
-    fn extend(&mut self, point: Pos2, zoom: f32) {
+    fn extend(&mut self, point: WorldPoint, zoom: Zoom) {
         if self.straight
             && let DrawingPath::Freehand(points) = &mut self.drawing.path
         {
@@ -194,7 +195,7 @@ pub struct NotesGraph {
     drawing: Option<DrawingGesture>,
     selection: Selection,
     ocr_area: Option<Pos2>,
-    ocr_job: Option<(Ocr, Pos2)>,
+    ocr_job: Option<(Ocr, WorldPoint, Zoom)>,
     tool: Tool,
     ink: Option<Color32>,
     brush_width: f32,
@@ -252,7 +253,7 @@ impl NotesGraph {
 impl eframe::App for NotesGraph {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_ocr(ctx);
-        let (camera, dark) = (self.document.active().camera, self.document.dark);
+        let (camera, dark) = (self.document.active().camera.clone(), self.document.dark);
         let palette = Palette::new(dark);
         let (file_action, edit_action) = self.show_toolbar(ctx, palette);
         if let Some(action) = edit_action {
@@ -632,12 +633,9 @@ impl NotesGraph {
                         self.zoom_at_center(1.25);
                     }
                     ui.label(
-                        RichText::new(format!(
-                            "{:.0} %",
-                            self.document.active().camera.zoom * 100.0
-                        ))
-                        .monospace()
-                        .color(palette.ink),
+                        RichText::new(self.document.active().camera.zoom.label())
+                            .monospace()
+                            .color(palette.ink),
                     );
                     if ui
                         .add_enabled(available, Button::new("−"))
@@ -691,7 +689,7 @@ impl NotesGraph {
                 waypoints::show_list(
                     ui,
                     &self.document.active().waypoints,
-                    self.document.active().camera,
+                    &self.document.active().camera,
                     palette,
                 )
             })
@@ -701,11 +699,12 @@ impl NotesGraph {
                 self.waypoint_editor = Some(WaypointEditor::new(
                     None,
                     String::new(),
-                    self.document.active().camera,
+                    self.document.active().camera.clone(),
                 ));
             }
             Some(WaypointAction::Go(index)) => {
-                self.document.active_mut().camera = self.document.active().waypoints[index].camera;
+                self.document.active_mut().camera =
+                    self.document.active().waypoints[index].camera.clone();
                 self.selection.clear();
             }
             Some(WaypointAction::Rename(index)) => {
@@ -713,7 +712,7 @@ impl NotesGraph {
                 self.waypoint_editor = Some(WaypointEditor::new(
                     Some(index),
                     waypoint.name.clone(),
-                    waypoint.camera,
+                    waypoint.camera.clone(),
                 ));
             }
             Some(WaypointAction::Remove(index)) => {
@@ -772,13 +771,13 @@ impl NotesGraph {
         if !navigating && !modal_open && matches!(self.tool, Tool::Pen | Tool::Arrow) {
             self.handle_drawing(ui, &response);
         }
-        let camera = self.document.active().camera;
+        let camera = self.document.active().camera.clone();
         let selecting = !navigating && !modal_open && self.tool == Tool::Select;
         let selection_count = self.selection.len();
         if selecting
             && let Some(edit) =
                 self.selection
-                    .edit(ui, camera, &mut self.document.active_mut().items)
+                    .edit(ui, &camera, &mut self.document.active_mut().items)
         {
             match edit {
                 SelectionEdit::Move(origins) => {
@@ -808,15 +807,12 @@ impl NotesGraph {
             .active_mut()
             .items
             .iter_mut()
-            .map(|item| item.paint(&painter, camera, self.viewport, palette))
+            .map(|item| item.paint(&painter, &camera, self.viewport, palette))
             .collect();
         if let Some(gesture) = &self.drawing {
-            gesture.drawing.paint(
-                &painter,
-                self.document.active().camera,
-                self.viewport,
-                palette.ink,
-            );
+            gesture
+                .drawing
+                .paint(&painter, &camera, self.viewport, palette.ink);
         }
         if selecting {
             self.selection.update(ui, &response, &geometry);
@@ -851,7 +847,7 @@ impl NotesGraph {
             return;
         }
         if self.tool == Tool::Ocr {
-            self.show_ocr_area(ui, &response, &painter, camera);
+            self.show_ocr_area(ui, &response, &painter, &camera);
             return;
         }
         let kind = self.tool.note_kind();
@@ -895,11 +891,14 @@ impl NotesGraph {
                 Some((index, Item::Note(note))) if self.tool != Tool::Link => {
                     self.editor = Some(NoteEditor::edit(index, note));
                 }
-                _ if self.tool == Tool::Link => self.link_editor = Some(LinkEditor::new(world)),
+                _ if self.tool == Tool::Link => {
+                    self.link_editor = Some(LinkEditor::new(world, camera.zoom))
+                }
                 _ => {
                     if let Some(kind) = kind {
                         let mut editor = NoteEditor::new(None, world, String::new(), kind);
                         editor.style.color = self.ink;
+                        editor.scale = camera.zoom;
                         self.editor = Some(editor);
                     }
                 }
@@ -912,7 +911,7 @@ impl NotesGraph {
         ui: &Ui,
         response: &egui::Response,
         painter: &egui::Painter,
-        camera: Camera,
+        camera: &Camera,
     ) {
         response.clone().on_hover_cursor(CursorIcon::Crosshair);
         ui.input(|input| {
@@ -932,7 +931,7 @@ impl NotesGraph {
                     if area.width() >= 5.0 && area.height() >= 5.0 {
                         let at =
                             camera.to_world(area.right_top() + Vec2::new(12.0, 0.0), response.rect);
-                        self.ocr_job = Some((Ocr::start(ui.ctx(), area), at));
+                        self.ocr_job = Some((Ocr::start(ui.ctx(), area), at, camera.zoom));
                     }
                 } else {
                     painter.rect_stroke(
@@ -949,14 +948,15 @@ impl NotesGraph {
     }
 
     fn poll_ocr(&mut self, ctx: &egui::Context) {
-        let Some((job, position)) = &mut self.ocr_job else {
+        let Some((job, position, scale)) = &mut self.ocr_job else {
             return;
         };
         if let Some(result) = job.poll(ctx) {
             match result {
                 Ok(text) => {
-                    let mut editor = NoteEditor::new(None, *position, text, NoteKind::Text);
+                    let mut editor = NoteEditor::new(None, position.clone(), text, NoteKind::Text);
                     editor.style.color = self.ink;
+                    editor.scale = *scale;
                     self.editor = Some(editor);
                 }
                 Err(error) => self.file_error = Some(error),
@@ -981,7 +981,8 @@ impl NotesGraph {
                 match self.edits.put_link(
                     &mut self.document,
                     editor.index,
-                    editor.position,
+                    editor.position.clone(),
+                    editor.scale,
                     label,
                     destination,
                 ) {
@@ -1011,8 +1012,10 @@ impl NotesGraph {
                 } else {
                     editor.source.as_str()
                 };
-                let mut note = TextNote::new(editor.position, source.to_owned(), editor.kind);
+                let mut note =
+                    TextNote::new(editor.position.clone(), source.to_owned(), editor.kind);
                 note.style = editor.style;
+                note.scale = editor.scale;
                 if let Err(error) = note.prepare_formula(ctx, palette.ink) {
                     editor.error =
                         Some(format!("Formule invalide ou non prise en charge. {error}"));
@@ -1033,7 +1036,7 @@ impl NotesGraph {
 
     fn handle_drawing(&mut self, ui: &Ui, response: &egui::Response) {
         response.clone().on_hover_cursor(CursorIcon::Crosshair);
-        let camera = self.document.active().camera;
+        let camera = self.document.active().camera.clone();
         ui.input(|input| {
             if !input.focused || input.key_pressed(Key::Escape) {
                 self.drawing = None;
@@ -1054,7 +1057,7 @@ impl NotesGraph {
                             drawing: Drawing::new(
                                 if self.tool == Tool::Arrow {
                                     DrawingPath::Arrow {
-                                        start: point,
+                                        start: point.clone(),
                                         end: point,
                                     }
                                 } else {
@@ -1064,7 +1067,8 @@ impl NotesGraph {
                             ),
                         });
                         if let Some(gesture) = &mut self.drawing {
-                            gesture.drawing.width = Some(self.brush_width / camera.zoom);
+                            gesture.drawing.width =
+                                Some(camera.zoom.world_length(self.brush_width));
                         }
                     }
                     Event::PointerMoved(pos) => {
@@ -1159,10 +1163,12 @@ impl NotesGraph {
                         .camera
                         .to_world(position, self.viewport);
                     let items =
-                        match clipboard::paste(&text, self.storage.path(), &self.document, at) {
+                        match clipboard::paste(&text, self.storage.path(), &self.document, &at) {
                             Ok(Some(items)) => items,
                             Ok(None) if !text.trim().is_empty() => {
-                                vec![Item::Note(TextNote::new(at, text, NoteKind::Text))]
+                                let mut note = TextNote::new(at, text, NoteKind::Text);
+                                note.scale = self.document.active().camera.zoom;
+                                vec![Item::Note(note)]
                             }
                             Ok(None) => continue,
                             Err(error) => {

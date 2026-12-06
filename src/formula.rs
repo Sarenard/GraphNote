@@ -7,6 +7,8 @@ use eframe::egui::{
 use latex_rust::{Color, Dim, MathFont, MathStyle, SvgOptions, layout, parse, render_svg};
 use resvg::{tiny_skia, usvg};
 
+use crate::canvas::paint_galley;
+
 struct Formula {
     texture: TextureHandle,
     size: Vec2,
@@ -240,21 +242,21 @@ pub struct FormulaLayout<'a> {
 }
 
 impl FormulaLayout<'_> {
-    pub fn paint(self, painter: &Painter, position: Pos2, align: f32, ink: Color32) {
-        let mut y = position.y;
+    pub fn paint(self, painter: &Painter, position: Pos2, align: f32, ink: Color32, scale: f32) {
+        let mut y = 0.0;
         for line in self.lines {
-            let mut x = position.x + (self.size.x - line.width) * align;
+            let mut x = (self.size.x - line.width) * align;
             let height = line.height(self.line_height);
             let baseline = y + line.ascent + (height - line.ascent - line.descent) * 0.5;
             for piece in line.pieces {
                 let size = piece.size();
-                let origin = Pos2::new(x, baseline - piece.baseline());
+                let origin = position + Vec2::new(x, baseline - piece.baseline()) * scale;
                 match piece {
-                    Piece::Text(text) => painter.galley(origin, text, ink),
+                    Piece::Text(text) => paint_galley(painter, origin, text, ink, scale),
                     Piece::Math(formula, _) => {
                         painter.image(
                             formula.texture.id(),
-                            Rect::from_min_size(origin, size),
+                            Rect::from_min_size(origin, size * scale),
                             Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
                             Color32::WHITE,
                         );

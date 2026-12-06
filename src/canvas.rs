@@ -1,4 +1,11 @@
-use eframe::egui::{Color32, Painter, Pos2, Rect, Stroke, Vec2};
+use std::sync::Arc;
+
+use eframe::egui::{self, Color32, Galley, Painter, Pos2, Rect, Stroke, Vec2};
+use num_rational::BigRational;
+use num_traits::{One, ToPrimitive, Zero};
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
+
+use crate::world::{Coordinate, WorldPoint};
 
 #[derive(Clone, Copy, Default, PartialEq, serde::Deserialize, serde::Serialize)]
 pub enum Background {
@@ -22,50 +29,212 @@ impl Background {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, serde::Deserialize, serde::Serialize)]
-pub struct Camera {
-    pub center: Pos2,
-    pub zoom: f32,
+/// Fraction in [1, 2) and a base-two exponent, stored separately so zoom never
+/// underflows or overflows a floating-point scale.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Zoom {
+    fraction: f64,
+    exponent: i32,
 }
 
-impl Default for Camera {
+impl Default for Zoom {
     fn default() -> Self {
         Self {
-            center: Pos2::ZERO,
-            zoom: 1.0,
+            fraction: 1.0,
+            exponent: 0,
         }
     }
 }
 
+impl Zoom {
+    // At one million doublings, even edges close to the origin may need
+    // hundreds of kilobytes for their coordinates. Bound hostile input.
+    const MAX_EXPONENT: i32 = 1_000_000;
+
+    fn from_float(value: f64) -> Self {
+        let exponent = value.log2().floor() as i32;
+        let fraction = if exponent < -1022 {
+            value / f64::MIN_POSITIVE * 2.0_f64.powi(-1022 - exponent)
+        } else if exponent > 1023 {
+            value / 2.0_f64.powi(1023) * 0.5
+        } else {
+            value / 2.0_f64.powi(exponent)
+        };
+        Self::normalized(fraction, exponent)
+    }
+
+    fn normalized(fraction: f64, exponent: i32) -> Self {
+        if fraction >= 2.0 {
+            Self {
+                fraction: fraction * 0.5,
+                exponent: exponent + 1,
+            }
+        } else if fraction < 1.0 {
+            Self {
+                fraction: fraction * 2.0,
+                exponent: exponent - 1,
+            }
+        } else {
+            Self { fraction, exponent }
+        }
+    }
+
+    fn by(self, factor: f32) -> Self {
+        if !factor.is_finite() || factor <= 0.0 {
+            return self;
+        }
+        let other = Self::from_float(f64::from(factor));
+        let next = Self::normalized(
+            self.fraction * other.fraction,
+            self.exponent + other.exponent,
+        );
+        if next.exponent.abs() <= Self::MAX_EXPONENT {
+            next
+        } else {
+            self
+        }
+    }
+
+    pub fn label(self) -> String {
+        if (-5..=12).contains(&self.exponent) {
+            format!(
+                "{:.0} %",
+                self.fraction * 2.0_f64.powi(self.exponent) * 100.0
+            )
+        } else {
+            let power =
+                f64::from(self.exponent) * std::f64::consts::LOG10_2 + self.fraction.log10() + 2.0;
+            let order = power.floor();
+            format!("{:.2}e{:+.0} %", 10.0_f64.powf(power - order), order)
+        }
+    }
+
+    pub fn screen_length(self, world: &Coordinate) -> f32 {
+        (world.scaled(self.exponent) * self.fraction).clamp(-1e12, 1e12) as f32
+    }
+
+    pub fn world_length(self, screen: f32) -> Coordinate {
+        Coordinate::from_float(f64::from(screen) / self.fraction).shift(-self.exponent)
+    }
+
+    pub fn world_delta(self, screen: Vec2) -> WorldPoint {
+        WorldPoint {
+            x: self.world_length(screen.x),
+            y: self.world_length(screen.y),
+        }
+    }
+
+    pub fn screen_delta(self, world: &WorldPoint) -> Vec2 {
+        Vec2::new(self.screen_length(&world.x), self.screen_length(&world.y))
+    }
+
+    /// Keep very large and very small glyph meshes out of the renderer.
+    pub fn text_scale(self, original: Self) -> Option<f32> {
+        let exponent = self.exponent - original.exponent;
+        (-8..=12)
+            .contains(&exponent)
+            .then(|| (self.fraction / original.fraction * 2.0_f64.powi(exponent)) as f32)
+    }
+
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+impl Serialize for Zoom {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if (-1022..=1023).contains(&self.exponent) {
+            serializer.serialize_f64(self.fraction * 2.0_f64.powi(self.exponent))
+        } else {
+            (self.fraction, self.exponent).serialize(serializer)
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Zoom {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Saved {
+            Legacy(f64),
+            Extended(f64, i32),
+        }
+
+        match Saved::deserialize(deserializer)? {
+            Saved::Legacy(value) if value.is_finite() && value > 0.0 => Ok(Self::from_float(value)),
+            Saved::Extended(fraction, exponent)
+                if (1.0..2.0).contains(&fraction)
+                    && exponent.unsigned_abs() <= Self::MAX_EXPONENT as u32 =>
+            {
+                Ok(Self { fraction, exponent })
+            }
+            _ => Err(D::Error::custom("zoom invalide")),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
+pub struct Camera {
+    pub center: WorldPoint,
+    pub zoom: Zoom,
+}
+
 impl Camera {
-    pub fn is_valid(self) -> bool {
-        self.center.x.is_finite() && self.center.y.is_finite() && (0.08..=8.0).contains(&self.zoom)
+    pub fn to_screen(&self, world: &WorldPoint, viewport: Rect) -> Pos2 {
+        viewport.center() + self.zoom.screen_delta(&world.difference(&self.center))
     }
 
-    pub fn to_screen(self, world: Pos2, viewport: Rect) -> Pos2 {
-        viewport.center() + (world - self.center) * self.zoom
-    }
-
-    pub fn to_world(self, screen: Pos2, viewport: Rect) -> Pos2 {
-        self.center + (screen - viewport.center()) / self.zoom
+    pub fn to_world(&self, screen: Pos2, viewport: Rect) -> WorldPoint {
+        self.center
+            .offset(&self.zoom.world_delta(screen - viewport.center()))
     }
 
     pub fn pan(&mut self, delta: Vec2) {
-        self.center -= delta / self.zoom;
+        self.center = self.center.difference(&self.zoom.world_delta(delta));
     }
 
     pub fn zoom_at(&mut self, factor: f32, anchor: Pos2, viewport: Rect) {
-        let world_anchor = self.to_world(anchor, viewport);
-        self.zoom = (self.zoom * factor).clamp(0.08, 8.0);
-        self.center += world_anchor - self.to_world(anchor, viewport);
+        let next = self.zoom.by(factor);
+        if next != self.zoom {
+            let delta = anchor - viewport.center();
+            let shift = self
+                .zoom
+                .world_delta(delta)
+                .difference(&next.world_delta(delta));
+            self.center = self.center.offset(&shift);
+            self.zoom = next;
+        }
     }
 
-    pub fn paint_grid(self, painter: &Painter, viewport: Rect, background: Color32, dots: Color32) {
+    pub fn card_bounds(
+        &self,
+        position: &WorldPoint,
+        size: Vec2,
+        original: Zoom,
+        viewport: Rect,
+    ) -> Rect {
+        Rect::from_min_max(
+            self.to_screen(position, viewport),
+            self.to_screen(&position.offset(&original.world_delta(size)), viewport),
+        )
+    }
+
+    pub fn paint_grid(
+        &self,
+        painter: &Painter,
+        viewport: Rect,
+        background: Color32,
+        dots: Color32,
+    ) {
         painter.rect_filled(viewport, 0.0, background);
-        let spacing = 32.0 * self.zoom;
-        let spacing = spacing * 2.0_f32.powf((22.0 / spacing).log2().ceil());
-        let origin = self.to_screen(Pos2::ZERO, viewport);
-        let offset = origin - viewport.min;
+        let grid_power = if self.zoom.fraction < 1.375 { 5 } else { 4 };
+        let world_power = grid_power - self.zoom.exponent;
+        let spacing = (self.zoom.fraction * 2.0_f64.powi(grid_power)) as f32;
+        let residual = WorldPoint {
+            x: self.center.x.remainder(world_power),
+            y: self.center.y.remainder(world_power),
+        };
+        let offset = viewport.center() - viewport.min - self.zoom.screen_delta(&residual);
         let first =
             viewport.min + Vec2::new(offset.x.rem_euclid(spacing), offset.y.rem_euclid(spacing));
         let columns = ((viewport.right() - first.x) / spacing).floor() as i32;
@@ -81,8 +250,169 @@ impl Camera {
             }
         }
 
-        let marker = Stroke::new(1.0_f32, dots);
-        painter.hline(origin.x - 6.0..=origin.x + 6.0, origin.y, marker);
-        painter.vline(origin.x, origin.y - 6.0..=origin.y + 6.0, marker);
+        let origin = self.to_screen(&WorldPoint::ZERO, viewport);
+        if viewport.expand(6.0).contains(origin) {
+            let marker = Stroke::new(1.0_f32, dots);
+            painter.hline(origin.x - 6.0..=origin.x + 6.0, origin.y, marker);
+            painter.vline(origin.x, origin.y - 6.0..=origin.y + 6.0, marker);
+        }
+    }
+
+    /// Clip in world coordinates when converting an endpoint would lose screen precision.
+    pub fn clip_segment(
+        &self,
+        start: &WorldPoint,
+        end: &WorldPoint,
+        projected: [Pos2; 2],
+        viewport: Rect,
+        clip: Rect,
+    ) -> Option<[Pos2; 2]> {
+        if !clip.intersects(Rect::from_two_pos(projected[0], projected[1])) {
+            return None;
+        }
+        if projected
+            .iter()
+            .all(|&point| (point - viewport.center()).abs().max_elem() < 65_536.0)
+        {
+            return Some(projected);
+        }
+
+        let min = self.to_world(clip.min, viewport);
+        let max = self.to_world(clip.max, viewport);
+        let mut enter = BigRational::zero();
+        let mut exit = BigRational::one();
+        for (start, end, lower, upper) in [
+            (&start.x, &end.x, &min.x, &max.x),
+            (&start.y, &end.y, &min.y, &max.y),
+        ] {
+            let lower = (lower - start).rational();
+            let upper = (upper - start).rational();
+            let distance = (end - start).rational();
+            if distance.is_zero() {
+                if lower > BigRational::zero() || upper < BigRational::zero() {
+                    return None;
+                }
+            } else {
+                let mut first = lower / &distance;
+                let mut last = upper / distance;
+                if first > last {
+                    std::mem::swap(&mut first, &mut last);
+                }
+                enter = enter.max(first);
+                exit = exit.min(last);
+                if enter > exit {
+                    return None;
+                }
+            }
+        }
+
+        let scale = Coordinate::from_float(self.zoom.fraction)
+            .shift(self.zoom.exponent)
+            .rational();
+        let project = |t: &BigRational| {
+            let axis = |from: &Coordinate, to: &Coordinate, center: &Coordinate| {
+                let scaled = ((from - center).rational() + (to - from).rational() * t) * &scale;
+                scaled.to_f64().unwrap_or_default() as f32
+            };
+            viewport.center()
+                + Vec2::new(
+                    axis(&start.x, &end.x, &self.center.x),
+                    axis(&start.y, &end.y, &self.center.y),
+                )
+        };
+        Some([project(&enter), project(&exit)])
+    }
+}
+
+pub fn paint_galley(
+    painter: &Painter,
+    position: Pos2,
+    galley: Arc<Galley>,
+    ink: Color32,
+    scale: f32,
+) {
+    if scale == 1.0 {
+        painter.galley(position, galley, ink);
+    } else {
+        let mut text = egui::epaint::TextShape::new(Pos2::ZERO, galley, ink);
+        text.transform(egui::emath::TSTransform::new(position.to_vec2(), scale));
+        painter.add(text);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        document::Document,
+        items::{Item, NoteKind, TextNote},
+    };
+
+    #[test]
+    fn extreme_zoom_keeps_the_anchor_and_distinct_points_after_saving() {
+        let viewport = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0));
+        let anchor = Pos2::new(530.0, 170.0);
+        let mut document = Document::default();
+        let camera = &mut document.active_mut().camera;
+        camera.center = WorldPoint::from_units(1_000_000_000_000.0, -42.0);
+        let anchored = camera.to_world(anchor, viewport);
+
+        for _ in 0..1200 {
+            camera.zoom_at(2.0, anchor, viewport);
+        }
+        assert_eq!(camera.to_screen(&anchored, viewport), anchor);
+        let nearby = anchor + Vec2::new(22.0, 3.0);
+        let point = camera.to_world(nearby, viewport);
+        assert_ne!(point, anchored);
+        assert_eq!(camera.to_screen(&point, viewport), nearby);
+
+        let mut note = TextNote::new(point.clone(), "Note profonde".into(), NoteKind::Text);
+        note.scale = camera.zoom;
+        document.active_mut().items.push(Item::Note(note));
+        let bytes = serde_json::to_vec(&document).unwrap();
+        let read = Document::read(bytes.as_slice()).unwrap();
+        assert_eq!(read.active().camera, document.active().camera);
+        let Item::Note(note) = &read.active().items[0] else {
+            panic!("note attendue");
+        };
+        assert_eq!(note.position, point);
+        let camera = &read.active().camera;
+        assert_eq!(camera.zoom.text_scale(note.scale), Some(1.0));
+        assert_eq!(
+            camera
+                .card_bounds(&note.position, Vec2::splat(56.0), note.scale, viewport)
+                .size(),
+            Vec2::splat(56.0)
+        );
+    }
+
+    #[test]
+    fn clips_a_distant_stroke_at_extreme_zoom() {
+        let viewport = Rect::from_min_size(Pos2::ZERO, Vec2::splat(100.0));
+        let mut camera = Camera::default();
+        for _ in 0..1200 {
+            camera.zoom_at(2.0, viewport.center(), viewport);
+        }
+        let start = WorldPoint::from_units(-1.0, -1.0);
+        let end = WorldPoint::from_units(2.0, 2.0);
+        let projected = [
+            camera.to_screen(&start, viewport),
+            camera.to_screen(&end, viewport),
+        ];
+        let clipped = camera
+            .clip_segment(&start, &end, projected, viewport, viewport)
+            .unwrap();
+        assert_eq!(clipped, [viewport.min, viewport.max]);
+
+        camera = Camera::default();
+        for _ in 0..1200 {
+            camera.zoom_at(0.5, viewport.center(), viewport);
+        }
+        let cursor = Pos2::new(20.0, 80.0);
+        assert_eq!(
+            camera.to_screen(&camera.to_world(cursor, viewport), viewport),
+            cursor
+        );
+        assert!(camera.zoom.label().contains("e-"));
     }
 }

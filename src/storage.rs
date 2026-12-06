@@ -197,11 +197,10 @@ impl Storage {
 
 #[cfg(test)]
 mod tests {
-    use egui::{Pos2, pos2};
-
     use super::*;
+    use crate::world::WorldPoint;
     use crate::{
-        canvas::Camera,
+        canvas::{Camera, Zoom},
         items::{Drawing, DrawingPath, Item},
         waypoints::Waypoint,
     };
@@ -210,16 +209,22 @@ mod tests {
     fn distant_objects_round_trip_in_a_small_file() {
         let directory = tempfile::tempdir().unwrap();
         let (mut storage, mut document) = Storage::open_in(directory.path().to_path_buf()).unwrap();
-        let remote = pos2(10000.0, 10000.0);
+        let remote = WorldPoint::from_units(10000.0, 10000.0);
         document.active_mut().items = vec![
-            Item::Drawing(Drawing::new(DrawingPath::Freehand(vec![Pos2::ZERO]), None)),
-            Item::Drawing(Drawing::new(DrawingPath::Freehand(vec![remote]), None)),
+            Item::Drawing(Drawing::new(
+                DrawingPath::Freehand(vec![WorldPoint::ZERO]),
+                None,
+            )),
+            Item::Drawing(Drawing::new(
+                DrawingPath::Freehand(vec![remote.clone()]),
+                None,
+            )),
         ];
         document.active_mut().waypoints.push(Waypoint {
             name: "Distant".into(),
             camera: Camera {
-                center: remote,
-                zoom: 2.0,
+                center: remote.clone(),
+                zoom: serde_json::from_str::<Zoom>("2").unwrap(),
             },
         });
         storage.changed();
@@ -237,9 +242,9 @@ mod tests {
         else {
             panic!("Le second trait a changé de type");
         };
-        assert_eq!(points, &[remote]);
+        assert_eq!(points, std::slice::from_ref(&remote));
         assert_eq!(document.active().waypoints[0].camera.center, remote);
-        assert_eq!(document.active().waypoints[0].camera.zoom, 2.0);
+        assert_eq!(document.active().waypoints[0].camera.zoom.label(), "200 %");
     }
 
     #[test]

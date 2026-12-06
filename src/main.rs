@@ -12,6 +12,7 @@ mod ocr;
 mod selection;
 mod storage;
 mod waypoints;
+mod world;
 
 fn window_icon() -> eframe::egui::IconData {
     use resvg::{tiny_skia, usvg};

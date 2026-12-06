@@ -1,6 +1,10 @@
-use eframe::egui::{self, Color32, Context, Id, Key, Modal, Modifiers, Pos2, TextEdit, Ui};
+use eframe::egui::{self, Color32, Context, Id, Key, Modal, Modifiers, TextEdit, Ui};
 
-use crate::items::{Alignment, NoteKind, NoteStyle, TextNote};
+use crate::{
+    canvas::Zoom,
+    items::{Alignment, NoteKind, NoteStyle, TextNote},
+    world::WorldPoint,
+};
 
 pub enum EditorAction {
     Pending,
@@ -10,30 +14,38 @@ pub enum EditorAction {
 
 pub struct NoteEditor {
     pub index: Option<usize>,
-    pub position: Pos2,
+    pub position: WorldPoint,
     pub source: String,
     pub kind: NoteKind,
     pub style: NoteStyle,
+    pub scale: Zoom,
     pub error: Option<String>,
     autofocus: bool,
 }
 
 impl NoteEditor {
-    pub fn new(index: Option<usize>, position: Pos2, source: String, kind: NoteKind) -> Self {
+    pub fn new(index: Option<usize>, position: WorldPoint, source: String, kind: NoteKind) -> Self {
         Self {
             index,
             position,
             source,
             kind,
             style: NoteStyle::default(),
+            scale: Zoom::default(),
             error: None,
             autofocus: true,
         }
     }
 
     pub fn edit(index: usize, note: &TextNote) -> Self {
-        let mut editor = Self::new(Some(index), note.position, note.source.clone(), note.kind);
+        let mut editor = Self::new(
+            Some(index),
+            note.position.clone(),
+            note.source.clone(),
+            note.kind,
+        );
         editor.style = note.style;
+        editor.scale = note.scale;
         editor
     }
 

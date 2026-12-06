@@ -1,10 +1,12 @@
 use std::io;
 
 use crate::{
+    canvas::Zoom,
     document::{Board, CanvasId, Document},
     items::{Item, ItemPosition},
     links::{CanvasTarget, LinkBlock, LinkDestination},
     waypoints::Waypoint,
+    world::WorldPoint,
 };
 
 #[derive(Default)]
@@ -181,7 +183,8 @@ impl EditHistory {
         &mut self,
         document: &mut Document,
         index: Option<usize>,
-        position: egui::Pos2,
+        position: WorldPoint,
+        scale: Zoom,
         label: String,
         destination: LinkDestination,
     ) -> io::Result<bool> {
@@ -194,6 +197,7 @@ impl EditHistory {
         };
         let link = Item::Link(LinkBlock {
             position,
+            scale,
             label,
             target,
         });
@@ -249,8 +253,6 @@ impl EditHistory {
 
 #[cfg(test)]
 mod tests {
-    use egui::{Pos2, Vec2, pos2};
-
     use super::*;
     use crate::{
         canvas::Camera,
@@ -259,7 +261,7 @@ mod tests {
     };
 
     fn note(text: &str) -> Item {
-        Item::Note(TextNote::new(Pos2::ZERO, text.into(), NoteKind::Text))
+        Item::Note(TextNote::new(WorldPoint::ZERO, text.into(), NoteKind::Text))
     }
 
     fn sources(document: &Document) -> Vec<&str> {
@@ -299,7 +301,10 @@ mod tests {
         let mut document = Document::default();
         document.active_mut().items = vec![
             Item::Drawing(Drawing::new(
-                DrawingPath::Freehand(vec![pos2(100_000.0, -0.75), pos2(100_001.25, 1.25)]),
+                DrawingPath::Freehand(vec![
+                    WorldPoint::from_units(100_000.0, -0.75),
+                    WorldPoint::from_units(100_001.25, 1.25),
+                ]),
                 None,
             )),
             note("a"),
@@ -313,7 +318,8 @@ mod tests {
             .collect();
         let before = serde_json::to_value(&document.active().items).unwrap();
         for (index, origin) in &origins {
-            document.active_mut().items[*index].move_from(origin, Vec2::new(0.06, 3.25));
+            document.active_mut().items[*index]
+                .move_from(origin, &WorldPoint::from_units(0.06, 3.25));
         }
         let after = serde_json::to_value(&document.active().items).unwrap();
 
@@ -339,7 +345,8 @@ mod tests {
             .put_link(
                 &mut document,
                 None,
-                Pos2::ZERO,
+                WorldPoint::ZERO,
+                Zoom::default(),
                 "Chapitre".into(),
                 LinkDestination::New("Chapitre".into()),
             )
@@ -376,19 +383,19 @@ mod tests {
         let mut history = EditHistory::default();
         let mut document = Document::default();
         let saved_view = Camera {
-            center: pos2(12.0, 30.0),
-            zoom: 2.0,
+            center: WorldPoint::from_units(12.0, 30.0),
+            zoom: serde_json::from_str::<Zoom>("2").unwrap(),
         };
         history.put_waypoint(
             &mut document,
             None,
             Waypoint {
                 name: "Repère".into(),
-                camera: saved_view,
+                camera: saved_view.clone(),
             },
         );
         let working_view = Camera::default();
-        document.active_mut().camera = working_view;
+        document.active_mut().camera = working_view.clone();
         history.delete_waypoint(&mut document, 0);
         assert!(history.undo(&mut document));
         assert_eq!(document.active().waypoints[0].name, "Repère");
