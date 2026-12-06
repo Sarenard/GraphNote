@@ -2,6 +2,8 @@
 
 # Fait
 
+Changer le logo de l'app pour qq chose de sobre PAS GENERE PAR IA du genre un stylo sombre et joli.
+
 Rajoute un truc pour couper (ctrl+X)
 fais en sorte que la copie le pasting et le ctrl X mettent vraiment des trucs dans le presse papier (?) La vraie idée derrière est plutôt de pouvoir permettre de copier/coller entre les fichiers et instances de l'app pas forcément de vraiment avoir des trucs dans le presse papier btw
 
