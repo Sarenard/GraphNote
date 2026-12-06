@@ -2,6 +2,8 @@
 
 # Fait
 
+Rajoute un mode qui permet de sélectionner un texte, l'OCR puis le transformer en zone de texte
+
 j'ai ces erreurs :
 (notesgraph:663015): Gtk-WARNING **: 08:02:57.756: Could not init tracker3 search engine: The name is not activatable
 

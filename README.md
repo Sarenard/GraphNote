@@ -24,12 +24,15 @@ Avec Rust 1.88 ou plus récent, lancez `cargo run --locked` depuis le dépôt.
 | Couper, copier ou coller | **Ctrl+X**, **Ctrl+C** ou **Ctrl+V**, y compris entre fichiers et fenêtres |
 | Retrouver un endroit | **Repères** → **+ Ajouter** enregistre la vue et le zoom. Cliquer sur le nom pour y revenir |
 | Annuler ou rétablir une modification | **Ctrl+Z** ou **Ctrl+Y**, disponibles aussi dans **Édition** |
+| Transformer une zone en note éditable | **OCR**, puis encadrer le texte à reconnaître et valider la transcription |
 
 L’historique s’applique aux modifications du contenu et aux repères du fichier ouvert, y compris dans ses sous-tableaux. Un trait ou un déplacement groupé compte pour une action. Ouvrir un autre fichier ou relancer NotesGraph repart avec un historique vide.
 
 Les notes s’ajustent à la largeur et à la hauteur du texte. Les longues lignes reviennent automatiquement à la ligne. Dans l’éditeur, vous pouvez régler la taille et la couleur du texte, les dimensions minimales de la carte et les alignements horizontal et vertical.
 
 En mode **LaTeX**, saisissez par exemple `Coucou $1+1=2$` pour insérer une formule dans une phrase. Entourez une formule de `$$` pour lui donner sa propre ligne. Une formule seule peut être saisie directement.
+
+L’OCR utilise Tesseract installé sur la machine. Il privilégie les modèles français et anglais disponibles (`fra` et `eng`). Vous pouvez corriger le résultat avant de créer la note à côté de la zone sélectionnée. La précision dépend de la lisibilité du texte, en particulier pour l’écriture manuscrite.
 
 ## Relier des tableaux
 

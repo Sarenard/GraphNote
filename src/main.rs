@@ -8,6 +8,7 @@ mod formula;
 mod history;
 mod items;
 mod links;
+mod ocr;
 mod selection;
 mod storage;
 mod waypoints;

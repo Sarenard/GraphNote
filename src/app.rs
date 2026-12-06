@@ -14,6 +14,7 @@ use crate::{
     history::EditHistory,
     items::{ACCENT, Drawing, DrawingPath, Item, NoteKind, TextNote},
     links::{CanvasTarget, LinkAction, LinkEditor, show_choices},
+    ocr::Ocr,
     selection::{Selection, SelectionEdit, hit_test},
     storage::Storage,
     waypoints::{self, WaypointAction, WaypointEditor},
@@ -27,6 +28,7 @@ enum Tool {
     Pen,
     Arrow,
     Link,
+    Ocr,
 }
 
 impl Tool {
@@ -38,12 +40,13 @@ impl Tool {
             Self::Pen => "Glissez pour dessiner · Maj pour tracer une droite",
             Self::Text => "Cliquez sur le tableau pour écrire",
             Self::Link => "Cliquez pour créer ou modifier un lien",
+            Self::Ocr => "Encadrez le texte à reconnaître",
         }
     }
 
     fn note_kind(self) -> Option<NoteKind> {
         match self {
-            Self::Select | Self::Pen | Self::Arrow | Self::Link => None,
+            Self::Select | Self::Pen | Self::Arrow | Self::Link | Self::Ocr => None,
             Self::Text => Some(NoteKind::Text),
             Self::Latex => Some(NoteKind::Latex),
         }
@@ -190,6 +193,8 @@ pub struct NotesGraph {
     viewport: Rect,
     drawing: Option<DrawingGesture>,
     selection: Selection,
+    ocr_area: Option<Pos2>,
+    ocr_job: Option<(Ocr, Pos2)>,
     tool: Tool,
     ink: Option<Color32>,
     brush_width: f32,
@@ -221,6 +226,8 @@ impl NotesGraph {
             viewport: Rect::NOTHING,
             drawing: None,
             selection: Selection::default(),
+            ocr_area: None,
+            ocr_job: None,
             tool: Tool::Select,
             ink: None,
             brush_width: 2.6,
@@ -244,6 +251,7 @@ impl NotesGraph {
 
 impl eframe::App for NotesGraph {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.poll_ocr(ctx);
         let (camera, dark) = (self.document.active().camera, self.document.dark);
         let palette = Palette::new(dark);
         let (file_action, edit_action) = self.show_toolbar(ctx, palette);
@@ -347,6 +355,7 @@ impl NotesGraph {
                         (Tool::Pen, "Stylo"),
                         (Tool::Arrow, "Flèche"),
                         (Tool::Link, "Lien"),
+                        (Tool::Ocr, "OCR"),
                     ] {
                         let selected = self.tool == tool;
                         let mut button = Button::new(label)
@@ -374,7 +383,7 @@ impl NotesGraph {
                         } else {
                             "Mode sombre"
                         };
-                        if ui.button(label).clicked() {
+                        if ui.add_enabled(available, Button::new(label)).clicked() {
                             self.document.dark = !self.document.dark;
                             ctx.set_theme(if self.document.dark {
                                 Theme::Dark
@@ -616,6 +625,7 @@ impl NotesGraph {
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     let hint = match self.selection.len() {
+                        0 if self.ocr_job.is_some() => "Reconnaissance du texte…".to_owned(),
                         0 => self.tool.hint().to_owned(),
                         1 => "1 objet sélectionné  ·  Suppr pour effacer".to_owned(),
                         count => format!("{count} objets sélectionnés  ·  Suppr pour effacer"),
@@ -755,6 +765,7 @@ impl NotesGraph {
         let modal_open = self.modal_open();
         let navigating = !modal_open
             && self.drawing.is_none()
+            && self.ocr_area.is_none()
             && !self.selection.is_dragging()
             && self.handle_navigation(ui, &response);
         if !navigating && !modal_open && matches!(self.tool, Tool::Pen | Tool::Arrow) {
@@ -838,6 +849,10 @@ impl NotesGraph {
         if navigating || modal_open {
             return;
         }
+        if self.tool == Tool::Ocr {
+            self.show_ocr_area(ui, &response, &painter, camera);
+            return;
+        }
         let kind = self.tool.note_kind();
         if kind.is_some() || self.tool == Tool::Link {
             response.clone().on_hover_cursor(CursorIcon::Crosshair);
@@ -888,6 +903,65 @@ impl NotesGraph {
                     }
                 }
             }
+        }
+    }
+
+    fn show_ocr_area(
+        &mut self,
+        ui: &Ui,
+        response: &egui::Response,
+        painter: &egui::Painter,
+        camera: Camera,
+    ) {
+        response.clone().on_hover_cursor(CursorIcon::Crosshair);
+        ui.input(|input| {
+            if !input.focused || input.key_pressed(Key::Escape) {
+                self.ocr_area = None;
+                return;
+            }
+            if input.pointer.primary_pressed() && response.contains_pointer() {
+                self.ocr_area = input.pointer.press_origin();
+            }
+            if let Some(start) = self.ocr_area
+                && let Some(end) = input.pointer.interact_pos()
+            {
+                let area = Rect::from_two_pos(start, end).intersect(response.rect);
+                if input.pointer.primary_released() {
+                    self.ocr_area = None;
+                    if area.width() >= 5.0 && area.height() >= 5.0 {
+                        let at =
+                            camera.to_world(area.right_top() + Vec2::new(12.0, 0.0), response.rect);
+                        self.ocr_job = Some((Ocr::start(ui.ctx(), area), at));
+                    }
+                } else {
+                    painter.rect_stroke(
+                        area,
+                        1.0,
+                        Stroke::new(1.0_f32, ACCENT),
+                        egui::StrokeKind::Inside,
+                    );
+                }
+            } else if !input.pointer.primary_down() {
+                self.ocr_area = None;
+            }
+        });
+    }
+
+    fn poll_ocr(&mut self, ctx: &egui::Context) {
+        let Some((job, position)) = &mut self.ocr_job else {
+            return;
+        };
+        if let Some(result) = job.poll(ctx) {
+            match result {
+                Ok(text) => {
+                    let mut editor = NoteEditor::new(None, *position, text, NoteKind::Text);
+                    editor.style.color = self.ink;
+                    self.editor = Some(editor);
+                }
+                Err(error) => self.file_error = Some(error),
+            }
+            self.ocr_job = None;
+            ctx.request_repaint();
         }
     }
 
@@ -1026,6 +1100,7 @@ impl NotesGraph {
             && !self.selection.is_dragging()
             && self.drawing.is_none()
             && self.pan.is_none()
+            && self.ocr_area.is_none()
     }
 
     fn handle_edit_action(&mut self, ctx: &egui::Context, action: EditAction) {
@@ -1139,6 +1214,7 @@ impl NotesGraph {
             || self.link_editor.is_some()
             || self.browser.is_some()
             || self.waypoint_editor.is_some()
+            || self.ocr_job.is_some()
             || self.file_picker.is_some()
             || self.file_error.is_some()
             || self.close_warning
@@ -1340,7 +1416,7 @@ impl NotesGraph {
         };
         let dialog = egui::Modal::new(egui::Id::new("file_error")).show(ctx, |ui| {
             ui.set_width(410.0);
-            ui.heading("Fichier de tableau");
+            ui.heading("NotesGraph");
             ui.label(error);
             ui.add_space(8.0);
             ui.button("Fermer").clicked()
