@@ -2,6 +2,8 @@
 
 # Fait
 
+Améliorer le système de save : juste serialize ça risque de faire des trop gros fichiers, fais un truc dense bordel.
+
 Changer le logo de l'app pour qq chose de sobre PAS GENERE PAR IA du genre un stylo sombre et joli.
 
 Rajoute un truc pour couper (ctrl+X)

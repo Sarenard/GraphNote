@@ -181,7 +181,10 @@ impl Storage {
             .parent()
             .ok_or_else(|| io::Error::other("Dossier parent introuvable"))?;
         let mut temporary = NamedTempFile::new_in(directory)?;
-        serde_json::to_writer(temporary.as_file_mut(), document)?;
+        let output = std::io::BufWriter::new(temporary.as_file_mut());
+        let mut compressed = flate2::write::GzEncoder::new(output, flate2::Compression::fast());
+        serde_json::to_writer(&mut compressed, document)?;
+        compressed.finish()?.into_inner()?;
         temporary.as_file().sync_all()?;
         if replace {
             temporary.persist(&self.path)?;

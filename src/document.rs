@@ -1,8 +1,9 @@
 use std::{
     collections::BTreeMap,
-    io::{self, Read},
+    io::{self, BufRead, Read},
 };
 
+use flate2::bufread::GzDecoder;
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -73,7 +74,15 @@ impl Default for Document {
 }
 
 impl Document {
-    pub fn read(reader: impl Read) -> io::Result<Self> {
+    pub fn read(mut reader: impl BufRead) -> io::Result<Self> {
+        if reader.fill_buf()?.starts_with(&[0x1f, 0x8b]) {
+            Self::read_json(GzDecoder::new(reader))
+        } else {
+            Self::read_json(reader)
+        }
+    }
+
+    fn read_json(reader: impl Read) -> io::Result<Self> {
         let json: serde_json::Value = serde_json::from_reader(reader)?;
         if json.get("format").and_then(|field| field.as_str()) != Some(FORMAT) {
             return Err(io::Error::other("Format de tableau inconnu"));

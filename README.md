@@ -39,6 +39,6 @@ Utilisez **Retour** ou Alt + Flèche gauche pour revenir au tableau précédent,
 
 Au démarrage, NotesGraph ouvre le fichier par défaut et retrouve le dernier tableau actif de ce fichier. Sous Linux, son chemin est `${XDG_DATA_HOME:-~/.local/share}/NotesGraph/Tableau.notesgraph`. Les autres tableaux restent accessibles depuis **Fichier** → **Ouvrir**.
 
-Un fichier `.notesgraph` est un document JSON versionné contenant les notes, les formules sources, les coordonnées des traits et des flèches, les repères, la vue et le thème. Sa taille dépend du nombre d’objets et de points dessinés. Deux points distants de 10 000 unités occupent autant d’entrées que deux points adjacents.
+Un fichier `.notesgraph` contient du JSON versionné compressé avec gzip. Sa taille dépend du nombre d’objets et de points dessinés. Les anciens fichiers JSON s’ouvrent directement et passent au format compressé à leur prochaine sauvegarde.
 
 Les fichiers de la première version s’ouvrent comme des fichiers à tableau unique et adoptent le nouveau format à la prochaine sauvegarde. Un lien externe utilise le chemin du fichier cible. Si vous déplacez ce fichier, modifiez la destination du lien avec l’outil **Lien**.
