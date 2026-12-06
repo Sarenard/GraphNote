@@ -10,11 +10,12 @@ use crate::{
     clipboard,
     document::{CanvasId, Document, ROOT},
     editor::{EditorAction, NoteEditor},
+    file_picker::{FilePicker, Pick, PickerMode},
     history::EditHistory,
     items::{ACCENT, Drawing, DrawingPath, Item, NoteKind, TextNote},
     links::{CanvasTarget, LinkAction, LinkEditor, show_choices},
     selection::{Selection, SelectionEdit, hit_test},
-    storage::{EXTENSION, Storage},
+    storage::Storage,
     waypoints::{self, WaypointAction, WaypointEditor},
 };
 
@@ -200,6 +201,7 @@ pub struct NotesGraph {
     navigation: Option<Navigation>,
     waypoints_visible: bool,
     waypoint_editor: Option<WaypointEditor>,
+    file_picker: Option<FilePicker>,
     file_error: Option<String>,
     close_warning: bool,
     discard_changes: bool,
@@ -230,6 +232,7 @@ impl NotesGraph {
             navigation: None,
             waypoints_visible: true,
             waypoint_editor: None,
+            file_picker: None,
             file_error: None,
             close_warning: false,
             discard_changes: false,
@@ -240,7 +243,7 @@ impl NotesGraph {
 }
 
 impl eframe::App for NotesGraph {
-    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let (camera, dark) = (self.document.active().camera, self.document.dark);
         let palette = Palette::new(dark);
         let (file_action, edit_action) = self.show_toolbar(ctx, palette);
@@ -258,13 +261,16 @@ impl eframe::App for NotesGraph {
             .show(ctx, |ui| self.show_canvas(ui, palette));
         self.show_editor(ctx, palette);
         self.show_waypoint_editor(ctx);
-        self.show_link_editor(ctx, frame);
+        if self.file_picker.is_none() {
+            self.show_link_editor(ctx);
+        }
+        self.show_file_picker(ctx);
         self.show_canvas_browser(ctx);
         if self.document.active().camera != camera || self.document.dark != dark {
             self.storage.changed();
         }
         let result = if let Some(action) = file_action {
-            self.handle_file_action(ctx, frame, action)
+            self.handle_file_action(action)
         } else if let Some(navigation) = self.navigation.take() {
             self.navigate(ctx, navigation)
         } else {
@@ -885,7 +891,7 @@ impl NotesGraph {
         }
     }
 
-    fn show_link_editor(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
+    fn show_link_editor(&mut self, ctx: &egui::Context) {
         let Some(editor) = &mut self.link_editor else {
             return;
         };
@@ -893,27 +899,7 @@ impl NotesGraph {
             LinkAction::Pending => {}
             LinkAction::Cancel => self.link_editor = None,
             LinkAction::Browse => {
-                let Some(path) = self
-                    .file_dialog(frame, "Choisir un fichier de tableau")
-                    .pick_file()
-                else {
-                    return;
-                };
-                let opened = Storage::canonical_path(&path).and_then(|path| {
-                    let catalog = if path == self.storage.path() {
-                        None
-                    } else {
-                        Some(Storage::read_file(&path)?)
-                    };
-                    Ok((path, catalog))
-                });
-                if let Some(editor) = &mut self.link_editor {
-                    match opened {
-                        Ok((path, Some(document))) => editor.use_external(path, &document, None),
-                        Ok((_, None)) => editor.use_local(None),
-                        Err(error) => editor.error = Some(error.to_string()),
-                    }
-                }
+                self.file_picker = Some(FilePicker::new(PickerMode::Link, self.storage.path()));
                 ctx.request_repaint();
             }
             LinkAction::Save(destination, label) => {
@@ -1153,6 +1139,7 @@ impl NotesGraph {
             || self.link_editor.is_some()
             || self.browser.is_some()
             || self.waypoint_editor.is_some()
+            || self.file_picker.is_some()
             || self.file_error.is_some()
             || self.close_warning
     }
@@ -1172,51 +1159,61 @@ impl NotesGraph {
         ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
     }
 
-    fn file_dialog(&self, frame: &eframe::Frame, title: &str) -> rfd::FileDialog {
-        let dialog = rfd::FileDialog::new()
-            .set_parent(frame)
-            .set_title(title)
-            .add_filter("Tableau NotesGraph", &[EXTENSION]);
-        if let Some(folder) = self.storage.path().parent() {
-            dialog.set_directory(folder)
-        } else {
-            dialog
-        }
+    fn handle_file_action(&mut self, action: FileAction) -> io::Result<()> {
+        let mode = match action {
+            FileAction::Save => {
+                self.storage.changed();
+                return self.flush_current();
+            }
+            FileAction::New => PickerMode::New,
+            FileAction::Open => PickerMode::Open,
+            FileAction::SaveAs => PickerMode::SaveAs,
+        };
+        self.file_picker = Some(FilePicker::new(mode, self.storage.path()));
+        Ok(())
     }
 
-    fn handle_file_action(
+    fn show_file_picker(&mut self, ctx: &egui::Context) {
+        let Some(picker) = &mut self.file_picker else {
+            return;
+        };
+        match picker.show(ctx) {
+            Pick::Pending => return,
+            Pick::Cancel => self.file_picker = None,
+            Pick::Ready { path, replace } => {
+                let mode = picker.mode;
+                self.file_picker = None;
+                if let Err(error) = self.use_file(ctx, mode, path, replace) {
+                    if mode == PickerMode::Link
+                        && let Some(editor) = &mut self.link_editor
+                    {
+                        editor.error = Some(error.to_string());
+                    } else {
+                        self.file_error = Some(error.to_string());
+                    }
+                }
+            }
+        }
+        ctx.request_repaint();
+    }
+
+    fn use_file(
         &mut self,
         ctx: &egui::Context,
-        frame: &eframe::Frame,
-        action: FileAction,
+        mode: PickerMode,
+        path: PathBuf,
+        replace: bool,
     ) -> io::Result<()> {
-        if matches!(action, FileAction::Save) {
-            self.storage.changed();
-            return self.flush_current();
-        }
-
-        let dialog = self.file_dialog(frame, action.label());
-
-        match action {
-            FileAction::Open => {
-                let Some(path) = dialog.pick_file() else {
-                    return Ok(());
-                };
-                let path = Storage::canonical_path(&path)?;
+        let path = Storage::canonical_path(&path)?;
+        match mode {
+            PickerMode::Open => {
                 if path != self.storage.path() {
                     let (storage, document) = Storage::open_file(path)?;
                     self.flush_current()?;
                     self.change_file(ctx, storage, document);
                 }
             }
-            FileAction::New => {
-                let Some(path) = dialog
-                    .set_file_name("Nouveau tableau.notesgraph")
-                    .save_file()
-                else {
-                    return Ok(());
-                };
-                let (path, _) = save_destination(path)?;
+            PickerMode::New => {
                 if path == self.storage.path() {
                     return Err(io::Error::other("Choisissez un nouveau nom de fichier."));
                 }
@@ -1225,11 +1222,7 @@ impl NotesGraph {
                 let storage = Storage::save_as(path, &document, false)?;
                 self.change_file(ctx, storage, document);
             }
-            FileAction::SaveAs => {
-                let Some(path) = dialog.set_file_name("Copie.notesgraph").save_file() else {
-                    return Ok(());
-                };
-                let (path, replace) = save_destination(path)?;
+            PickerMode::SaveAs => {
                 if path == self.storage.path() {
                     self.storage.changed();
                     self.flush_current()?;
@@ -1244,7 +1237,16 @@ impl NotesGraph {
                     self.update_title(ctx);
                 }
             }
-            FileAction::Save => {}
+            PickerMode::Link => {
+                if let Some(editor) = &mut self.link_editor {
+                    if path == self.storage.path() {
+                        editor.use_local(None);
+                    } else {
+                        let document = Storage::read_file(&path)?;
+                        editor.use_external(path, &document, None);
+                    }
+                }
+            }
         }
         Ok(())
     }
@@ -1451,18 +1453,6 @@ impl NotesGraph {
         }
         was_panning || self.pan.is_some() || space
     }
-}
-
-fn save_destination(mut path: PathBuf) -> io::Result<(PathBuf, bool)> {
-    let replace = match path.extension().and_then(|extension| extension.to_str()) {
-        Some(extension) if extension.eq_ignore_ascii_case(EXTENSION) => path.try_exists()?,
-        Some(_) => return Err(io::Error::other("Utilisez l’extension .notesgraph.")),
-        None => {
-            path.set_extension(EXTENSION);
-            false
-        }
-    };
-    Ok((Storage::canonical_path(&path)?, replace))
 }
 
 fn chrome(palette: Palette, margin: Margin) -> Frame {

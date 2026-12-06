@@ -4,7 +4,7 @@ NotesGraph est un tableau de prise de notes en Rust. Le tableau s’étend dans 
 
 ## Démarrer
 
-Avec Rust 1.88 ou plus récent, lancez `cargo run --locked` depuis le dépôt. Sous Linux, la compilation des boîtes de dialogue nécessite les bibliothèques de développement GTK 3 et `pkg-config`.
+Avec Rust 1.88 ou plus récent, lancez `cargo run --locked` depuis le dépôt.
 
 ## Utiliser le tableau
 
@@ -42,6 +42,8 @@ Utilisez **Retour** ou Alt + Flèche gauche pour revenir au tableau précédent,
 ## Fichiers de tableau
 
 **Fichier** permet de créer un tableau, d’ouvrir un fichier `.notesgraph`, d’enregistrer le tableau actif ou de l’enregistrer sous un autre nom. Les changements sont aussi enregistrés automatiquement dans le fichier actif, qui contient tous ses tableaux et sous-tableaux.
+
+Dans le sélecteur intégré, double-cliquez sur un dossier pour l’ouvrir ou saisissez directement un chemin. Le remplacement d’un fichier existant demande une confirmation.
 
 Au démarrage, NotesGraph ouvre le fichier par défaut et retrouve le dernier tableau actif de ce fichier. Sous Linux, son chemin est `${XDG_DATA_HOME:-~/.local/share}/NotesGraph/Tableau.notesgraph`. Les autres tableaux restent accessibles depuis **Fichier** → **Ouvrir**.
 

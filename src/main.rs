@@ -3,6 +3,7 @@ mod canvas;
 mod clipboard;
 mod document;
 mod editor;
+mod file_picker;
 mod formula;
 mod history;
 mod items;

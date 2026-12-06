@@ -2,6 +2,18 @@
 
 # Fait
 
+j'ai ces erreurs :
+(notesgraph:663015): Gtk-WARNING **: 08:02:57.756: Could not init tracker3 search engine: The name is not activatable
+
+(notesgraph:663015): Gtk-WARNING **: 08:02:58.062: Could not init tracker3 search engine: The name is not activatable
+
+(notesgraph:663015): Gtk-WARNING **: 08:02:58.248: Could not init tracker3 search engine: The name is not activatable
+
+(notesgraph:663015): Gtk-WARNING **: 08:02:58.626: Could not init tracker3 search engine: The name is not activatable
+
+(notesgraph:663015): Gtk-WARNING **: 08:02:59.254: Could not init tracker3 search engine: The name is not activatable
+Jsp si c'est grave, mais essaye de comprendre pk et de faire en sorte soit qu'elles arrivent plus soit que bref démerde toi.
+
 Adapter la taille du stylo automatiquement avec le niveau de Zoom (ET avoir une façon de le choisir soi même, ctrl+clic molette?)
 
 Rajoute une façon de prendre des notes en couleur différentes (avec un sélectionneur de couleurs en haut, des couleurs de base et une façon d'en choisir de façon custom).
