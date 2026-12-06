@@ -92,8 +92,8 @@ pub struct NotesGraph {
 }
 
 impl NotesGraph {
-    pub fn new(cc: &eframe::CreationContext<'_>, storage: Storage, document: Document) -> Self {
-        cc.egui_ctx.set_theme(if document.dark {
+    pub fn new(ctx: &egui::Context, storage: Storage, document: Document) -> Self {
+        ctx.set_theme(if document.dark {
             Theme::Dark
         } else {
             Theme::Light
@@ -124,7 +124,7 @@ impl NotesGraph {
             close_warning: false,
             discard_changes: false,
         };
-        app.update_title(&cc.egui_ctx);
+        app.update_title(ctx);
         app
     }
 }

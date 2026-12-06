@@ -281,7 +281,7 @@ impl NotesGraph {
         let space = ui.input(|input| input.key_down(Key::Space));
 
         let was_panning = self.pan.is_some();
-        ui.input(|input| {
+        let brush_changed = ui.input(|input| {
             let pointer = &input.pointer;
             if let Some((button, previous)) = self.pan {
                 if let Some(position) = pointer.interact_pos() {
@@ -316,8 +316,7 @@ impl NotesGraph {
                 {
                     let factor = (input.raw_scroll_delta.y * 0.002).exp();
                     self.brush_width = (self.brush_width * factor).clamp(0.5, 64.0);
-                    ui.ctx().request_repaint();
-                    return;
+                    return true;
                 }
                 let pinch: f32 = input
                     .events
@@ -335,8 +334,12 @@ impl NotesGraph {
                         .zoom_at(factor, position, response.rect);
                 }
             }
+            false
         });
 
+        if brush_changed {
+            ui.ctx().request_repaint();
+        }
         if self.pan.is_some() {
             ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
         } else if space {
@@ -353,10 +356,10 @@ impl NotesGraph {
         camera: &Camera,
     ) {
         response.clone().on_hover_cursor(CursorIcon::Crosshair);
-        ui.input(|input| {
+        let area = ui.input(|input| {
             if !input.focused || input.key_pressed(Key::Escape) {
                 self.ocr_area = None;
-                return;
+                return None;
             }
             if input.pointer.primary_pressed() && response.contains_pointer() {
                 self.ocr_area = input.pointer.press_origin();
@@ -365,25 +368,29 @@ impl NotesGraph {
                 && let Some(end) = input.pointer.interact_pos()
             {
                 let area = Rect::from_two_pos(start, end).intersect(response.rect);
-                if input.pointer.primary_released() {
+                let released = input.pointer.primary_released();
+                if released {
                     self.ocr_area = None;
-                    if area.width() >= 5.0 && area.height() >= 5.0 {
-                        let at =
-                            camera.to_world(area.right_top() + Vec2::new(12.0, 0.0), response.rect);
-                        self.ocr_job = Some((Ocr::start(ui.ctx(), area), at, camera.zoom));
-                    }
-                } else {
-                    painter.rect_stroke(
-                        area,
-                        1.0,
-                        Stroke::new(1.0_f32, ACCENT),
-                        egui::StrokeKind::Inside,
-                    );
                 }
+                return Some((area, released));
             } else if !input.pointer.primary_down() {
                 self.ocr_area = None;
             }
+            None
         });
+        if let Some((area, released)) = area {
+            if !released {
+                painter.rect_stroke(
+                    area,
+                    1.0,
+                    Stroke::new(1.0_f32, ACCENT),
+                    egui::StrokeKind::Inside,
+                );
+            } else if area.width() >= 5.0 && area.height() >= 5.0 {
+                let at = camera.to_world(area.right_top() + Vec2::new(12.0, 0.0), response.rect);
+                self.ocr_job = Some((Ocr::start(ui.ctx(), area), at, camera.zoom));
+            }
+        }
     }
 
     pub(super) fn poll_ocr(&mut self, ctx: &egui::Context) {
@@ -403,5 +410,60 @@ impl NotesGraph {
             self.ocr_job = None;
             ctx.request_repaint();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::document::Document;
+
+    #[test]
+    fn control_scroll_changes_the_pen_width_without_locking_egui_or_zooming() {
+        let directory = tempfile::tempdir().unwrap();
+        let document = Document::default();
+        let storage =
+            Storage::save_as(directory.path().join("Test.notesgraph"), &document, false).unwrap();
+        let ctx = egui::Context::default();
+        let mut app = NotesGraph::new(&ctx, storage, document);
+        app.tool = Tool::Pen;
+        let width = app.brush_width;
+        let modifiers = egui::Modifiers {
+            ctrl: true,
+            command: true,
+            ..Default::default()
+        };
+        let screen = Rect::from_min_size(egui::Pos2::ZERO, Vec2::splat(400.0));
+        let mut canvas = |ctx: &egui::Context| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let response = ui.allocate_response(ui.available_size(), Sense::click_and_drag());
+                app.handle_navigation(ui, &response);
+            });
+        };
+        let _ = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            &mut canvas,
+        );
+        let _ = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                modifiers,
+                events: vec![
+                    Event::PointerMoved(screen.center()),
+                    Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Point,
+                        delta: Vec2::new(0.0, 70.0),
+                        modifiers,
+                    },
+                ],
+                ..Default::default()
+            },
+            &mut canvas,
+        );
+        assert!(app.brush_width > width);
+        assert!(app.document.active().camera.zoom.is_default());
     }
 }

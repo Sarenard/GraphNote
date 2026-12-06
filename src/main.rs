@@ -26,7 +26,13 @@ fn main() -> std::process::ExitCode {
     let result = eframe::run_native(
         "NotesGraph",
         options,
-        Box::new(move |cc| Ok(Box::new(app::NotesGraph::new(cc, storage, document)))),
+        Box::new(move |cc| {
+            Ok(Box::new(app::NotesGraph::new(
+                &cc.egui_ctx,
+                storage,
+                document,
+            )))
+        }),
     );
     match result {
         Ok(()) => std::process::ExitCode::SUCCESS,

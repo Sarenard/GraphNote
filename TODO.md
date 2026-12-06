@@ -2,6 +2,11 @@
 
 # Fait
 
+appuyer sur ctrl a fait crash
+thread 'main' (709340) panicked at /home/sarah/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/epaint-0.33.3/src/mutex.rs:81:17:
+DEBUG PANIC: Failed to acquire RwLock read after 10s. Deadlock?
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
 Est ce que ça lag si jamais y a BEAUCOUP TROP d'objets? Si oui regarde comment optimiser pour ne pas afficher les objets qu'on ne devrait pas voir (off screen, ou plus petits qu'un pixel (vérifie la taille d'un pixel))
 
 Les boites de sélection sont un peu janky quand on zoome dessus alors qu'elles sont touuutes petites.

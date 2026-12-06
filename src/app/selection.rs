@@ -158,6 +158,7 @@ impl Selection {
     }
 
     pub fn update(&mut self, ui: &Ui, response: &Response, view: &SelectionView<'_>) {
+        let pixels_per_point = ui.pixels_per_point();
         ui.input(|input| {
             if !input.focused || input.key_pressed(Key::Escape) {
                 return;
@@ -169,7 +170,7 @@ impl Selection {
                 && let Some(position) = pointer.press_origin().or_else(|| pointer.interact_pos())
                 && response.rect.contains(position)
             {
-                self.begin(position, input.modifiers.shift, view, ui.pixels_per_point());
+                self.begin(position, input.modifiers.shift, view, pixels_per_point);
             }
 
             if let Some(Drag::Area { end, .. }) = &mut self.drag
