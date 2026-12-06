@@ -202,6 +202,7 @@ impl NotesGraph {
         ui.input(|input| {
             if !input.focused || input.key_pressed(Key::Escape) {
                 self.drawing = None;
+                self.pen_anchor = None;
                 return;
             }
 
@@ -246,6 +247,17 @@ impl NotesGraph {
                     } => {
                         if let Some(mut gesture) = self.drawing.take() {
                             gesture.extend(camera.to_world(pos, self.viewport), camera.zoom);
+                            if let DrawingPath::Freehand(points) = &mut gesture.drawing.path {
+                                let end = points.last().expect("point de départ du stylo").clone();
+                                if gesture.straight
+                                    && points.len() == 1
+                                    && let Some(anchor) = self.pen_anchor.take()
+                                    && anchor != end
+                                {
+                                    points.insert(0, anchor);
+                                }
+                                self.pen_anchor = Some(end);
+                            }
                             if gesture.drawing.is_visible(camera.zoom) {
                                 self.edits.put_item(
                                     &mut self.document,
@@ -304,12 +316,15 @@ impl NotesGraph {
                     ui.ctx().request_repaint();
                     return;
                 }
-                let zoom = input.zoom_delta();
-                let factor = if zoom != 1.0 {
-                    zoom
-                } else {
-                    (input.raw_scroll_delta.y * 0.002).exp()
-                };
+                let pinch: f32 = input
+                    .events
+                    .iter()
+                    .filter_map(|event| match event {
+                        Event::Zoom(factor) => Some(*factor),
+                        _ => None,
+                    })
+                    .product();
+                let factor = pinch * (input.raw_scroll_delta.y * 0.002).exp();
                 if factor != 1.0 {
                     self.document
                         .active_mut()

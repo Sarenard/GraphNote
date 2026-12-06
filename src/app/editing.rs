@@ -142,6 +142,7 @@ impl NotesGraph {
             return;
         }
 
+        self.pen_anchor = None;
         self.history.retain(|location| {
             location.file.as_deref() != Some(self.storage.path())
                 || self.document.contains(location.id)

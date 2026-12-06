@@ -268,6 +268,7 @@ impl NotesGraph {
     pub(super) fn refresh_canvas(&mut self, ctx: &egui::Context) {
         self.pan = None;
         self.drawing = None;
+        self.pen_anchor = None;
         self.selection.clear();
         self.tool = Tool::Select;
         ctx.set_theme(if self.document.dark {
