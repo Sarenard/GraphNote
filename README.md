@@ -60,6 +60,8 @@ Les fichiers de la première version s’ouvrent comme des fichiers à tableau u
 
 ## Code source
 
+Les fichiers `mod.rs` déclarent les modules et leurs réexports.
+
 - `src/app/` contient l’interface, les raccourcis et les interactions.
 - `src/board/` contient la caméra, les coordonnées et le rendu des objets.
 - `src/document/` contient le format de fichier, la sauvegarde, l’historique des modifications et le format du presse-papiers.

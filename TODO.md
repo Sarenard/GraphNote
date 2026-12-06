@@ -2,6 +2,8 @@
 
 # Fait
 
+Change ton style de code : je veux que les fichiers mod.rs ne contiennent pas de code juste les imports nessessaires, donc met le code dans des fichiers séparés à chaque fois.
+
 Quand on zoome bcp maintenant ça conserve en effet les brush, mais pas tous : parfois certains trucs depop, et donc on passe d'une ligne à un disque. fix ça.
 Le zoom extrème autour de certains dessins bug encore : parfois ça fait agrandir le brush. fixe ça.
 

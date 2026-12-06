@@ -1,0 +1,34 @@
+use crate::board::items::NoteKind;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Tool {
+    Select,
+    Text,
+    Latex,
+    Pen,
+    Arrow,
+    Link,
+    Ocr,
+}
+
+impl Tool {
+    pub(super) fn hint(self) -> &'static str {
+        match self {
+            Self::Select => "Glissez pour sélectionner ou déplacer",
+            Self::Latex => "Cliquez sur le tableau pour ajouter une formule",
+            Self::Arrow => "Glissez du départ vers la pointe de la flèche",
+            Self::Pen => "Glissez pour dessiner · Maj pour tracer une droite",
+            Self::Text => "Cliquez sur le tableau pour écrire",
+            Self::Link => "Cliquez pour créer ou modifier un lien",
+            Self::Ocr => "Encadrez le texte à reconnaître",
+        }
+    }
+
+    pub(super) fn note_kind(self) -> Option<NoteKind> {
+        match self {
+            Self::Select | Self::Pen | Self::Arrow | Self::Link | Self::Ocr => None,
+            Self::Text => Some(NoteKind::Text),
+            Self::Latex => Some(NoteKind::Latex),
+        }
+    }
+}
