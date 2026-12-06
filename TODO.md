@@ -2,6 +2,8 @@
 
 # Fait
 
+Pouvoir faire en sorte que le mode latex supporte du texte avec des formules dedans genre "Coucou $1+1=2$".
+
 Rajouter de quoi modifier des cellules de texte : taille, centré/gauche/droite haut/bas/centré, couleur
 
 Faire en sorte qu'une boite de texte soit responsive en taille en fonction du texte dedans, en hauteur comme en largeur.

@@ -1,6 +1,6 @@
 use eframe::egui::{self, Color32, FontId, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, Vec2};
 
-use crate::{app::Palette, canvas::Camera, formula::Formula, links::LinkBlock};
+use crate::{app::Palette, canvas::Camera, formula::LatexNote, links::LinkBlock};
 
 #[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 pub enum NoteKind {
@@ -78,7 +78,7 @@ pub struct TextNote {
     #[serde(default, skip_serializing_if = "NoteStyle::is_default")]
     pub style: NoteStyle,
     #[serde(skip)]
-    formula: Option<(Color32, Result<Formula, String>)>,
+    formula: Option<(Color32, Result<LatexNote, String>)>,
 }
 
 impl PartialEq for TextNote {
@@ -112,7 +112,7 @@ impl TextNote {
         let ink = self.style.color.unwrap_or(ink);
         let (_, result) = self
             .formula
-            .insert((ink, Formula::render(ctx, &self.source, ink)));
+            .insert((ink, LatexNote::render(ctx, &self.source, ink)));
         result.as_ref().map(|_| ()).map_err(Clone::clone)
     }
 
@@ -137,6 +137,8 @@ impl TextNote {
             let extra = bounds.size() - size - Vec2::splat(2.0 * padding);
             start + Vec2::new(padding + extra.x * horizontal, padding + extra.y * vertical)
         };
+        let font = FontId::proportional(f32::from(self.style.font_size) * camera.zoom);
+        let wrap = 512.0_f32.max(f32::from(self.style.min_width) - 28.0) * camera.zoom;
         if self.kind == NoteKind::Latex {
             if self
                 .formula
@@ -146,28 +148,18 @@ impl TextNote {
                 let _ = self.prepare_formula(painter.ctx(), palette.ink);
             }
             if let Some((_, Ok(formula))) = &self.formula {
-                let size = formula.size * (f32::from(self.style.font_size) / 17.0 * camera.zoom);
+                let layout = formula.layout(painter, font, ink, wrap);
+                let size = layout.size;
                 let bounds = card(size);
                 if viewport.intersects(bounds) {
                     paint_card(painter, bounds, palette);
-                    painter.image(
-                        formula.texture.id(),
-                        Rect::from_min_size(content_origin(bounds, size), size),
-                        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                        Color32::WHITE,
-                    );
+                    layout.paint(painter, content_origin(bounds, size), horizontal, ink);
                 }
                 return bounds;
             }
         }
 
-        let font = FontId::proportional(f32::from(self.style.font_size) * camera.zoom);
-        let mut job = egui::text::LayoutJob::simple(
-            self.source.clone(),
-            font,
-            ink,
-            (512.0_f32.max(f32::from(self.style.min_width) - 28.0)) * camera.zoom,
-        );
+        let mut job = egui::text::LayoutJob::simple(self.source.clone(), font, ink, wrap);
         job.halign = self.style.horizontal.horizontal();
         let text = painter.layout_job(job);
         let bounds = card(text.size());

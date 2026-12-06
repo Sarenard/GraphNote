@@ -56,7 +56,7 @@ impl NoteEditor {
                 field
                     .code_editor()
                     .char_limit(4096)
-                    .hint_text(r"\frac{1}{2} + \sqrt{x}")
+                    .hint_text(r"Coucou $1+1=2$ ou \frac{1}{2}")
             } else {
                 field.hint_text("Écrivez votre note…")
             };

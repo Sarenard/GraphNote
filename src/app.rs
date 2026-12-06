@@ -887,18 +887,8 @@ impl NotesGraph {
             EditorAction::Pending => {}
             EditorAction::Cancel => self.editor = None,
             EditorAction::Save => {
-                let source = editor.source.trim();
                 let source = if editor.kind == NoteKind::Latex {
-                    source
-                        .strip_prefix("$$")
-                        .and_then(|inner| inner.strip_suffix("$$"))
-                        .or_else(|| {
-                            source
-                                .strip_prefix('$')
-                                .and_then(|inner| inner.strip_suffix('$'))
-                        })
-                        .unwrap_or(source)
-                        .trim()
+                    editor.source.trim()
                 } else {
                     editor.source.as_str()
                 };

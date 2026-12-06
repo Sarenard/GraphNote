@@ -27,6 +27,8 @@ L’historique s’applique aux modifications du contenu et aux repères du fich
 
 Les notes s’ajustent à la largeur et à la hauteur du texte. Les longues lignes reviennent automatiquement à la ligne. Dans l’éditeur, vous pouvez régler la taille et la couleur du texte, les dimensions minimales de la carte et les alignements horizontal et vertical.
 
+En mode **LaTeX**, saisissez par exemple `Coucou $1+1=2$` pour insérer une formule dans une phrase. Entourez une formule de `$$` pour lui donner sa propre ligne. Une formule seule peut être saisie directement.
+
 ## Relier des tableaux
 
 1. Choisissez **Lien** et cliquez à l’emplacement du bloc.
