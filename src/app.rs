@@ -6,7 +6,7 @@ use eframe::egui::{
 };
 
 use crate::{
-    canvas::Camera,
+    canvas::{Background, Camera},
     document::{CanvasId, Document, ROOT},
     editor::{EditorAction, NoteEditor},
     history::EditHistory,
@@ -420,6 +420,20 @@ impl NotesGraph {
                             autofocus: true,
                         });
                     }
+                    ui.add_enabled_ui(available, |ui| {
+                        let background = &mut self.document.active_mut().background;
+                        ui.menu_button(format!("Fond · {}", background.label()), |ui| {
+                            for choice in [Background::Grid, Background::White, Background::Black] {
+                                if ui
+                                    .selectable_value(background, choice, choice.label())
+                                    .clicked()
+                                {
+                                    self.storage.changed();
+                                    ui.close();
+                                }
+                            }
+                        });
+                    });
                     ui.separator();
                     let trail = self.document.ancestry();
                     let width = (ui.available_width() - 70.0) / trail.len().min(3) as f32;
@@ -665,7 +679,18 @@ impl NotesGraph {
             }
             self.storage.changed();
         }
-        camera.paint_grid(&painter, self.viewport, palette.canvas, palette.dots);
+        let mut palette = palette;
+        match self.document.active().background {
+            Background::Grid => {
+                camera.paint_grid(&painter, self.viewport, palette.canvas, palette.dots)
+            }
+            background => {
+                let dark = background == Background::Black;
+                palette = Palette::new(dark);
+                let color = if dark { Color32::BLACK } else { Color32::WHITE };
+                painter.rect_filled(self.viewport, 0.0, color);
+            }
+        }
 
         let geometry: Vec<_> = self
             .document
@@ -690,7 +715,10 @@ impl NotesGraph {
         }
         self.selection.paint(&painter, &geometry);
 
-        if self.document.active().items.is_empty() && self.drawing.is_none() {
+        if self.document.active().background.is_grid()
+            && self.document.active().items.is_empty()
+            && self.drawing.is_none()
+        {
             let middle = self.viewport.center();
             painter.text(
                 middle - Vec2::new(0.0, 15.0),

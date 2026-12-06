@@ -1,5 +1,27 @@
 use eframe::egui::{Color32, Painter, Pos2, Rect, Stroke, Vec2};
 
+#[derive(Clone, Copy, Default, PartialEq, serde::Deserialize, serde::Serialize)]
+pub enum Background {
+    #[default]
+    Grid,
+    White,
+    Black,
+}
+
+impl Background {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Grid => "Grille",
+            Self::White => "Blanc",
+            Self::Black => "Noir",
+        }
+    }
+
+    pub fn is_grid(&self) -> bool {
+        *self == Self::Grid
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct Camera {
     pub center: Pos2,

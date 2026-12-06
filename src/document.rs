@@ -5,7 +5,11 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::{canvas::Camera, items::Item, waypoints::Waypoint};
+use crate::{
+    canvas::{Background, Camera},
+    items::Item,
+    waypoints::Waypoint,
+};
 
 const FORMAT: &str = "notesgraph";
 const VERSION: u32 = 2;
@@ -18,6 +22,8 @@ pub struct Board {
     pub name: String,
     parent: Option<CanvasId>,
     pub camera: Camera,
+    #[serde(default, skip_serializing_if = "Background::is_grid")]
+    pub background: Background,
     pub items: Vec<Item>,
     pub waypoints: Vec<Waypoint>,
 }
