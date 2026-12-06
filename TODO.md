@@ -2,6 +2,8 @@
 
 # Fait
 
+Le bouton fond-grille, mets le sur la barre en bas à coté des trucs de zoom, à leur gauche.
+
 Rajoute un mode qui permet de sélectionner un texte, l'OCR puis le transformer en zone de texte
 
 j'ai ces erreurs :

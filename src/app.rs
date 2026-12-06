@@ -476,20 +476,6 @@ impl NotesGraph {
                             autofocus: true,
                         });
                     }
-                    ui.add_enabled_ui(available, |ui| {
-                        let background = &mut self.document.active_mut().background;
-                        ui.menu_button(format!("Fond · {}", background.label()), |ui| {
-                            for choice in [Background::Grid, Background::White, Background::Black] {
-                                if ui
-                                    .selectable_value(background, choice, choice.label())
-                                    .clicked()
-                                {
-                                    self.storage.changed();
-                                    ui.close();
-                                }
-                            }
-                        });
-                    });
                     self.show_ink_picker(ui, available, palette.ink);
                     if matches!(self.tool, Tool::Pen | Tool::Arrow) {
                         ui.add_enabled(
@@ -623,53 +609,68 @@ impl NotesGraph {
         egui::TopBottomPanel::bottom("status")
             .frame(chrome(palette, Margin::symmetric(16, 6)))
             .show(ctx, |ui| {
-                ui.horizontal(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let hint = match self.selection.len() {
                         0 if self.ocr_job.is_some() => "Reconnaissance du texte…".to_owned(),
                         0 => self.tool.hint().to_owned(),
                         1 => "1 objet sélectionné  ·  Suppr pour effacer".to_owned(),
                         count => format!("{count} objets sélectionnés  ·  Suppr pour effacer"),
                     };
+                    if ui
+                        .add_enabled(available, Button::new("Origine"))
+                        .on_hover_text("Recentrer le tableau et rétablir le zoom (Entrée)")
+                        .clicked()
+                        || recenter
+                    {
+                        self.document.active_mut().camera = Camera::default();
+                    }
+                    if ui
+                        .add_enabled(available, Button::new("+"))
+                        .on_hover_text("Zoom avant")
+                        .clicked()
+                    {
+                        self.zoom_at_center(1.25);
+                    }
                     ui.label(
-                        RichText::new(format!("{hint}  ·  Espace + glisser  ·  Molette"))
-                            .color(palette.muted),
+                        RichText::new(format!(
+                            "{:.0} %",
+                            self.document.active().camera.zoom * 100.0
+                        ))
+                        .monospace()
+                        .color(palette.ink),
                     );
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .add_enabled(available, Button::new("Origine"))
-                            .on_hover_text("Recentrer le tableau et rétablir le zoom (Entrée)")
-                            .clicked()
-                            || recenter
-                        {
-                            self.document.active_mut().camera = Camera::default();
-                        }
-                        if ui
-                            .add_enabled(available, Button::new("+"))
-                            .on_hover_text("Zoom avant")
-                            .clicked()
-                        {
-                            self.zoom_at_center(1.25);
-                        }
-                        ui.label(
-                            RichText::new(format!(
-                                "{:.0} %",
-                                self.document.active().camera.zoom * 100.0
-                            ))
-                            .monospace()
-                            .color(palette.ink),
-                        );
-                        if ui
-                            .add_enabled(available, Button::new("−"))
-                            .on_hover_text("Zoom arrière")
-                            .clicked()
-                        {
-                            self.zoom_at_center(0.8);
-                        }
-                        if let Some(error) = &self.storage.error {
-                            ui.colored_label(ui.visuals().error_fg_color, "Sauvegarde en échec")
-                                .on_hover_text(error);
-                        }
+                    if ui
+                        .add_enabled(available, Button::new("−"))
+                        .on_hover_text("Zoom arrière")
+                        .clicked()
+                    {
+                        self.zoom_at_center(0.8);
+                    }
+                    ui.add_enabled_ui(available, |ui| {
+                        let background = &mut self.document.active_mut().background;
+                        ui.menu_button(format!("Fond · {}", background.label()), |ui| {
+                            for choice in [Background::Grid, Background::White, Background::Black] {
+                                if ui
+                                    .selectable_value(background, choice, choice.label())
+                                    .clicked()
+                                {
+                                    self.storage.changed();
+                                    ui.close();
+                                }
+                            }
+                        });
                     });
+                    if let Some(error) = &self.storage.error {
+                        ui.colored_label(ui.visuals().error_fg_color, "Sauvegarde en échec")
+                            .on_hover_text(error);
+                    }
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(format!("{hint}  ·  Espace + glisser  ·  Molette"))
+                                .color(palette.muted),
+                        )
+                        .truncate(),
+                    );
                 });
             });
     }
