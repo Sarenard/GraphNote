@@ -4,6 +4,7 @@ mod editor;
 mod formula;
 mod items;
 mod selection;
+mod waypoints;
 
 fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
@@ -15,6 +16,6 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         "NotesGraph",
         options,
-        Box::new(|_| Ok(Box::new(app::NotesGraph::default()))),
+        Box::new(|cc| Ok(Box::new(app::NotesGraph::new(cc)))),
     )
 }

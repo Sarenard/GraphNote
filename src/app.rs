@@ -8,6 +8,7 @@ use crate::{
     editor::{EditorAction, NoteEditor},
     items::{ACCENT, Drawing, Item, NoteKind, TextNote},
     selection::{Selection, hit_test},
+    waypoints::{self, Waypoint, WaypointAction, WaypointEditor},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -84,10 +85,14 @@ pub struct NotesGraph {
     selection: Selection,
     tool: Tool,
     editor: Option<NoteEditor>,
+    waypoints: Vec<Waypoint>,
+    waypoints_visible: bool,
+    waypoint_editor: Option<WaypointEditor>,
 }
 
-impl Default for NotesGraph {
-    fn default() -> Self {
+impl NotesGraph {
+    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        cc.egui_ctx.set_theme(Theme::Dark);
         Self {
             camera: Camera::default(),
             dark: true,
@@ -98,6 +103,9 @@ impl Default for NotesGraph {
             selection: Selection::default(),
             tool: Tool::Select,
             editor: None,
+            waypoints: Vec::new(),
+            waypoints_visible: true,
+            waypoint_editor: None,
         }
     }
 }
@@ -107,10 +115,12 @@ impl eframe::App for NotesGraph {
         let palette = Palette::new(self.dark);
         self.show_toolbar(ctx, palette);
         self.show_status(ctx, palette);
+        self.show_waypoints(ctx, palette);
         egui::CentralPanel::default()
             .frame(Frame::NONE)
             .show(ctx, |ui| self.show_canvas(ui, palette));
         self.show_editor(ctx, palette);
+        self.show_waypoint_editor(ctx);
     }
 }
 
@@ -160,6 +170,14 @@ impl NotesGraph {
                         if ui.button(label).clicked() {
                             self.dark = !self.dark;
                             ctx.set_theme(if self.dark { Theme::Dark } else { Theme::Light });
+                            ctx.request_repaint();
+                        }
+                        if ui
+                            .selectable_label(self.waypoints_visible, "Repères")
+                            .clicked()
+                        {
+                            self.waypoints_visible = !self.waypoints_visible;
+                            ctx.request_repaint();
                         }
                     });
                 });
@@ -204,6 +222,70 @@ impl NotesGraph {
             });
     }
 
+    fn show_waypoints(&mut self, ctx: &egui::Context, palette: Palette) {
+        if !self.waypoints_visible {
+            return;
+        }
+
+        let action = egui::SidePanel::right("waypoints")
+            .default_width(228.0)
+            .width_range(190.0..=340.0)
+            .frame(chrome(palette, Margin::same(13)))
+            .show(ctx, |ui| {
+                waypoints::show_list(ui, &self.waypoints, self.camera, palette)
+            })
+            .inner;
+        match action {
+            Some(WaypointAction::Add) => {
+                self.waypoint_editor = Some(WaypointEditor::new(None, String::new(), self.camera));
+            }
+            Some(WaypointAction::Go(index)) => {
+                self.camera = self.waypoints[index].camera;
+                self.selection.clear();
+            }
+            Some(WaypointAction::Rename(index)) => {
+                let waypoint = &self.waypoints[index];
+                self.waypoint_editor = Some(WaypointEditor::new(
+                    Some(index),
+                    waypoint.name.clone(),
+                    waypoint.camera,
+                ));
+            }
+            Some(WaypointAction::Remove(index)) => {
+                self.waypoints.remove(index);
+                ctx.request_repaint();
+            }
+            None => {}
+        }
+    }
+
+    fn show_waypoint_editor(&mut self, ctx: &egui::Context) {
+        let Some(editor) = &mut self.waypoint_editor else {
+            return;
+        };
+        match editor.show(ctx) {
+            EditorAction::Pending => {}
+            EditorAction::Cancel => self.waypoint_editor = None,
+            EditorAction::Save => {
+                let Some(editor) = self.waypoint_editor.take() else {
+                    return;
+                };
+                let WaypointEditor {
+                    index,
+                    mut waypoint,
+                    ..
+                } = editor;
+                waypoint.name = waypoint.name.trim().to_owned();
+                if let Some(index) = index {
+                    self.waypoints[index] = waypoint;
+                } else {
+                    self.waypoints.push(waypoint);
+                }
+                ctx.request_repaint();
+            }
+        }
+    }
+
     fn zoom_at_center(&mut self, factor: f32) {
         if self.viewport.is_positive() {
             self.camera
@@ -214,14 +296,15 @@ impl NotesGraph {
     fn show_canvas(&mut self, ui: &mut Ui, palette: Palette) {
         let (response, painter) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
         self.viewport = response.rect;
-        let navigating = self.editor.is_none()
+        let modal_open = self.editor.is_some() || self.waypoint_editor.is_some();
+        let navigating = !modal_open
             && self.drawing.is_none()
             && !self.selection.is_dragging()
             && self.handle_navigation(ui, &response);
-        if !navigating && self.editor.is_none() && matches!(self.tool, Tool::Pen | Tool::Arrow) {
+        if !navigating && !modal_open && matches!(self.tool, Tool::Pen | Tool::Arrow) {
             self.handle_drawing(ui, &response);
         }
-        let selecting = !navigating && self.editor.is_none() && self.tool == Tool::Select;
+        let selecting = !navigating && !modal_open && self.tool == Tool::Select;
         let selection_count = self.selection.len();
         if selecting {
             self.selection.translate(ui, self.camera, &mut self.items);
@@ -263,7 +346,7 @@ impl NotesGraph {
             );
         }
 
-        if !navigating && self.editor.is_none() {
+        if !navigating && !modal_open {
             let kind = self.tool.note_kind();
             if kind.is_some() {
                 response.clone().on_hover_cursor(CursorIcon::Crosshair);
