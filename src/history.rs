@@ -255,7 +255,7 @@ mod tests {
     use crate::{
         canvas::Camera,
         document::ROOT,
-        items::{Drawing, NoteKind, TextNote},
+        items::{Drawing, DrawingPath, NoteKind, TextNote},
     };
 
     fn note(text: &str) -> Item {
@@ -298,10 +298,10 @@ mod tests {
     fn move_restores_exact_stroke_and_note_positions() {
         let mut document = Document::default();
         document.active_mut().items = vec![
-            Item::Drawing(Drawing::Freehand(vec![
-                pos2(100_000.0, -0.75),
-                pos2(100_001.25, 1.25),
-            ])),
+            Item::Drawing(Drawing::new(
+                DrawingPath::Freehand(vec![pos2(100_000.0, -0.75), pos2(100_001.25, 1.25)]),
+                None,
+            )),
             note("a"),
         ];
         let origins: Vec<_> = document

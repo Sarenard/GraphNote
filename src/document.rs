@@ -269,7 +269,7 @@ mod tests {
 
     use super::*;
     use crate::{
-        items::Drawing,
+        items::{Drawing, DrawingPath},
         links::{CanvasTarget, LinkBlock},
     };
 
@@ -287,7 +287,7 @@ mod tests {
         assert_eq!(document.active().camera.center, pos2(14.0, 38.0));
         assert_eq!(document.active().waypoints[0].name, "Chapitre");
         assert!(matches!(&document.active().items[0],
-            Item::Drawing(Drawing::Freehand(points)) if points == &[Pos2::ZERO]));
+            Item::Drawing(Drawing { path: DrawingPath::Freehand(points), .. }) if points == &[Pos2::ZERO]));
         let saved = serde_json::to_value(&document).unwrap();
         assert_eq!(saved["version"], VERSION);
     }

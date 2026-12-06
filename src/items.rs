@@ -201,10 +201,7 @@ impl Item {
                     && note.style.is_valid()
                     && (note.kind != NoteKind::Latex || note.source.chars().count() <= 4096)
             }
-            Self::Drawing(Drawing::Freehand(points)) => {
-                !points.is_empty() && points.iter().all(finite)
-            }
-            Self::Drawing(Drawing::Arrow { start, end }) => finite(start) && finite(end),
+            Self::Drawing(drawing) => drawing.is_valid(),
             Self::Link(link) => {
                 finite(&link.position)
                     && !link.label.trim().is_empty()
@@ -247,8 +244,7 @@ impl Item {
         match self {
             Self::Note(note) => ItemPosition::Point(note.position),
             Self::Link(link) => ItemPosition::Point(link.position),
-            Self::Drawing(Drawing::Freehand(points)) => ItemPosition::Stroke(points.clone()),
-            Self::Drawing(Drawing::Arrow { start, end }) => ItemPosition::Arrow(*start, *end),
+            Self::Drawing(drawing) => drawing.position(),
         }
     }
 
@@ -256,15 +252,7 @@ impl Item {
         match (self, origin) {
             (Self::Note(note), ItemPosition::Point(point)) => note.position = *point + delta,
             (Self::Link(link), ItemPosition::Point(point)) => link.position = *point + delta,
-            (Self::Drawing(Drawing::Freehand(points)), ItemPosition::Stroke(original)) => {
-                for (point, &start) in points.iter_mut().zip(original) {
-                    *point = start + delta;
-                }
-            }
-            (Self::Drawing(Drawing::Arrow { start, end }), ItemPosition::Arrow(from, to)) => {
-                *start = *from + delta;
-                *end = *to + delta;
-            }
+            (Self::Drawing(drawing), position) => drawing.move_from(position, delta),
             _ => unreachable!("position d’un autre type d’objet"),
         }
     }
@@ -274,13 +262,7 @@ impl Item {
         match (self, position) {
             (Self::Note(note), ItemPosition::Point(point)) => swap(&mut note.position, point),
             (Self::Link(link), ItemPosition::Point(point)) => swap(&mut link.position, point),
-            (Self::Drawing(Drawing::Freehand(points)), ItemPosition::Stroke(original)) => {
-                swap(points, original);
-            }
-            (Self::Drawing(Drawing::Arrow { start, end }), ItemPosition::Arrow(from, to)) => {
-                swap(start, from);
-                swap(end, to);
-            }
+            (Self::Drawing(drawing), position) => drawing.swap_position(position),
             _ => unreachable!("position d’un autre type d’objet"),
         }
     }
@@ -366,15 +348,90 @@ impl ItemGeometry {
 }
 
 #[derive(PartialEq, serde::Deserialize, serde::Serialize)]
-pub enum Drawing {
+pub enum DrawingPath {
     Freehand(Vec<Pos2>),
     Arrow { start: Pos2, end: Pos2 },
 }
 
+#[derive(PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(from = "SavedDrawing")]
+pub struct Drawing {
+    pub path: DrawingPath,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    color: Option<Color32>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum SavedDrawing {
+    Styled {
+        path: DrawingPath,
+        #[serde(default)]
+        color: Option<Color32>,
+    },
+    Legacy(DrawingPath),
+}
+
+impl From<SavedDrawing> for Drawing {
+    fn from(saved: SavedDrawing) -> Self {
+        match saved {
+            SavedDrawing::Styled { path, color } => Self::new(path, color),
+            SavedDrawing::Legacy(path) => Self::new(path, None),
+        }
+    }
+}
+
 impl Drawing {
+    pub fn new(path: DrawingPath, color: Option<Color32>) -> Self {
+        Self { path, color }
+    }
+
+    fn is_valid(&self) -> bool {
+        let finite = |point: &Pos2| point.x.is_finite() && point.y.is_finite();
+        match &self.path {
+            DrawingPath::Freehand(points) => !points.is_empty() && points.iter().all(finite),
+            DrawingPath::Arrow { start, end } => finite(start) && finite(end),
+        }
+    }
+
+    fn position(&self) -> ItemPosition {
+        match &self.path {
+            DrawingPath::Freehand(points) => ItemPosition::Stroke(points.clone()),
+            DrawingPath::Arrow { start, end } => ItemPosition::Arrow(*start, *end),
+        }
+    }
+
+    fn move_from(&mut self, position: &ItemPosition, delta: Vec2) {
+        match (&mut self.path, position) {
+            (DrawingPath::Freehand(points), ItemPosition::Stroke(original)) => {
+                for (point, &start) in points.iter_mut().zip(original) {
+                    *point = start + delta;
+                }
+            }
+            (DrawingPath::Arrow { start, end }, ItemPosition::Arrow(from, to)) => {
+                *start = *from + delta;
+                *end = *to + delta;
+            }
+            _ => unreachable!("position d’un autre type de trait"),
+        }
+    }
+
+    fn swap_position(&mut self, position: &mut ItemPosition) {
+        use std::mem::swap;
+        match (&mut self.path, position) {
+            (DrawingPath::Freehand(points), ItemPosition::Stroke(original)) => {
+                swap(points, original)
+            }
+            (DrawingPath::Arrow { start, end }, ItemPosition::Arrow(from, to)) => {
+                swap(start, from);
+                swap(end, to);
+            }
+            _ => unreachable!("position d’un autre type de trait"),
+        }
+    }
     pub fn extend(&mut self, point: Pos2, zoom: f32) {
-        match self {
-            Self::Freehand(points) => {
+        match &mut self.path {
+            DrawingPath::Freehand(points) => {
                 if points
                     .last()
                     .is_none_or(|last| last.distance(point) * zoom >= 0.75)
@@ -382,14 +439,14 @@ impl Drawing {
                     points.push(point);
                 }
             }
-            Self::Arrow { end, .. } => *end = point,
+            DrawingPath::Arrow { end, .. } => *end = point,
         }
     }
 
     pub fn is_visible(&self, zoom: f32) -> bool {
-        match self {
-            Self::Freehand(points) => !points.is_empty(),
-            Self::Arrow { start, end } => start.distance(*end) * zoom >= 5.0,
+        match &self.path {
+            DrawingPath::Freehand(points) => !points.is_empty(),
+            DrawingPath::Arrow { start, end } => start.distance(*end) * zoom >= 5.0,
         }
     }
 
@@ -400,10 +457,11 @@ impl Drawing {
         viewport: Rect,
         ink: Color32,
     ) -> ItemGeometry {
+        let ink = self.color.unwrap_or(ink);
         let stroke = Stroke::new((2.6 * camera.zoom).max(0.9), ink);
         let screen = |point| camera.to_screen(point, viewport);
-        let points = match self {
-            Self::Freehand(points) => {
+        let points = match &self.path {
+            DrawingPath::Freehand(points) => {
                 let path: Vec<_> = points.iter().copied().map(screen).collect();
                 match path.as_slice() {
                     [] => {}
@@ -419,7 +477,7 @@ impl Drawing {
                 }
                 path
             }
-            Self::Arrow { start, end } => {
+            DrawingPath::Arrow { start, end } => {
                 let [start, tip, left, right] =
                     arrow_points(screen(*start), screen(*end), camera.zoom);
                 painter.line_segment([start, tip], stroke);

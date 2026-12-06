@@ -11,7 +11,7 @@ use crate::{
     document::{CanvasId, Document, ROOT},
     editor::{EditorAction, NoteEditor},
     history::EditHistory,
-    items::{ACCENT, Drawing, Item, NoteKind, TextNote},
+    items::{ACCENT, Drawing, DrawingPath, Item, NoteKind, TextNote},
     links::{CanvasTarget, LinkAction, LinkEditor, show_choices},
     selection::{Selection, SelectionEdit, hit_test},
     storage::{EXTENSION, Storage},
@@ -174,7 +174,7 @@ struct DrawingGesture {
 impl DrawingGesture {
     fn extend(&mut self, point: Pos2, zoom: f32) {
         if self.straight
-            && let Drawing::Freehand(points) = &mut self.drawing
+            && let DrawingPath::Freehand(points) = &mut self.drawing.path
         {
             points.truncate(1);
         }
@@ -190,6 +190,7 @@ pub struct NotesGraph {
     drawing: Option<DrawingGesture>,
     selection: Selection,
     tool: Tool,
+    ink: Option<Color32>,
     editor: Option<NoteEditor>,
     link_editor: Option<LinkEditor>,
     browser: Option<CanvasBrowser>,
@@ -218,6 +219,7 @@ impl NotesGraph {
             drawing: None,
             selection: Selection::default(),
             tool: Tool::Select,
+            ink: None,
             editor: None,
             link_editor: None,
             browser: None,
@@ -471,6 +473,7 @@ impl NotesGraph {
                             }
                         });
                     });
+                    self.show_ink_picker(ui, available, palette.ink);
                     ui.separator();
                     let trail = self.document.ancestry();
                     let width = (ui.available_width() - 70.0) / trail.len().min(3) as f32;
@@ -503,6 +506,46 @@ impl NotesGraph {
                     }
                 });
             });
+    }
+
+    fn show_ink_picker(&mut self, ui: &mut Ui, available: bool, default: Color32) {
+        ui.add_enabled_ui(available, |ui| {
+            ui.menu_button("Encre", |ui| {
+                if ui
+                    .selectable_label(self.ink.is_none(), "Automatique")
+                    .clicked()
+                {
+                    self.ink = None;
+                    ui.close();
+                }
+                for (name, rgb) in [
+                    ("Rouge", [190, 53, 65]),
+                    ("Orange", [199, 101, 28]),
+                    ("Vert", [47, 150, 103]),
+                    ("Bleu", [56, 117, 207]),
+                    ("Violet", [148, 83, 188]),
+                ] {
+                    let color = Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
+                    ui.horizontal(|ui| {
+                        let (rect, _) = ui.allocate_exact_size(Vec2::splat(11.0), Sense::hover());
+                        ui.painter().rect_filled(rect, 3.0, color);
+                        if ui.selectable_label(self.ink == Some(color), name).clicked() {
+                            self.ink = Some(color);
+                            ui.close();
+                        }
+                    });
+                }
+            });
+            let current = self.ink.unwrap_or(default);
+            let mut rgb = [current.r(), current.g(), current.b()];
+            if ui
+                .color_edit_button_srgb(&mut rgb)
+                .on_hover_text("Choisir une couleur d’encre personnalisée")
+                .changed()
+            {
+                self.ink = Some(Color32::from_rgb(rgb[0], rgb[1], rgb[2]));
+            }
+        });
     }
 
     fn show_canvas_browser(&mut self, ctx: &egui::Context) {
@@ -820,7 +863,9 @@ impl NotesGraph {
                 _ if self.tool == Tool::Link => self.link_editor = Some(LinkEditor::new(world)),
                 _ => {
                     if let Some(kind) = kind {
-                        self.editor = Some(NoteEditor::new(None, world, String::new(), kind));
+                        let mut editor = NoteEditor::new(None, world, String::new(), kind);
+                        editor.style.color = self.ink;
+                        self.editor = Some(editor);
                     }
                 }
             }
@@ -932,14 +977,17 @@ impl NotesGraph {
                         let point = camera.to_world(pos, self.viewport);
                         self.drawing = Some(DrawingGesture {
                             straight: modifiers.shift && self.tool == Tool::Pen,
-                            drawing: if self.tool == Tool::Arrow {
-                                Drawing::Arrow {
-                                    start: point,
-                                    end: point,
-                                }
-                            } else {
-                                Drawing::Freehand(vec![point])
-                            },
+                            drawing: Drawing::new(
+                                if self.tool == Tool::Arrow {
+                                    DrawingPath::Arrow {
+                                        start: point,
+                                        end: point,
+                                    }
+                                } else {
+                                    DrawingPath::Freehand(vec![point])
+                                },
+                                self.ink,
+                            ),
                         });
                     }
                     Event::PointerMoved(pos) => {

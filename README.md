@@ -14,6 +14,7 @@ Avec Rust 1.88 ou plus récent, lancez `cargo run --locked` depuis le dépôt. S
 | Zoomer sous le pointeur | Molette ou pincement sur le pavé tactile |
 | Revenir au point de départ | **Origine** ou **Entrée** |
 | Changer le fond du tableau actif | **Fond** → **Grille**, **Blanc** ou **Noir** |
+| Choisir l’encre des prochaines notes, des traits et des flèches | Menu **Encre** ou sélecteur de couleur à côté |
 | Écrire | **Texte** ou **LaTeX**, puis cliquer sur le tableau. Exemple de formule `\frac{1}{2} + \sqrt{x}` |
 | Modifier une note ou une formule | Double-cliquer dessus avec **Sélection** |
 | Dessiner | **Stylo**, puis glisser. Maintenir **Maj** au départ pour tracer une droite. Avec **Flèche**, glisser du départ vers la pointe |

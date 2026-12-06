@@ -202,7 +202,7 @@ mod tests {
     use super::*;
     use crate::{
         canvas::Camera,
-        items::{Drawing, Item},
+        items::{Drawing, DrawingPath, Item},
         waypoints::Waypoint,
     };
 
@@ -212,8 +212,8 @@ mod tests {
         let (mut storage, mut document) = Storage::open_in(directory.path().to_path_buf()).unwrap();
         let remote = pos2(10000.0, 10000.0);
         document.active_mut().items = vec![
-            Item::Drawing(Drawing::Freehand(vec![Pos2::ZERO])),
-            Item::Drawing(Drawing::Freehand(vec![remote])),
+            Item::Drawing(Drawing::new(DrawingPath::Freehand(vec![Pos2::ZERO]), None)),
+            Item::Drawing(Drawing::new(DrawingPath::Freehand(vec![remote]), None)),
         ];
         document.active_mut().waypoints.push(Waypoint {
             name: "Distant".into(),
@@ -230,7 +230,11 @@ mod tests {
 
         let (_, document) = Storage::open_in(directory.path().to_path_buf()).unwrap();
         assert_eq!(document.active().items.len(), 2);
-        let Item::Drawing(Drawing::Freehand(points)) = &document.active().items[1] else {
+        let Item::Drawing(Drawing {
+            path: DrawingPath::Freehand(points),
+            ..
+        }) = &document.active().items[1]
+        else {
             panic!("Le second trait a changé de type");
         };
         assert_eq!(points, &[remote]);
