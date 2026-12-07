@@ -4,6 +4,8 @@ OPTIMISE OPTIMISE OPTIMISE. Laisse ce truc dans les TODO, mais ne le run qu'une 
 
 # Fait
 
+Quand on importe un PDF, rajoute une barre de chargement.
+
 Fais en sorte que quand je clique sur "ouvrir" ça ouvre le truc par défaut qui permet d'explorer des fichiers (ici dolphin)
 
 Rajoute une feature qui prends un PDF, et le met dans l'appli. fais en sorte que le "open with" puisse prendre un pdf, et offre plusieurs options. La première devrait être de faire juste verticalement : les pages les unes sous les autres. La deuxième devrait faire une grille, la 3eme devrait essayer de respecter le sommaire, la 4eme offrirait une façon de customiser (des lignes, et chaque ligne on indique ce qu'on met, avec une interface pour que ça soit facile à faire). (load les pages en tant qu'image peut être? sauf si tu trouves mieux comme façon de faire.)

@@ -63,7 +63,7 @@ Sous Linux, **Ouvrir…** et **Ctrl+O** utilisent le sélecteur de fichiers du b
 
 Dans le sélecteur intégré, double-cliquez sur un dossier pour l’ouvrir ou saisissez directement un chemin. Le remplacement d’un fichier existant demande une confirmation.
 
-**Fichier** → **Ouvrir…** accepte aussi les PDF. Importez leurs pages comme images dans le tableau actif, à la verticale, en grille, par sections d’après les signets du document ou en choisissant les pages de chaque ligne. Dans la disposition personnalisée, `4, 1-3` place la page 4 à gauche, suivie des pages 1 à 3. L’import complet s’annule en une fois. Les images restent dans le fichier de tableau après déplacement ou suppression du PDF original.
+**Fichier** → **Ouvrir…** accepte aussi les PDF. Importez leurs pages comme images dans le tableau actif, à la verticale, en grille, par sections d’après les signets du document ou en choisissant les pages de chaque ligne. Dans la disposition personnalisée, `4, 1-3` place la page 4 à gauche, suivie des pages 1 à 3. La barre de progression affiche le nombre de pages rendues. Vous pouvez annuler pendant le rendu ou annuler l’import complet une fois qu’il est terminé. Les images restent dans le fichier de tableau après déplacement ou suppression du PDF original.
 
 L’import utilise les outils Poppler (`poppler-utils`). Sous Linux, après un premier lancement de NotesGraph, **Ouvrir avec → NotesGraph** ouvre le PDF dans un nouveau tableau sauvegardé sous `NotesGraph/Imports` dans le répertoire de données de votre compte. Vous pouvez également lancer `cargo run --locked -- document.pdf`.
 

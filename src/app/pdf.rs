@@ -1,8 +1,12 @@
 use std::{
     io,
     path::PathBuf,
-    sync::mpsc::{self, Receiver, TryRecvError},
+    sync::{
+        Arc,
+        mpsc::{self, Receiver, TryRecvError},
+    },
     thread,
+    time::Duration,
 };
 
 use egui::{self, Context, Id, Modal, ScrollArea, TextEdit, Vec2, vec2};
@@ -12,13 +16,25 @@ use crate::board::items::RasterImage;
 use super::{
     NotesGraph,
     pdf_layout::{self, PageRow},
-    pdf_source::{self, PdfInfo},
+    pdf_source::{self, PdfInfo, RenderProgress},
 };
 
 pub(super) enum PdfImport {
     Inspecting(PathBuf, Receiver<io::Result<PdfInfo>>),
     Choosing(ImportOptions),
-    Rendering(Vec<PageRow>, Receiver<io::Result<Vec<RasterImage>>>),
+    Rendering(Vec<PageRow>, RenderJob),
+}
+
+pub(super) struct RenderJob {
+    pages: usize,
+    progress: Arc<RenderProgress>,
+    worker: Receiver<io::Result<Vec<RasterImage>>>,
+}
+
+impl Drop for RenderJob {
+    fn drop(&mut self) {
+        self.progress.cancel();
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -51,33 +67,49 @@ impl NotesGraph {
         let Some(import) = self.pdf_import.take() else {
             return;
         };
-        let result =
-            match import {
-                PdfImport::Inspecting(path, worker) => match poll(&worker) {
-                    Ok(Some(info)) => Ok(Some(PdfImport::Choosing(ImportOptions::new(path, info)))),
-                    Ok(None) => Ok(progress(ctx, "Lecture du PDF…")
-                        .then_some(PdfImport::Inspecting(path, worker))),
-                    Err(error) => Err(error),
-                },
-                PdfImport::Choosing(mut options) => match options.show(ctx) {
-                    Choice::Pending => Ok(Some(PdfImport::Choosing(options))),
-                    Choice::Cancel => Ok(None),
-                    Choice::Import(rows) => {
-                        let pages = options.info.pages;
-                        work(ctx, move || pdf_source::render(&options.path, pages))
-                            .map(|worker| Some(PdfImport::Rendering(rows, worker)))
-                    }
-                },
-                PdfImport::Rendering(rows, worker) => match poll(&worker) {
-                    Ok(Some(pages)) => {
-                        self.insert_pdf(rows, pages);
-                        Ok(None)
-                    }
-                    Ok(None) => Ok(progress(ctx, "Rendu des pages du PDF…")
-                        .then_some(PdfImport::Rendering(rows, worker))),
-                    Err(error) => Err(error),
-                },
-            };
+        let result = match import {
+            PdfImport::Inspecting(path, worker) => match poll(&worker) {
+                Ok(Some(info)) => Ok(Some(PdfImport::Choosing(ImportOptions::new(path, info)))),
+                Ok(None) => Ok(progress(ctx, "Lecture du PDF…", None)
+                    .then_some(PdfImport::Inspecting(path, worker))),
+                Err(error) => Err(error),
+            },
+            PdfImport::Choosing(mut options) => match options.show(ctx) {
+                Choice::Pending => Ok(Some(PdfImport::Choosing(options))),
+                Choice::Cancel => Ok(None),
+                Choice::Import(rows) => {
+                    let pages = options.info.pages;
+                    let progress = Arc::new(RenderProgress::default());
+                    let rendering = Arc::clone(&progress);
+                    work(ctx, move || {
+                        pdf_source::render(&options.path, pages, &rendering)
+                    })
+                    .map(|worker| {
+                        Some(PdfImport::Rendering(
+                            rows,
+                            RenderJob {
+                                pages,
+                                progress,
+                                worker,
+                            },
+                        ))
+                    })
+                }
+            },
+            PdfImport::Rendering(rows, job) => match poll(&job.worker) {
+                Ok(Some(pages)) => {
+                    self.insert_pdf(rows, pages);
+                    Ok(None)
+                }
+                Ok(None) => Ok(progress(
+                    ctx,
+                    "Rendu des pages du PDF…",
+                    Some((job.progress.completed(), job.pages)),
+                )
+                .then_some(PdfImport::Rendering(rows, job))),
+                Err(error) => Err(error),
+            },
+        };
         match result {
             Ok(next) => self.pdf_import = next,
             Err(error) => self.file_error = Some(error.to_string()),
@@ -249,12 +281,22 @@ impl ImportOptions {
     }
 }
 
-fn progress(ctx: &Context, message: &str) -> bool {
+fn progress(ctx: &Context, message: &str, pages: Option<(usize, usize)>) -> bool {
     let modal = Modal::new(Id::new("pdf_progress")).show(ctx, |ui| {
-        ui.horizontal(|ui| {
-            ui.spinner();
+        if let Some((completed, total)) = pages {
             ui.label(message);
-        });
+            ui.add(
+                egui::ProgressBar::new(completed as f32 / total as f32)
+                    .desired_width(280.0)
+                    .text(format!("{completed} / {total} pages")),
+            );
+            ctx.request_repaint_after(Duration::from_millis(80));
+        } else {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(message);
+            });
+        }
         ui.button("Annuler").clicked()
     });
     !modal.inner && !modal.should_close()
