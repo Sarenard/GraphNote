@@ -110,6 +110,7 @@ impl eframe::App for NotesGraph {
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_ocr(ctx);
+        let menu_was_open = egui::Popup::is_any_open(ctx);
         let (camera, dark) = (self.document.active().camera.clone(), self.document.dark);
         let palette = Palette::new(dark);
         let (file_action, edit_action) = self.show_toolbar(ctx, palette);
@@ -129,7 +130,7 @@ impl eframe::App for NotesGraph {
         self.show_waypoints(ctx, palette);
         egui::CentralPanel::default()
             .frame(Frame::NONE)
-            .show(ctx, |ui| self.show_canvas(ui, palette));
+            .show(ctx, |ui| self.show_canvas(ui, palette, menu_was_open));
         self.show_editor(ctx, palette);
         self.show_image_editor(ctx);
         self.show_waypoint_editor(ctx);

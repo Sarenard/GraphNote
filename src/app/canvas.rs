@@ -25,6 +25,7 @@ use super::{
 pub(super) struct DrawingGesture {
     drawing: Drawing,
     straight: bool,
+    dismisses_menu: bool,
 }
 
 impl DrawingGesture {
@@ -57,7 +58,7 @@ fn snap_to_axis(start: &WorldPoint, mut end: WorldPoint, zoom: Zoom) -> WorldPoi
 }
 
 impl NotesGraph {
-    pub(super) fn show_canvas(&mut self, ui: &mut Ui, palette: Palette) {
+    pub(super) fn show_canvas(&mut self, ui: &mut Ui, palette: Palette, menu_was_open: bool) {
         let (response, painter) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
         self.viewport = response.rect;
         let modal_open = self.modal_open() || self.zoom_drag.is_some();
@@ -68,7 +69,7 @@ impl NotesGraph {
             && !self.selection.is_dragging()
             && self.handle_navigation(ui, &response);
         if !navigating && !modal_open && matches!(self.tool, Tool::Pen | Tool::Arrow) {
-            self.handle_drawing(ui, &response);
+            self.handle_drawing(ui, &response, menu_was_open);
         }
         let camera = self.document.active().camera.clone();
         let selecting = !navigating && !modal_open && self.tool == Tool::Select;
@@ -110,7 +111,9 @@ impl NotesGraph {
                     .is_some_and(|eraser| eraser.hides(index))
             },
         );
-        if let Some(gesture) = &self.drawing {
+        if let Some(gesture) = &self.drawing
+            && !gesture.dismisses_menu
+        {
             gesture
                 .drawing
                 .paint(&painter, &camera, self.viewport, palette.ink);
@@ -233,9 +236,10 @@ impl NotesGraph {
         }
     }
 
-    fn handle_drawing(&mut self, ui: &Ui, response: &egui::Response) {
+    fn handle_drawing(&mut self, ui: &Ui, response: &egui::Response, menu_was_open: bool) {
         response.clone().on_hover_cursor(CursorIcon::Crosshair);
         let camera = self.document.active().camera.clone();
+        let mut close_menu = false;
         ui.input(|input| {
             if !input.focused || input.key_pressed(Key::Escape) {
                 self.drawing = None;
@@ -254,6 +258,7 @@ impl NotesGraph {
                         let point = camera.to_world(pos, self.viewport);
                         self.drawing = Some(DrawingGesture {
                             straight: modifiers.shift,
+                            dismisses_menu: menu_was_open,
                             drawing: Drawing::new(
                                 if self.tool == Tool::Arrow {
                                     DrawingPath::Arrow {
@@ -284,6 +289,10 @@ impl NotesGraph {
                         ..
                     } => {
                         if let Some(mut gesture) = self.drawing.take() {
+                            if gesture.dismisses_menu && input.pointer.primary_clicked() {
+                                continue;
+                            }
+                            close_menu |= gesture.dismisses_menu;
                             gesture.extend(camera.to_world(pos, self.viewport), camera.zoom);
                             if let DrawingPath::Freehand(points) = gesture.drawing.path_mut() {
                                 let end = points.last().expect("point de départ du stylo").clone();
@@ -309,7 +318,17 @@ impl NotesGraph {
                     _ => {}
                 }
             }
+            if let Some(gesture) = &mut self.drawing
+                && gesture.dismisses_menu
+                && input.pointer.is_decidedly_dragging()
+            {
+                gesture.dismisses_menu = false;
+                close_menu = true;
+            }
         });
+        if close_menu {
+            egui::Popup::close_all(ui.ctx());
+        }
     }
 
     fn handle_navigation(&mut self, ui: &Ui, response: &egui::Response) -> bool {
@@ -467,6 +486,69 @@ mod tests {
                 WorldPoint::from_units(expected_x, expected_y)
             );
         }
+    }
+
+    #[test]
+    fn clicking_outside_a_menu_dismisses_it_and_dragging_still_draws() {
+        let directory = tempfile::tempdir().unwrap();
+        let document = Document::default();
+        let storage =
+            Storage::save_as(directory.path().join("Test.notesgraph"), &document, false).unwrap();
+        let ctx = egui::Context::default();
+        let mut app = NotesGraph::new(&ctx, storage, document);
+        app.tool = Tool::Pen;
+        let screen = Rect::from_min_size(egui::Pos2::ZERO, Vec2::splat(500.0));
+        let mut menu = egui::Pos2::ZERO;
+        let mut frame = |events| {
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    let menu_was_open = egui::Popup::is_any_open(ctx);
+                    egui::TopBottomPanel::top("menu").show(ctx, |ui| {
+                        menu = ui
+                            .menu_button("Encre", |ui| ui.label("Options"))
+                            .response
+                            .rect
+                            .center();
+                    });
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        app.show_canvas(ui, Palette::new(false), menu_was_open);
+                    });
+                },
+            );
+            (menu, app.document.active().items().len())
+        };
+        let button = |pos, pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let menu = frame(vec![]).0;
+        let click = |point| {
+            vec![
+                Event::PointerMoved(point),
+                button(point, true),
+                button(point, false),
+            ]
+        };
+        frame(click(menu));
+        assert!(egui::Popup::is_any_open(&ctx));
+        assert_eq!(frame(click(screen.center())).1, 0);
+        assert!(!egui::Popup::is_any_open(&ctx));
+        assert_eq!(frame(click(screen.center())).1, 1);
+
+        frame(click(menu));
+        let start = screen.center();
+        let end = start + Vec2::new(60.0, 0.0);
+        frame(vec![Event::PointerMoved(start), button(start, true)]);
+        frame(vec![Event::PointerMoved(end)]);
+        assert_eq!(frame(vec![button(end, false)]).1, 2);
+        assert!(!egui::Popup::is_any_open(&ctx));
     }
 
     #[test]
