@@ -40,6 +40,31 @@ impl Alignment {
 }
 
 #[derive(Clone, Copy, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(untagged)]
+pub enum NoteColor {
+    Rgba { rgba: [u8; 4] },
+    Legacy(Color32),
+}
+
+impl NoteColor {
+    pub fn from_rgba(rgba: [u8; 4]) -> Self {
+        Self::Rgba { rgba }
+    }
+
+    pub fn rgba(self) -> [u8; 4] {
+        match self {
+            Self::Rgba { rgba } => rgba,
+            Self::Legacy(color) => color.to_srgba_unmultiplied(),
+        }
+    }
+
+    fn color(self) -> Color32 {
+        let [r, g, b, a] = self.rgba();
+        Color32::from_rgba_unmultiplied(r, g, b, a)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(default)]
 pub struct NoteStyle {
     pub font_size: f32,
@@ -47,7 +72,9 @@ pub struct NoteStyle {
     pub min_height: f32,
     pub horizontal: Alignment,
     pub vertical: Alignment,
-    pub color: Option<Color32>,
+    pub color: Option<NoteColor>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub background: Option<NoteColor>,
 }
 
 impl Default for NoteStyle {
@@ -59,6 +86,7 @@ impl Default for NoteStyle {
             horizontal: Alignment::Start,
             vertical: Alignment::Start,
             color: None,
+            background: None,
         }
     }
 }
@@ -158,7 +186,7 @@ impl TextNote {
         if self.kind == NoteKind::Text {
             return Ok(());
         }
-        let ink = self.style.color.unwrap_or(ink);
+        let ink = self.style.color.map_or(ink, NoteColor::color);
         let (_, result) = self
             .formula
             .insert((ink, LatexNote::render(ctx, &self.source, ink)));
@@ -172,7 +200,11 @@ impl TextNote {
         viewport: Rect,
         palette: Palette,
     ) -> Rect {
-        let ink = self.style.color.unwrap_or(palette.ink);
+        let ink = self.style.color.map_or(palette.ink, NoteColor::color);
+        let background = self
+            .style
+            .background
+            .map_or(palette.chrome, NoteColor::color);
         if self.kind == NoteKind::Latex
             && self
                 .formula
@@ -220,7 +252,7 @@ impl TextNote {
             if viewport.intersects(bounds)
                 && bounds.size().max_elem() * painter.pixels_per_point() >= 1.0
             {
-                paint_card(painter, bounds, palette);
+                paint_card(painter, bounds, background, palette.border);
                 if (1.0 / 256.0..=4096.0).contains(&scale) {
                     let position = origin(size, layout.size, Vec2::ZERO);
                     layout.paint(
@@ -242,7 +274,7 @@ impl TextNote {
         if viewport.intersects(bounds)
             && bounds.size().max_elem() * painter.pixels_per_point() >= 1.0
         {
-            paint_card(painter, bounds, palette);
+            paint_card(painter, bounds, background, palette.border);
             if (1.0 / 256.0..=4096.0).contains(&scale) {
                 let position = origin(size, text.size(), -text.rect.min.to_vec2());
                 paint_galley(
@@ -258,12 +290,12 @@ impl TextNote {
     }
 }
 
-fn paint_card(painter: &Painter, bounds: Rect, palette: Palette) {
+fn paint_card(painter: &Painter, bounds: Rect, background: Color32, border: Color32) {
     painter.rect(
         bounds,
         7.0,
-        palette.chrome,
-        Stroke::new(1.0_f32, palette.border),
+        background,
+        Stroke::new(1.0_f32, border),
         StrokeKind::Inside,
     );
 }
@@ -271,6 +303,21 @@ fn paint_card(painter: &Painter, bounds: Rect, palette: Palette) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rgba_preserves_hidden_channels_and_reads_legacy_note_ink() {
+        let legacy = Color32::from_rgb(149, 101, 57);
+        let mut style: NoteStyle =
+            serde_json::from_value(serde_json::json!({ "color": legacy })).unwrap();
+        assert_eq!(style.color.map(NoteColor::color), Some(legacy));
+        style.background = Some(NoteColor::from_rgba([173, 21, 217, 0]));
+        let saved = serde_json::to_value(style).unwrap();
+        let restored: NoteStyle = serde_json::from_value(saved).unwrap();
+        assert_eq!(
+            restored.background.map(NoteColor::rgba),
+            Some([173, 21, 217, 0])
+        );
+    }
 
     #[test]
     fn note_sizes_above_legacy_limits_survive_saving_and_rendering() {

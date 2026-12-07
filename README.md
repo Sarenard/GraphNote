@@ -34,7 +34,7 @@ Sous Linux, NotesGraph enregistre son lanceur et son icône dans le répertoire 
 
 L’historique s’applique aux modifications du contenu et aux repères du fichier ouvert, y compris dans ses sous-tableaux. Un trait ou un déplacement groupé compte pour une action. Ouvrir un autre fichier ou relancer NotesGraph repart avec un historique vide.
 
-Les notes s’ajustent à la largeur et à la hauteur du texte. Les longues lignes reviennent automatiquement à la ligne. Dans l’éditeur, vous pouvez régler la taille et la couleur du texte, les dimensions minimales de la carte et les alignements horizontal et vertical.
+Les notes s’ajustent à la largeur et à la hauteur du texte. Les longues lignes reviennent automatiquement à la ligne. Dans l’éditeur, vous pouvez régler la taille du texte, les dimensions minimales de la carte et les alignements horizontal et vertical. Les couleurs du texte et du fond se règlent indépendamment avec le sélecteur ou les champs rouge, vert, bleu et alpha. Un alpha de 0 rend la couleur transparente, et **Auto** utilise la couleur du thème.
 
 En mode **LaTeX**, saisissez par exemple `Coucou $1+1=2$` pour insérer une formule dans une phrase. Entourez une formule de `$$` pour lui donner sa propre ligne. Une formule seule peut être saisie directement.
 

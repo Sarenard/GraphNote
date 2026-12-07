@@ -23,9 +23,10 @@ impl Formula {
         ink: Color32,
         display: bool,
     ) -> Result<Self, String> {
+        let [r, g, b, _] = ink.to_srgba_unmultiplied();
         let options = SvgOptions {
             font_size_pt: Dim::from_i64(17),
-            color: Color::rgb(ink.r(), ink.g(), ink.b()),
+            color: Color::rgb(r, g, b),
             display,
         };
         let style = if display {
@@ -258,7 +259,7 @@ impl FormulaLayout<'_> {
                             formula.texture.id(),
                             Rect::from_min_size(origin, size * scale),
                             Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                            Color32::WHITE,
+                            Color32::from_white_alpha(ink.a()),
                         );
                     }
                 }

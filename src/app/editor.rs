@@ -3,7 +3,7 @@ use eframe::egui::{self, Color32, Context, Id, Key, Modal, Modifiers, TextEdit, 
 use crate::board::{
     camera::Zoom,
     coordinates::WorldPoint,
-    items::{Alignment, NoteKind, NoteStyle, TextNote},
+    items::{Alignment, NoteColor, NoteKind, NoteStyle, TextNote},
 };
 
 pub enum EditorAction {
@@ -141,23 +141,41 @@ impl NoteEditor {
                 );
             });
             ui.end_row();
-            ui.label("Couleur");
-            ui.horizontal(|ui| {
-                let color = self.style.color.unwrap_or(ui.visuals().text_color());
-                let mut rgb = [color.r(), color.g(), color.b()];
-                if ui.color_edit_button_srgb(&mut rgb).changed() {
-                    self.style.color = Some(Color32::from_rgb(rgb[0], rgb[1], rgb[2]));
-                }
-                if ui
-                    .selectable_label(self.style.color.is_none(), "Automatique")
-                    .clicked()
-                {
-                    self.style.color = None;
-                }
-            });
+            ui.label("Couleur du texte");
+            color_picker(ui, &mut self.style.color, ui.visuals().text_color());
+            ui.end_row();
+            ui.label("Couleur du fond");
+            color_picker(ui, &mut self.style.background, ui.visuals().panel_fill);
             ui.end_row();
         });
     }
+}
+
+fn color_picker(ui: &mut Ui, color: &mut Option<NoteColor>, fallback: Color32) {
+    ui.horizontal(|ui| {
+        let mut rgba = color.map_or_else(|| fallback.to_srgba_unmultiplied(), NoteColor::rgba);
+        let mut sample = rgba;
+        let mut changed = ui
+            .color_edit_button_srgba_unmultiplied(&mut sample)
+            .changed();
+        if changed {
+            if sample[3] == 0 {
+                sample[..3].copy_from_slice(&rgba[..3]);
+            }
+            rgba = sample;
+        }
+        for (channel, label) in rgba.iter_mut().zip(["R ", "V ", "B ", "A "]) {
+            changed |= ui
+                .add(egui::DragValue::new(channel).prefix(label).range(0..=255))
+                .changed();
+        }
+        if changed {
+            *color = Some(NoteColor::from_rgba(rgba));
+        }
+        if ui.selectable_label(color.is_none(), "Auto").clicked() {
+            *color = None;
+        }
+    });
 }
 
 fn alignment(ui: &mut Ui, id: &str, value: &mut Alignment, names: [&str; 3]) {
