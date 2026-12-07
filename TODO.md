@@ -1,6 +1,24 @@
 # A faire
 
+OPTIMISE OPTIMISE OPTIMISE. Laisse ce truc dans les TODO, mais ne le run qu'une fois par prompt au max, en optimisant tout ce que tu peux. (fais le EN DERNIER si y a plus rien dans le #a faire). Structures de données smart etc.
+
 # Fait
+
+Rajoute une feature qui prends un PDF, et le met dans l'appli. fais en sorte que le "open with" puisse prendre un pdf, et offre plusieurs options. La première devrait être de faire juste verticalement : les pages les unes sous les autres. La deuxième devrait faire une grille, la 3eme devrait essayer de respecter le sommaire, la 4eme offrirait une façon de customiser (des lignes, et chaque ligne on indique ce qu'on met, avec une interface pour que ça soit facile à faire). (load les pages en tant qu'image peut être? sauf si tu trouves mieux comme façon de faire.)
+
+Rajoute un truc "surligneur" (ou alors un alpha channel sur la select de couleur?)
+
+Le zoom a droite, en plus du + / - en haut de la barre à droite, fais en sorte que si je clique+glisse vers le haut/bas a droite de l'écran ça zoome/dezoome
+
+La barre des points notables, fais en sorte que je puisse la collapse/decollapse
+
+le seau est buggé autour des trucs de stylos, il épouse pas parfaitement, fixe ça.
+
+Sur le bouton "Encre", rajoute la couleur blanche par défaut.
+
+Dans agents.md rajoute l'info d'un structure.md, et dans structure.md explique la structure des fichiers (a jour), pour être moins gourmand en tokens.
+
+Quand je clique alors qu'un menu est ouvert, si jamais c'est qu'un clic et pas un clic maintenu, ne pas faire un point
 
 Fais en sorte que y ait pas de limite de taille sur les boites textes (pour l'instant le max est genre 96)
 

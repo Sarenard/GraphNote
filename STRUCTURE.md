@@ -1,0 +1,38 @@
+# Structure de NotesGraph
+
+Les fichiers `mod.rs` déclarent les modules et leurs réexports. `src/main.rs` ouvre le tableau initial ou prépare l’import d’un PDF reçu en argument, puis lance eframe. `assets/` contient l’icône du stylo et sa licence.
+
+## Interface et interactions
+
+| Fichiers dans `src/app/` | Rôle |
+| --- | --- |
+| `application.rs` | État de l’application et ordre de rendu des panneaux et dialogues. |
+| `toolbar.rs`, `tool.rs`, `theme.rs` | Commandes, choix de l’outil et de l’encre, zoom à droite et palette de l’interface. |
+| `canvas.rs` | Surface de travail, gestes du stylo et de la flèche, déplacement et zoom de la vue. |
+| `selection.rs`, `eraser.rs`, `bucket.rs` | Sélection, déplacements d’objets, gommage et remplissage des contours fermés. |
+| `navigation.rs`, `waypoints.rs` | Navigation entre tableaux, liste et éditeur des repères. |
+| `editor.rs`, `image_editor.rs`, `link_editor.rs` | Dialogues d’édition des notes, images et liens. |
+| `ocr.rs` | Capture d’une zone du tableau et reconnaissance par Tesseract. |
+| `editing.rs`, `native_clipboard.rs` | Raccourcis d’édition, annulation et échanges avec le presse-papiers système. |
+| `files.rs`, `file_picker.rs`, `desktop.rs` | Ouverture et sauvegarde des fichiers, sélecteur intégré et association du lanceur Linux. |
+| `pdf.rs`, `pdf_source.rs`, `pdf_layout.rs` | Dialogue d’import, lecture et rendu des pages avec Poppler, disposition des images sur le tableau. |
+
+## Coordonnées et rendu
+
+| Fichiers dans `src/board/` | Rôle |
+| --- | --- |
+| `coordinates.rs`, `camera.rs` | Coordonnées du tableau à précision étendue, projection écran, zoom et grille de fond. |
+| `formula.rs`, `vector.rs`, `vector_clip.rs` | Mise en forme LaTeX, rendu des contours et découpage aux zooms extrêmes. |
+| `link.rs` | Bloc de lien et référence à un tableau local ou externe. |
+| `items/item.rs`, `items/geometry.rs` | Types d’objets et géométries pour la sélection, la gomme et le seau. |
+| `items/drawing.rs`, `items/brush.rs`, `items/stroke_mesh.rs` | Données des traits, projection, caps et maillages. |
+| `items/note.rs`, `items/image.rs`, `items/fill.rs` | Données et rendu des notes, images PNG et régions remplies. |
+
+## Fichiers de tableau
+
+| Fichiers dans `src/document/` | Rôle |
+| --- | --- |
+| `model.rs`, `board.rs` | Format versionné, hiérarchie des tableaux, contenu et rendu du tableau actif. |
+| `storage.rs` | Verrouillage des fichiers, compression, sauvegarde automatique en arrière-plan et écriture atomique. |
+| `history.rs`, `clipboard.rs` | Modifications réversibles et format des objets copiés. |
+| `visibility.rs` | Index spatial et filtrage des objets hors champ ou sous le seuil d’un pixel. |
