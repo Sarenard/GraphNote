@@ -19,7 +19,7 @@ impl PickerMode {
     fn title(self) -> &'static str {
         match self {
             Self::New => "Nouveau tableau",
-            Self::Open => "Ouvrir un tableau",
+            Self::Open => "Ouvrir un tableau ou importer un PDF",
             Self::SaveAs => "Enregistrer sous",
             Self::Link => "Choisir un fichier de tableau",
         }
@@ -36,6 +36,10 @@ impl PickerMode {
 
     fn creates_file(self) -> bool {
         matches!(self, Self::New | Self::SaveAs)
+    }
+
+    fn accepts(self, path: &Path) -> bool {
+        matches_extension(path) || (self == Self::Open && super::is_pdf(path))
     }
 }
 
@@ -96,7 +100,7 @@ impl FilePicker {
                     } else {
                         kind.is_dir()
                     };
-                    (directory || matches_extension(&path)).then_some(Entry { path, directory })
+                    (directory || self.mode.accepts(&path)).then_some(Entry { path, directory })
                 })
                 .collect();
             entries.sort_by(|first, second| {
@@ -135,8 +139,12 @@ impl FilePicker {
         if self.mode.creates_file() && path.extension().is_none() {
             path.set_extension(EXTENSION);
         }
-        if !matches_extension(&path) {
-            return Err(io::Error::other("Utilisez l’extension .notesgraph."));
+        if !self.mode.accepts(&path) {
+            return Err(io::Error::other(if self.mode == PickerMode::Open {
+                "Utilisez l’extension .notesgraph ou .pdf."
+            } else {
+                "Utilisez l’extension .notesgraph."
+            }));
         }
         if self.mode.creates_file() {
             if path.try_exists()? {
@@ -149,7 +157,7 @@ impl FilePicker {
                 return Ok(Pick::Pending);
             }
         } else if !path.is_file() {
-            return Err(io::Error::other("Fichier de tableau introuvable."));
+            return Err(io::Error::other("Fichier introuvable."));
         }
         Ok(Pick::Ready {
             path,

@@ -3,12 +3,23 @@ mod board;
 mod document;
 
 fn main() -> std::process::ExitCode {
+    let pdf = std::env::args_os().nth(1).map(std::path::PathBuf::from);
+    if let Some(path) = &pdf
+        && !app::is_pdf(path)
+    {
+        eprintln!("NotesGraph : choisissez un fichier PDF à importer.");
+        return std::process::ExitCode::FAILURE;
+    }
     #[cfg(target_os = "linux")]
     if let Err(error) = app::desktop::register() {
         eprintln!("NotesGraph : impossible d’associer l’icône au lanceur. {error}");
     }
 
-    let (storage, document) = match document::storage::Storage::open() {
+    let opened = match &pdf {
+        Some(path) => document::storage::Storage::open_import(path),
+        None => document::storage::Storage::open(),
+    };
+    let (storage, document) = match opened {
         Ok(opened) => opened,
         Err(error) => {
             eprintln!("NotesGraph : impossible d’ouvrir le tableau. {error}");
@@ -27,11 +38,11 @@ fn main() -> std::process::ExitCode {
         "NotesGraph",
         options,
         Box::new(move |cc| {
-            Ok(Box::new(app::NotesGraph::new(
-                &cc.egui_ctx,
-                storage,
-                document,
-            )))
+            let mut app = app::NotesGraph::new(&cc.egui_ctx, storage, document);
+            if let Some(path) = pdf {
+                app.import_pdf(&cc.egui_ctx, path)?;
+            }
+            Ok(Box::new(app))
         }),
     );
     match result {

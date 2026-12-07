@@ -1427,6 +1427,7 @@ dependencies = [
  "num-rational",
  "num-traits",
  "resvg",
+ "roxmltree",
  "serde",
  "serde_json",
  "tempfile",

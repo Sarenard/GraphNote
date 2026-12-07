@@ -70,8 +70,9 @@ mod linux {
             "{MANAGED_HEADER}[Desktop Entry]\n\
              Type=Application\n\
              Name=NotesGraph\n\
-             Exec={command}\n\
+             Exec={command} %f\n\
              Icon={icon_path}\n\
+             MimeType=application/pdf;\n\
              StartupWMClass={APP_ID}\n\
              Categories=Office;\n"
         );
@@ -147,7 +148,8 @@ mod linux {
 
             let desktop = directory.path().join("applications/notesgraph.desktop");
             let launcher = fs::read_to_string(&desktop).unwrap();
-            assert!(launcher.contains("Exec=\"/tmp/NotesGraph avec espaces/notesgraph\""));
+            assert!(launcher.contains("Exec=\"/tmp/NotesGraph avec espaces/notesgraph\" %f"));
+            assert!(launcher.contains("\nMimeType=application/pdf;\n"));
             let icon = directory
                 .path()
                 .join("icons/hicolor/scalable/apps/notesgraph.svg");

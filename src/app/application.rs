@@ -15,6 +15,7 @@ use super::{
     native_clipboard::{PasteJob, PasteKeys},
     navigation::{CanvasBrowser, Navigation},
     ocr::Ocr,
+    pdf::PdfImport,
     selection::Selection,
     theme::Palette,
     tool::Tool,
@@ -49,6 +50,7 @@ pub struct NotesGraph {
     pub(super) waypoints_visible: bool,
     pub(super) waypoint_editor: Option<WaypointEditor>,
     pub(super) file_picker: Option<FilePicker>,
+    pub(super) pdf_import: Option<PdfImport>,
     pub(super) file_error: Option<String>,
     pub(super) close_warning: bool,
     pub(super) discard_changes: bool,
@@ -89,6 +91,7 @@ impl NotesGraph {
             waypoints_visible: true,
             waypoint_editor: None,
             file_picker: None,
+            pdf_import: None,
             file_error: None,
             close_warning: false,
             discard_changes: false,
@@ -132,6 +135,7 @@ impl eframe::App for NotesGraph {
             self.show_link_editor(ctx);
         }
         self.show_file_picker(ctx);
+        self.show_pdf_import(ctx);
         self.show_canvas_browser(ctx);
         if self.document.active().camera != camera || self.document.dark != dark {
             self.storage.changed();
@@ -183,6 +187,7 @@ impl NotesGraph {
             || self.waypoint_editor.is_some()
             || self.ocr_job.is_some()
             || self.file_picker.is_some()
+            || self.pdf_import.is_some()
             || self.file_error.is_some()
             || self.close_warning
     }

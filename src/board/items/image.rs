@@ -23,6 +23,15 @@ pub struct RasterImage {
 }
 
 impl RasterImage {
+    pub fn from_png(png: Vec<u8>) -> Result<Self, image::ImageError> {
+        let (width, height) =
+            ImageReader::with_format(Cursor::new(&png), ImageFormat::Png).into_dimensions()?;
+        Ok(Self {
+            png: png.into(),
+            pixels: [width, height],
+        })
+    }
+
     pub fn from_rgba(width: usize, height: usize, rgba: &[u8]) -> Result<Self, String> {
         let dimensions = || {
             let width = u32::try_from(width).ok()?;
@@ -79,13 +88,7 @@ impl<'de> Deserialize<'de> for RasterImage {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let data = String::deserialize(deserializer)?;
         let png = STANDARD.decode(data).map_err(D::Error::custom)?;
-        let (width, height) = ImageReader::with_format(Cursor::new(&png), ImageFormat::Png)
-            .into_dimensions()
-            .map_err(D::Error::custom)?;
-        Ok(Self {
-            png: png.into(),
-            pixels: [width, height],
-        })
+        Self::from_png(png).map_err(D::Error::custom)
     }
 }
 

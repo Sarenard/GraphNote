@@ -7,6 +7,7 @@ use crate::document::{Document, ROOT, history::EditHistory, storage::Storage};
 use super::{
     NotesGraph,
     file_picker::{FilePicker, Pick, PickerMode},
+    pdf::PdfImport,
 };
 
 #[derive(Clone, Copy)]
@@ -39,6 +40,11 @@ impl FileAction {
 }
 
 impl NotesGraph {
+    pub(crate) fn import_pdf(&mut self, ctx: &egui::Context, path: PathBuf) -> io::Result<()> {
+        self.pdf_import = Some(PdfImport::start(ctx, path.canonicalize()?)?);
+        Ok(())
+    }
+
     pub(super) fn update_title(&self, ctx: &egui::Context) {
         let name = self
             .storage
@@ -99,6 +105,9 @@ impl NotesGraph {
         path: PathBuf,
         replace: bool,
     ) -> io::Result<()> {
+        if mode == PickerMode::Open && super::is_pdf(&path) {
+            return self.import_pdf(ctx, path);
+        }
         let path = Storage::canonical_path(&path)?;
         match mode {
             PickerMode::Open => {

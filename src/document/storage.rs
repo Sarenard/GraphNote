@@ -20,6 +20,7 @@ const RETRY_DELAY: Duration = Duration::from_secs(5);
 pub struct Storage {
     path: PathBuf,
     _lock: File,
+    import_dir: Option<tempfile::TempDir>,
     next_save: Option<Instant>,
     saving: Option<Receiver<io::Result<()>>>,
     pub error: Option<String>,
@@ -31,6 +32,24 @@ impl Storage {
             .ok_or_else(|| io::Error::other("Répertoire de données introuvable"))?
             .join("NotesGraph");
         Self::open_in(directory)
+    }
+
+    pub fn open_import(source: &Path) -> io::Result<(Self, Document)> {
+        let directory = dirs::data_local_dir()
+            .ok_or_else(|| io::Error::other("Répertoire de données introuvable"))?
+            .join("NotesGraph/Imports");
+        fs::create_dir_all(&directory)?;
+        let import_dir = tempfile::Builder::new()
+            .prefix("PDF-")
+            .tempdir_in(directory)?;
+        let name = source
+            .file_stem()
+            .unwrap_or_else(|| std::ffi::OsStr::new("PDF"));
+        let mut filename = name.to_os_string();
+        filename.push(".notesgraph");
+        let mut storage = Self::lock(Self::canonical_path(&import_dir.path().join(filename))?)?;
+        storage.import_dir = Some(import_dir);
+        Ok((storage, Document::default()))
     }
 
     fn open_in(directory: PathBuf) -> io::Result<(Self, Document)> {
@@ -112,6 +131,7 @@ impl Storage {
         Ok(Self {
             path,
             _lock: lock,
+            import_dir: None,
             next_save: None,
             saving: None,
             error: None,
@@ -138,6 +158,9 @@ impl Storage {
     }
 
     pub fn changed(&mut self) {
+        if let Some(directory) = self.import_dir.take() {
+            let _ = directory.keep();
+        }
         self.next_save = Some(Instant::now() + SAVE_DELAY);
     }
 
