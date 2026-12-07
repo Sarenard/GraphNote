@@ -244,6 +244,18 @@ impl NotesGraph {
                     let zoom = self.document.active().camera.zoom.label();
                     ui.add(egui::Label::new(&zoom).truncate())
                         .on_hover_text(zoom);
+                    if !self.waypoints_visible
+                        && ui
+                            .add_enabled(
+                                self.controls_available(),
+                                Button::new("‹").min_size(Vec2::new(40.0, 24.0)),
+                            )
+                            .on_hover_text("Déplier les repères")
+                            .clicked()
+                    {
+                        self.waypoints_visible = true;
+                        ctx.request_repaint();
+                    }
                     ui.add_space(6.0);
                     ui.add_enabled_ui(
                         self.controls_available() || self.zoom_drag.is_some(),

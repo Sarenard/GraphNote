@@ -7,6 +7,7 @@ use crate::{board::camera::Camera, document::Waypoint};
 use super::{editor::EditorAction, theme::Palette};
 
 pub enum WaypointAction {
+    Collapse,
     Add,
     Go(usize),
     Rename(usize),
@@ -28,6 +29,13 @@ pub fn show_list(
                 .color(palette.ink),
         );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui
+                .button("›")
+                .on_hover_text("Replier les repères")
+                .clicked()
+            {
+                action = Some(WaypointAction::Collapse);
+            }
             if ui
                 .button("+ Ajouter")
                 .on_hover_text("Enregistrer la vue actuelle")

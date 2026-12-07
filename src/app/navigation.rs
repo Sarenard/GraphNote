@@ -162,6 +162,10 @@ impl NotesGraph {
             })
             .inner;
         match action {
+            Some(WaypointAction::Collapse) => {
+                self.waypoints_visible = false;
+                ctx.request_repaint();
+            }
             Some(WaypointAction::Add) => {
                 self.waypoint_editor = Some(WaypointEditor::new(
                     None,

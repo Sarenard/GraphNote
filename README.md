@@ -31,6 +31,7 @@ Sous Linux, NotesGraph enregistre son lanceur et son icône dans le répertoire 
 | Coller une image du presse-papiers | **Ctrl+V** ou **Édition** → **Coller** sur le tableau |
 | Redimensionner ou tourner une image | Sélectionner l’image et cliquer sur **Modifier l’image…**, ou double-cliquer sur l’image |
 | Retrouver un endroit | **Repères** → **+ Ajouter** enregistre la vue et le zoom. Cliquer sur le nom pour y revenir |
+| Replier ou déplier les repères | **›** dans le panneau, **‹** sur le bord droit, ou le bouton **Repères** dans la barre du haut |
 | Annuler ou rétablir une modification | **Ctrl+Z** ou **Ctrl+Y**, disponibles aussi dans **Édition** |
 | Transformer une zone en note éditable | **OCR**, puis encadrer le texte à reconnaître et valider la transcription |
 
