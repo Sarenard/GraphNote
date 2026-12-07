@@ -179,25 +179,6 @@ impl NotesGraph {
                     {
                         self.document.active_mut().camera = Camera::default();
                     }
-                    if ui
-                        .add_enabled(available, Button::new("+"))
-                        .on_hover_text("Zoom avant")
-                        .clicked()
-                    {
-                        self.zoom_at_center(1.25);
-                    }
-                    ui.label(
-                        RichText::new(self.document.active().camera.zoom.label())
-                            .monospace()
-                            .color(palette.ink),
-                    );
-                    if ui
-                        .add_enabled(available, Button::new("−"))
-                        .on_hover_text("Zoom arrière")
-                        .clicked()
-                    {
-                        self.zoom_at_center(0.8);
-                    }
                     ui.add_enabled_ui(available, |ui| {
                         let background = &mut self.document.active_mut().background;
                         ui.menu_button(format!("Fond · {}", background.label()), |ui| {
@@ -230,6 +211,30 @@ impl NotesGraph {
                         )
                         .truncate(),
                     );
+                });
+            });
+    }
+
+    pub(super) fn show_zoom_controls(&mut self, ctx: &egui::Context, palette: Palette) {
+        egui::SidePanel::right("zoom_controls")
+            .exact_width(52.0)
+            .frame(chrome(palette, Margin::same(6)))
+            .show(ctx, |ui| {
+                ui.vertical_centered(|ui| {
+                    for (label, hint, factor) in
+                        [("+", "Zoom avant", 1.25), ("−", "Zoom arrière", 0.8)]
+                    {
+                        let button = Button::new(RichText::new(label).size(24.0))
+                            .min_size(Vec2::splat(40.0));
+                        if ui
+                            .add_enabled(self.controls_available(), button)
+                            .on_hover_text(hint)
+                            .clicked()
+                        {
+                            self.zoom_at_center(factor);
+                        }
+                    }
+                    ui.add(egui::Label::new(self.document.active().camera.zoom.label()).truncate());
                 });
             });
     }

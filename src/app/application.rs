@@ -115,6 +115,7 @@ impl eframe::App for NotesGraph {
         }
         self.show_navigation(ctx, palette);
         self.show_status(ctx, palette);
+        self.show_zoom_controls(ctx, palette);
         self.show_waypoints(ctx, palette);
         egui::CentralPanel::default()
             .frame(Frame::NONE)
