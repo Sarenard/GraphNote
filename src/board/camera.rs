@@ -1,6 +1,9 @@
 use std::sync::Arc;
 
-use eframe::egui::{self, Color32, Galley, Painter, Pos2, Rect, Stroke, Vec2};
+use eframe::egui::{
+    self, Color32, ColorImage, Galley, Mesh, Painter, Pos2, Rect, Stroke, TextureHandle,
+    TextureOptions, Vec2,
+};
 use num_rational::BigRational;
 use num_traits::{One, ToPrimitive, Zero};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
@@ -202,7 +205,18 @@ pub struct Camera {
 
 impl Camera {
     pub fn to_screen(&self, world: &WorldPoint, viewport: Rect) -> Pos2 {
-        viewport.center() + self.zoom.screen_delta(&world.difference(&self.center))
+        self.projector(viewport).project(world)
+    }
+
+    pub fn projector(&self, viewport: Rect) -> Projection<'_> {
+        Projection {
+            camera: self,
+            viewport_center: viewport.center(),
+            scaled_center: [
+                self.center.x.scaled(self.zoom.exponent),
+                self.center.y.scaled(self.zoom.exponent),
+            ],
+        }
     }
 
     pub fn to_world(&self, screen: Pos2, viewport: Rect) -> WorldPoint {
@@ -261,14 +275,22 @@ impl Camera {
         let columns = ((viewport.right() - first.x) / spacing).floor() as i32;
         let rows = ((viewport.bottom() - first.y) / spacing).floor() as i32;
 
-        for column in 0..=columns {
+        if columns >= 0 && rows >= 0 {
+            let texture = grid_dot(painter);
+            let mut mesh = Mesh::with_texture(texture.id());
+            let count = (columns as usize + 1) * (rows as usize + 1);
+            mesh.reserve_vertices(4 * count);
+            mesh.reserve_triangles(2 * count);
+            let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+            let dot_size = Vec2::splat(3.0);
             for row in 0..=rows {
-                painter.circle_filled(
-                    first + Vec2::new(column as f32 * spacing, row as f32 * spacing),
-                    1.0,
-                    dots,
-                );
+                let y = first.y + row as f32 * spacing;
+                for column in 0..=columns {
+                    let center = Pos2::new(first.x + column as f32 * spacing, y);
+                    mesh.add_rect_with_uv(Rect::from_center_size(center, dot_size), uv, dots);
+                }
             }
+            painter.add(egui::Shape::mesh(mesh));
         }
 
         let origin = self.to_screen(&WorldPoint::ZERO, viewport);
@@ -343,6 +365,56 @@ impl Camera {
         };
         Some([project(&enter), project(&exit)])
     }
+}
+
+pub struct Projection<'a> {
+    camera: &'a Camera,
+    viewport_center: Pos2,
+    scaled_center: [f64; 2],
+}
+
+impl Projection<'_> {
+    pub fn project(&self, point: &WorldPoint) -> Pos2 {
+        let zoom = self.camera.zoom;
+        let axis = |position: &Coordinate, center: &Coordinate, scaled_center: f64| {
+            let scaled = position.scaled(zoom.exponent);
+            // Within 2^36 screen units the conversion error stays below 1/1000 of a point.
+            if scaled.abs().max(scaled_center.abs()) < (1_u64 << 36) as f64 {
+                ((scaled - scaled_center) * zoom.fraction).clamp(-1e12, 1e12) as f32
+            } else {
+                zoom.screen_length(&(position - center))
+            }
+        };
+        self.viewport_center
+            + Vec2::new(
+                axis(&point.x, &self.camera.center.x, self.scaled_center[0]),
+                axis(&point.y, &self.camera.center.y, self.scaled_center[1]),
+            )
+    }
+}
+
+fn grid_dot(painter: &Painter) -> TextureHandle {
+    let ctx = painter.ctx();
+    let key = egui::Id::new("notesgraph-grid-dot");
+    if let Some(texture) = ctx.data(|data| data.get_temp(key)) {
+        return texture;
+    }
+    let side = 32;
+    let pixels = (0..side * side)
+        .map(|index| {
+            let offset = Vec2::new((index % side) as f32 + 0.5, (index / side) as f32 + 0.5);
+            let radius = (offset * (3.0 / side as f32) - Vec2::splat(1.5)).length();
+            let alpha = ((1.5 - radius).clamp(0.0, 1.0) * 255.0).round() as u8;
+            Color32::from_white_alpha(alpha)
+        })
+        .collect();
+    let texture = ctx.load_texture(
+        "point de grille",
+        ColorImage::new([side; 2], pixels),
+        TextureOptions::LINEAR,
+    );
+    ctx.data_mut(|data| data.insert_temp(key, texture.clone()));
+    texture
 }
 
 pub fn paint_galley(

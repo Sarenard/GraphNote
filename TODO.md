@@ -2,6 +2,22 @@
 
 # Fait
 
+Fais en sorte que y ait pas de limite de taille sur les boites textes (pour l'instant le max est genre 96)
+
+Fais un mode "seau de peinture" qui peint une zone en la remplissant, et une gomme
+
+Le rendu du texte/latex fais en sorte qu'il soit pas pixelisé, mais qu'on puisse zoomer comme on veut (en brush quoi)
+
+fais en sorte qu'une zone de texte/latex on puisse choisir la couleur du texte ET du fond, et qu'on puisse choisir RGBalpha
+
+Le zoom lague alors que ya peu d'items, optimise de fou stp.
+
+Je veux utiliser l'appli avec une tablette graphique, donc je veux une façon de gérer le zoom (zoom + ou -) à droite dans l'appli direct au lieu de souris.
+
+Fais en sorte que quand je shift+glisse et que l'angle est quasi un multiple de 90°, ça snap
+
+quand je dezoome le texte deviens illisible car des pixels se cachent avant que ça soit relevant de les cacher.
+
 Change ton style de code : je veux que les fichiers mod.rs ne contiennent pas de code juste les imports nessessaires, donc met le code dans des fichiers séparés à chaque fois.
 
 Quand on zoome bcp maintenant ça conserve en effet les brush, mais pas tous : parfois certains trucs depop, et donc on passe d'une ligne à un disque. fix ça.

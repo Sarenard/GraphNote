@@ -6,7 +6,6 @@ use std::{
 use egui::Vec2;
 use num_bigint::{BigInt, Sign};
 use num_rational::BigRational;
-use num_traits::ToPrimitive;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
 
 /// Exact binary fraction: significand × 2^exponent.
@@ -63,22 +62,34 @@ impl Coordinate {
         if bits == 0 {
             return 0.0;
         }
-        let removed = bits.saturating_sub(53);
-        let leading = (self.significand.magnitude() >> removed)
-            .to_u64()
-            .expect("53 bits");
-        let length = bits.min(53) as i32 - 1;
-        let exponent = self.exponent + powers_of_two + removed as i32 + length;
-        let unsigned = leading as f64 / 2.0_f64.powi(length);
+        let digits = self.significand.iter_u64_digits();
+        let mut digits = digits.rev();
+        let top = digits.next().expect("coordonnée non nulle");
+        let leading = if bits <= 53 {
+            top
+        } else {
+            let top_bits = 64 - top.leading_zeros();
+            if top_bits >= 53 {
+                top >> (top_bits - 53)
+            } else {
+                let shift = 53 - top_bits;
+                (top << shift) | (digits.next().unwrap_or_default() >> (64 - shift))
+            }
+        };
+        let exponent = self.exponent + powers_of_two + bits as i32 - 1;
+        let unit = 1_u64 << (bits.min(53) - 1);
+        let unsigned = leading as f64 / unit as f64;
         let signed = if self.significand.sign() == Sign::Minus {
             -unsigned
         } else {
             unsigned
         };
-        if exponent < -1022 {
+        if (-1022..=1023).contains(&exponent) {
+            signed * f64::from_bits(((exponent + 1023) as u64) << 52)
+        } else if exponent < -1022 {
             signed * 2.0_f64.powi(exponent + 1022) * f64::MIN_POSITIVE
         } else {
-            signed * 2.0_f64.powi(exponent)
+            f64::INFINITY.copysign(signed)
         }
     }
 

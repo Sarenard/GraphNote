@@ -240,7 +240,9 @@ impl NotesGraph {
                             self.zoom_at_center(factor);
                         }
                     }
-                    ui.add(egui::Label::new(self.document.active().camera.zoom.label()).truncate());
+                    let zoom = self.document.active().camera.zoom.label();
+                    ui.add(egui::Label::new(&zoom).truncate())
+                        .on_hover_text(zoom);
                 });
             });
     }

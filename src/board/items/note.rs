@@ -154,10 +154,15 @@ impl TextNote {
         let font = f64::from(self.style.font_size);
         let size = if let Some(preview) = &self.preview {
             self.content_size(preview.size)
-        } else if self.kind == NoteKind::Latex {
-            // A formula can explicitly set its dimensions. Refine the bounds
-            // when the note has been laid out.
+        } else if self.kind == NoteKind::Latex
+            && (self.source.contains(r"\hspace") || self.source.contains(r"\rule"))
+        {
+            // Explicit dimensions can be much larger than the text. Refine
+            // this estimate once the formula has been laid out.
             [f64::from(f32::MAX) * font; 2]
+        } else if self.kind == NoteKind::Latex {
+            let extent = 16.0 * font * (self.source.len() as f64 + 1.0);
+            [extent, extent]
         } else {
             let length = self.source.len() as f64;
             // Each byte can occupy a row. Include room for fallback fonts.

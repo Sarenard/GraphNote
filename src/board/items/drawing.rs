@@ -2,7 +2,7 @@ use std::{cell::OnceCell, sync::OnceLock};
 
 use egui::{Color32, Painter, Pos2, Rect};
 
-use super::{ItemGeometry, ItemPosition, brush};
+use super::{ItemGeometry, ItemPosition, brush, geometry::point_segment_distance_sq};
 use crate::board::{
     camera::{Camera, Zoom},
     coordinates::{Coordinate, WorldBounds, WorldPoint},
@@ -226,14 +226,52 @@ impl Drawing {
             return brush::paint(painter, camera, viewport, paths, width, ink);
         }
         let clip = viewport.expand(screen_width * 0.5 + 1.0 / painter.pixels_per_point());
+        let tolerance = 0.125 / painter.pixels_per_point();
         let runs: Vec<_> = paths
             .iter()
             .flat_map(|points| screen_runs(points, camera, viewport, clip))
+            .map(|run| simplify_screen_run(run, tolerance))
             .collect();
         let geometry = ItemGeometry::path(runs, screen_width);
         geometry.paint_brush(painter, ink);
         geometry
     }
+}
+
+fn simplify_screen_run(run: Vec<Pos2>, tolerance: f32) -> Vec<Pos2> {
+    if run.len() < 3 {
+        return run;
+    }
+    let limit = tolerance * tolerance;
+    let mut keep = vec![false; run.len()];
+    let mut pending = Vec::new();
+    let last = run.len() - 1;
+    keep[0] = true;
+    // Work in bounded chunks so a very jagged stroke has linear worst-case cost.
+    for start in (0..last).step_by(64) {
+        let end = (start + 64).min(last);
+        keep[end] = true;
+        pending.push((start, end));
+        while let Some((start, end)) = pending.pop() {
+            let mut maximum = limit;
+            let mut farthest = None;
+            for index in start + 1..end {
+                let distance = point_segment_distance_sq(run[index], run[start], run[end]);
+                if distance > maximum {
+                    maximum = distance;
+                    farthest = Some(index);
+                }
+            }
+            if let Some(index) = farthest {
+                keep[index] = true;
+                pending.extend([(start, index), (index, end)]);
+            }
+        }
+    }
+    run.into_iter()
+        .zip(keep)
+        .filter_map(|(point, keep)| keep.then_some(point))
+        .collect()
 }
 
 fn screen_runs(
@@ -245,7 +283,8 @@ fn screen_runs(
     let Some(first) = points.first() else {
         return Vec::new();
     };
-    let mut projected = camera.to_screen(first, viewport);
+    let projector = camera.projector(viewport);
+    let mut projected = projector.project(first);
     if points.len() == 1 {
         return if clip.contains(projected) {
             vec![vec![projected]]
@@ -255,7 +294,7 @@ fn screen_runs(
     }
     let mut runs: Vec<Vec<Pos2>> = Vec::new();
     for pair in points.windows(2) {
-        let next = camera.to_screen(&pair[1], viewport);
+        let next = projector.project(&pair[1]);
         if let Some([start, end]) =
             camera.clip_segment(&pair[0], &pair[1], [projected, next], viewport, clip)
         {

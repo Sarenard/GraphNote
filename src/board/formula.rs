@@ -86,7 +86,7 @@ fn source_parts(source: &str) -> Result<Vec<SourcePart<'_>>, String> {
 
 enum Part {
     Text(String),
-    Math(Formula, bool),
+    Math(Box<Formula>, bool),
 }
 
 pub struct LatexNote(Vec<Part>);
@@ -99,7 +99,7 @@ impl LatexNote {
             .map(|part| match part {
                 SourcePart::Text(text) => Ok(Part::Text(text.replace(r"\$", "$"))),
                 SourcePart::Math(source, display) => Formula::render(source, &font, ink, display)
-                    .map(|formula| Part::Math(formula, display)),
+                    .map(|formula| Part::Math(Box::new(formula), display)),
             })
             .collect::<Result<Vec<_>, _>>()
             .map(Self)

@@ -252,7 +252,7 @@ fn edges_open(points: &[Pos2]) -> impl Iterator<Item = (Pos2, Pos2)> {
     points.iter().copied().zip(points.iter().copied().skip(1))
 }
 
-fn point_segment_distance_sq(point: Pos2, from: Pos2, to: Pos2) -> f32 {
+pub(super) fn point_segment_distance_sq(point: Pos2, from: Pos2, to: Pos2) -> f32 {
     let delta = to - from;
     let length = delta.length_sq();
     if length == 0.0 {
