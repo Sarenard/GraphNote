@@ -34,6 +34,7 @@ mod linux {
         env, fs,
         io::{self, Write},
         path::Path,
+        process::Command,
         time::SystemTime,
     };
 
@@ -49,7 +50,8 @@ mod linux {
     }
 
     fn install(data: &Path, executable: &Path) -> io::Result<()> {
-        let desktop = data.join(format!("applications/{APP_ID}.desktop"));
+        let applications = data.join("applications");
+        let desktop = applications.join(format!("{APP_ID}.desktop"));
         let previous = read_if_present(&desktop)?;
         if previous
             .as_ref()
@@ -84,10 +86,37 @@ mod linux {
             // Icon loaders can cache lookups using the theme directory's timestamp.
             let _ = fs::File::open(theme).and_then(|dir| dir.set_modified(SystemTime::now()));
         }
-        if previous.as_deref() != Some(launcher.as_bytes()) {
+        let changed = previous.as_deref() != Some(launcher.as_bytes());
+        if changed {
             write_atomically(&desktop, launcher.as_bytes(), previous.is_some())?;
         }
+        let cache = read_if_present(&applications.join("mimeinfo.cache"))?;
+        let registered = cache.as_deref().is_some_and(|cache| {
+            String::from_utf8_lossy(cache)
+                .lines()
+                .filter_map(|line| line.strip_prefix("application/pdf="))
+                .flat_map(|entries| entries.split(';'))
+                .any(|entry| entry == "notesgraph.desktop")
+        });
+        if changed || !registered {
+            refresh_mime_cache(&applications)?;
+        }
         Ok(())
+    }
+
+    fn refresh_mime_cache(applications: &Path) -> io::Result<()> {
+        match Command::new("update-desktop-database")
+            .arg(applications)
+            .output()
+        {
+            Ok(output) if output.status.success() => Ok(()),
+            Ok(output) => Err(io::Error::other(format!(
+                "Mise à jour des associations de fichiers : {}",
+                String::from_utf8_lossy(&output.stderr).trim(),
+            ))),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error),
+        }
     }
 
     fn desktop_command(executable: &Path) -> io::Result<String> {
@@ -150,6 +179,20 @@ mod linux {
             let launcher = fs::read_to_string(&desktop).unwrap();
             assert!(launcher.contains("Exec=\"/tmp/NotesGraph avec espaces/notesgraph\" %f"));
             assert!(launcher.contains("\nMimeType=application/pdf;\n"));
+            if Command::new("update-desktop-database")
+                .arg("--version")
+                .output()
+                .is_ok()
+            {
+                let cache =
+                    fs::read_to_string(directory.path().join("applications/mimeinfo.cache"))
+                        .unwrap();
+                assert!(
+                    cache
+                        .lines()
+                        .any(|line| line == "application/pdf=notesgraph.desktop;")
+                );
+            }
             let icon = directory
                 .path()
                 .join("icons/hicolor/scalable/apps/notesgraph.svg");
