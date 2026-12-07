@@ -3,6 +3,7 @@ mod canvas;
 pub(crate) mod desktop;
 mod editing;
 mod editor;
+mod eraser;
 mod file_picker;
 mod files;
 mod image_editor;

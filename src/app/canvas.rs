@@ -63,6 +63,7 @@ impl NotesGraph {
         let modal_open = self.modal_open();
         let navigating = !modal_open
             && self.drawing.is_none()
+            && self.eraser.is_none()
             && self.ocr_area.is_none()
             && !self.selection.is_dragging()
             && self.handle_navigation(ui, &response);
@@ -98,10 +99,17 @@ impl NotesGraph {
             }
         }
 
-        let geometry =
-            self.document
-                .active_mut()
-                .paint_items(&painter, &camera, self.viewport, palette);
+        let geometry = self.document.active_mut().paint_items(
+            &painter,
+            &camera,
+            self.viewport,
+            palette,
+            |index| {
+                self.eraser
+                    .as_ref()
+                    .is_some_and(|eraser| eraser.hides(index))
+            },
+        );
         if let Some(gesture) = &self.drawing {
             gesture
                 .drawing
@@ -143,6 +151,10 @@ impl NotesGraph {
         }
 
         if navigating || modal_open {
+            return;
+        }
+        if self.tool == Tool::Eraser {
+            self.handle_eraser(ui, &response, &painter, &geometry);
             return;
         }
         if self.tool == Tool::Ocr {

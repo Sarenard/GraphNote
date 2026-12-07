@@ -57,6 +57,7 @@ impl NotesGraph {
                         (Tool::Text, "Texte"),
                         (Tool::Latex, "LaTeX"),
                         (Tool::Pen, "Stylo"),
+                        (Tool::Eraser, "Gomme"),
                         (Tool::Arrow, "Flèche"),
                         (Tool::Link, "Lien"),
                         (Tool::Ocr, "OCR"),

@@ -6,6 +6,7 @@ pub(super) enum Tool {
     Text,
     Latex,
     Pen,
+    Eraser,
     Arrow,
     Link,
     Ocr,
@@ -18,6 +19,7 @@ impl Tool {
             Self::Latex => "Cliquez sur le tableau pour ajouter une formule",
             Self::Arrow => "Glissez du départ vers la pointe de la flèche",
             Self::Pen => "Glissez pour dessiner · Maj pour tracer une droite",
+            Self::Eraser => "Glissez sur les objets à gommer",
             Self::Text => "Cliquez sur le tableau pour écrire",
             Self::Link => "Cliquez pour créer ou modifier un lien",
             Self::Ocr => "Encadrez le texte à reconnaître",
@@ -26,7 +28,7 @@ impl Tool {
 
     pub(super) fn note_kind(self) -> Option<NoteKind> {
         match self {
-            Self::Select | Self::Pen | Self::Arrow | Self::Link | Self::Ocr => None,
+            Self::Select | Self::Pen | Self::Eraser | Self::Arrow | Self::Link | Self::Ocr => None,
             Self::Text => Some(NoteKind::Text),
             Self::Latex => Some(NoteKind::Latex),
         }

@@ -50,6 +50,7 @@ impl Board {
         camera: &Camera,
         viewport: Rect,
         palette: Palette,
+        hidden: impl Fn(usize) -> bool,
     ) -> Vec<(usize, ItemGeometry)> {
         let pixel = painter.pixels_per_point().recip();
         let margin = viewport.expand(pixel);
@@ -61,6 +62,7 @@ impl Board {
         self.visibility
             .visible(&self.items, &area, &pixel)
             .into_iter()
+            .filter(|&index| !hidden(index))
             .map(|index| {
                 (
                     index,

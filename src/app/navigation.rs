@@ -270,6 +270,7 @@ impl NotesGraph {
         self.menu_text_paste = false;
         self.pan = None;
         self.drawing = None;
+        self.eraser = None;
         self.pen_anchor = None;
         self.selection.clear();
         self.tool = Tool::Select;

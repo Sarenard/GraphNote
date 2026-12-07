@@ -8,6 +8,7 @@ use crate::{
 use super::{
     canvas::DrawingGesture,
     editor::NoteEditor,
+    eraser::Eraser,
     file_picker::FilePicker,
     image_editor::ImageEditor,
     link_editor::LinkEditor,
@@ -26,6 +27,7 @@ pub struct NotesGraph {
     pub(super) pan: Option<(PointerButton, Pos2)>,
     pub(super) viewport: Rect,
     pub(super) drawing: Option<DrawingGesture>,
+    pub(super) eraser: Option<Eraser>,
     pub(super) pen_anchor: Option<WorldPoint>,
     pub(super) selection: Selection,
     pub(super) paste_keys: PasteKeys,
@@ -64,6 +66,7 @@ impl NotesGraph {
             pan: None,
             viewport: Rect::NOTHING,
             drawing: None,
+            eraser: None,
             pen_anchor: None,
             selection: Selection::default(),
             paste_keys: PasteKeys::default(),
@@ -165,6 +168,7 @@ impl NotesGraph {
         !self.modal_open()
             && !self.selection.is_dragging()
             && self.drawing.is_none()
+            && self.eraser.is_none()
             && self.pan.is_none()
             && self.ocr_area.is_none()
     }
