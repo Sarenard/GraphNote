@@ -59,6 +59,7 @@ pub struct NotesGraph {
 
 impl NotesGraph {
     pub fn new(ctx: &egui::Context, storage: Storage, document: Document) -> Self {
+        document.preload_images();
         ctx.set_theme(if document.dark {
             Theme::Dark
         } else {

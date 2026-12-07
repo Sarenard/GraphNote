@@ -178,6 +178,7 @@ impl NotesGraph {
             self.history.push(self.current_location());
         }
         self.storage = storage;
+        document.preload_images();
         self.document = document;
         self.edits = EditHistory::default();
         self.refresh_canvas(ctx);

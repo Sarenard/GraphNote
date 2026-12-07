@@ -249,6 +249,7 @@ impl NotesGraph {
             document.activate(target.id)?;
             self.flush_current()?;
             self.storage = storage;
+            document.preload_images();
             self.document = document;
             self.edits = EditHistory::default();
         } else if target.id != previous.id {

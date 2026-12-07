@@ -6,7 +6,10 @@ use std::{
 use flate2::bufread::GzDecoder;
 use serde::{Deserialize, Serialize};
 
-use crate::board::{camera::Camera, items::Item};
+use crate::board::{
+    camera::Camera,
+    items::{Item, RasterImage},
+};
 
 use super::Board;
 
@@ -67,6 +70,22 @@ impl Default for Document {
 }
 
 impl Document {
+    pub fn preload_images(&self) {
+        RasterImage::preload(
+            std::iter::once(self.active())
+                .chain(
+                    self.boards
+                        .iter()
+                        .filter_map(|(&id, board)| (id != self.active).then_some(board)),
+                )
+                .flat_map(Board::items)
+                .filter_map(|item| match item {
+                    Item::Image(image) => Some(image.raster()),
+                    _ => None,
+                }),
+        );
+    }
+
     pub(super) fn snapshot(&self) -> Self {
         Self {
             format: self.format.clone(),

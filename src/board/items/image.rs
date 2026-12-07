@@ -10,25 +10,36 @@ use num_rational::BigRational;
 use num_traits::ToPrimitive;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
 
-use super::ItemGeometry;
+use super::{
+    ItemGeometry,
+    image_previews::{self, Decode, PREVIEW_SIDE, Preview},
+};
 use crate::board::{
     camera::{Camera, Zoom},
     coordinates::{Coordinate, WorldBounds, WorldPoint},
 };
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone)]
 pub struct RasterImage {
     png: Arc<[u8]>,
     pixels: [u32; 2],
+    preview: Arc<Preview>,
 }
 
-type ImagePreviews = FramePublisher<(usize, u32), ImagePreview>;
+impl PartialEq for RasterImage {
+    fn eq(&self, other: &Self) -> bool {
+        self.pixels == other.pixels && (Arc::ptr_eq(&self.png, &other.png) || self.png == other.png)
+    }
+}
+
+type ImagePreviews = FramePublisher<usize, ImagePreview>;
 
 #[derive(Clone)]
 struct ImagePreview {
     // Keep the bytes alive while using their address as a cache key.
     _source: Arc<[u8]>,
-    texture: Result<TextureHandle, String>,
+    texture: Option<(u32, TextureHandle)>,
+    detail: Option<(u32, Arc<Preview>)>,
 }
 
 impl RasterImage {
@@ -38,6 +49,7 @@ impl RasterImage {
         Ok(Self {
             png: png.into(),
             pixels: [width, height],
+            preview: Arc::default(),
         })
     }
 
@@ -61,6 +73,7 @@ impl RasterImage {
         Ok(Self {
             png: png.into(),
             pixels: [width, height],
+            preview: Arc::default(),
         })
     }
 
@@ -68,57 +81,117 @@ impl RasterImage {
         Vec2::new(self.pixels[0] as f32, self.pixels[1] as f32)
     }
 
-    fn preview(&self, painter: &Painter, physical_side: f64) -> Result<TextureHandle, String> {
-        let ctx = painter.ctx();
-        let gpu_limit = ctx.input(|input| input.max_texture_side) as u32;
-        // Keep the same preview across small zoom steps.
-        let requested = (physical_side.ceil().max(64.0) as u32)
-            .checked_next_power_of_two()
-            .unwrap_or(u32::MAX);
-        let side = requested
-            .min(gpu_limit)
-            .min(self.pixels[0].max(self.pixels[1]));
-        let key = (self.png.as_ptr() as usize, side);
-        let cached = ctx.memory_mut(|memory| {
-            let previews = memory.caches.cache::<ImagePreviews>();
-            let preview = previews.get(&key)?.clone();
-            let texture = preview.texture.clone();
-            previews.set(key, preview);
-            Some(texture)
-        });
-        if let Some(texture) = cached {
-            return texture;
-        }
-        let texture = self
-            .upload(painter, side)
-            .map_err(|error| error.to_string());
-        ctx.memory_mut(|memory| {
-            memory.caches.cache::<ImagePreviews>().set(
-                key,
-                ImagePreview {
-                    _source: Arc::clone(&self.png),
-                    texture: texture.clone(),
-                },
-            );
-        });
-        texture
+    pub fn preload<'a>(images: impl IntoIterator<Item = &'a Self>) {
+        // TODO: for documents with many images, preload around the viewport and
+        // bound the RAM cache. For now one small preview per image keeps pan smooth.
+        image_previews::preload(
+            images
+                .into_iter()
+                .filter(|image| !image.preview.is_ready())
+                .map(|image| Decode::new(&image.png, &image.preview, PREVIEW_SIDE))
+                .collect(),
+        );
     }
 
-    fn upload(&self, painter: &Painter, limit: u32) -> Result<TextureHandle, image::ImageError> {
-        let pixels = image::load_from_memory_with_format(&self.png, ImageFormat::Png)?;
-        let pixels = if pixels.width() > limit || pixels.height() > limit {
-            pixels.resize(limit, limit, image::imageops::FilterType::Triangle)
+    fn preview(&self, painter: &Painter, physical_side: f64) -> Result<Option<TextureHandle>, ()> {
+        let ctx = painter.ctx();
+        let gpu_limit = ctx.input(|input| input.max_texture_side) as u32;
+        let longest = self.pixels[0].max(self.pixels[1]);
+        let base_side = PREVIEW_SIDE.min(longest);
+        let side = (physical_side.ceil().max(f64::from(base_side)) as u32)
+            .checked_next_power_of_two()
+            .unwrap_or(u32::MAX)
+            .min(gpu_limit)
+            .min(longest);
+        let key = self.png.as_ptr() as usize;
+        let mut view = ctx
+            .memory_mut(|memory| memory.caches.cache::<ImagePreviews>().get(&key).cloned())
+            .unwrap_or_else(|| ImagePreview {
+                _source: Arc::clone(&self.png),
+                texture: None,
+                detail: None,
+            });
+
+        if view
+            .texture
+            .as_ref()
+            .is_none_or(|(shown, _)| *shown != side)
+        {
+            view.update(self, ctx, side, base_side, gpu_limit);
+        }
+        let texture = view.texture.as_ref().map(|(_, texture)| texture.clone());
+        let failed = texture.is_none()
+            && (self.preview.is_failed()
+                || view
+                    .detail
+                    .as_ref()
+                    .is_some_and(|(_, detail)| detail.is_failed()));
+        ctx.memory_mut(|memory| memory.caches.cache::<ImagePreviews>().set(key, view));
+        if failed { Err(()) } else { Ok(texture) }
+    }
+}
+
+impl ImagePreview {
+    fn update(
+        &mut self,
+        raster: &RasterImage,
+        ctx: &egui::Context,
+        side: u32,
+        base_side: u32,
+        gpu_limit: u32,
+    ) {
+        let mut base = None;
+        if base_side <= gpu_limit && (side == base_side || self.texture.is_none()) {
+            base = raster.preview.request(&raster.png, PREVIEW_SIDE, ctx);
+        }
+
+        let target = if side == base_side {
+            self.detail = None;
+            base
         } else {
-            pixels
+            if self.detail.as_ref().is_none_or(|(size, _)| *size != side) {
+                self.detail = Some((side, Arc::default()));
+            }
+            let (_, slot) = self.detail.as_ref().expect("aperçu détaillé demandé");
+            slot.request(&raster.png, side, ctx)
         };
-        let pixels = pixels.into_rgba8();
-        let image = ColorImage::from_rgba_unmultiplied(
-            [pixels.width() as usize, pixels.height() as usize],
-            pixels.as_raw(),
-        );
-        Ok(painter
-            .ctx()
-            .load_texture("image du tableau", image, TextureOptions::LINEAR))
+
+        if let Some(Ok(image)) = target.cloned() {
+            if self.upload(ctx, side, image) {
+                self.detail = None;
+            }
+        } else if self.texture.is_none()
+            && let Some(Ok(image)) = base
+        {
+            self.upload(ctx, base_side, Arc::clone(image));
+        }
+    }
+
+    fn upload(&mut self, ctx: &egui::Context, side: u32, image: Arc<ColorImage>) -> bool {
+        const FRAME_UPLOAD_BYTES: usize = 8 * 1024 * 1024;
+        let pass = ctx.cumulative_pass_nr();
+        let bytes = image.pixels.len() * size_of::<Color32>();
+        let allowed = ctx.data_mut(|data| {
+            let budget =
+                data.get_temp_mut_or_default::<(u64, usize)>(egui::Id::new("image_uploads"));
+            if budget.0 != pass {
+                *budget = (pass, 0);
+            }
+            if budget.1 != 0 && budget.1 + bytes > FRAME_UPLOAD_BYTES {
+                return false;
+            }
+            budget.1 += bytes;
+            true
+        });
+        if !allowed {
+            ctx.request_repaint();
+            return false;
+        }
+        self.texture = Some((
+            side,
+            ctx.load_texture("image du tableau", image, TextureOptions::LINEAR),
+        ));
+        true
     }
 }
 
@@ -154,6 +227,10 @@ impl ImageBlock {
             rotation: 0.0,
             raster,
         }
+    }
+
+    pub fn raster(&self) -> &RasterImage {
+        &self.raster
     }
 
     pub(super) fn is_valid(&self) -> bool {
@@ -197,7 +274,8 @@ impl ImageBlock {
             self.scale,
             f64::from(self.size.max_elem()) * f64::from(painter.pixels_per_point()),
         );
-        if let Ok(texture) = self.raster.preview(painter, physical_side) {
+        let preview = self.raster.preview(painter, physical_side);
+        if let Ok(Some(texture)) = preview {
             let mut mesh = Mesh::with_texture(texture.id());
             mesh.indices
                 .extend((1..polygon.len() as u32 - 1).flat_map(|i| [0, i, i + 1]));
@@ -206,13 +284,15 @@ impl ImageBlock {
         } else {
             let area = bounds.intersect(viewport);
             painter.rect_filled(area, 0.0, Color32::DARK_GRAY);
-            painter.text(
-                area.center(),
-                Align2::CENTER_CENTER,
-                "Image illisible",
-                FontId::proportional(14.0),
-                Color32::WHITE,
-            );
+            if preview.is_err() {
+                painter.text(
+                    area.center(),
+                    Align2::CENTER_CENTER,
+                    "Image illisible",
+                    FontId::proportional(14.0),
+                    Color32::WHITE,
+                );
+            }
         }
         ItemGeometry::footprints(vec![hit])
     }
@@ -381,28 +461,48 @@ mod tests {
     }
 
     #[test]
-    fn image_previews_track_screen_size_and_release_offscreen_textures() {
+    fn preloaded_image_reappears_immediately_and_upgrades_at_high_zoom() {
+        use std::{
+            thread,
+            time::{Duration, Instant},
+        };
+
         let ctx = Context::default();
         let viewport = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0));
-        let raster = RasterImage::from_rgba(512, 256, &vec![255; 512 * 256 * 4]).unwrap();
-        let mut previous = None;
-        for side in [80.0, 90.0, 600.0] {
+        let raster = RasterImage::from_rgba(1024, 512, &vec![255; 1024 * 512 * 4]).unwrap();
+        RasterImage::preload([&raster]);
+
+        let limit = Instant::now() + Duration::from_secs(5);
+        while !raster.preview.is_ready() {
+            assert!(Instant::now() < limit, "préchargement en arrière-plan");
+            thread::sleep(Duration::from_millis(2));
+        }
+        let frame = |side| {
+            let mut view = None;
             let _ = ctx.run(RawInput::default(), |ctx| {
                 let painter = Painter::new(ctx.clone(), LayerId::background(), viewport);
-                let texture = raster.preview(&painter, side).unwrap();
-                if side == 600.0 {
-                    assert_eq!(texture.size(), [512, 256]);
-                } else {
-                    assert_eq!(texture.size(), [128, 64]);
-                    if let Some(id) = previous {
-                        assert_eq!(texture.id(), id);
-                    }
-                }
-                previous = Some(texture.id());
+                view = raster
+                    .preview(&painter, side)
+                    .unwrap()
+                    .map(|texture| (texture.id(), texture.size()));
             });
-        }
+            view.expect("aperçu préchargé disponible dès la première image")
+        };
+        let (first, size) = frame(300.0);
+        assert_eq!(size, [512, 256]);
+        assert_eq!(frame(400.0).0, first);
         let empty_frame = ctx.run(RawInput::default(), |_| {});
-        assert!(empty_frame.textures_delta.free.contains(&previous.unwrap()));
+        assert!(empty_frame.textures_delta.free.contains(&first));
+        assert_eq!(frame(300.0).1, [512, 256]);
+
+        let limit = Instant::now() + Duration::from_secs(5);
+        let mut size = frame(900.0).1;
+        while size == [512, 256] {
+            assert!(Instant::now() < limit, "aperçu détaillé en arrière-plan");
+            thread::sleep(Duration::from_millis(2));
+            size = frame(900.0).1;
+        }
+        assert_eq!(size, [1024, 512]);
     }
 
     #[test]

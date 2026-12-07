@@ -3,6 +3,7 @@ mod drawing;
 mod fill;
 mod geometry;
 mod image;
+mod image_previews;
 mod item;
 mod note;
 mod stroke_mesh;
