@@ -160,6 +160,13 @@ impl Zoom {
         Coordinate::from_float(units / original.fraction).scaled(exponent) * self.fraction
     }
 
+    pub fn detail_level(self) -> Self {
+        Self {
+            fraction: (self.fraction * 4.0).floor() / 4.0,
+            exponent: self.exponent,
+        }
+    }
+
     pub fn is_default(&self) -> bool {
         *self == Self::default()
     }

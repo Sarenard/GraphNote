@@ -2,7 +2,7 @@ use egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, Vec2, pos2};
 use num_rational::BigRational;
 use num_traits::{One, ToPrimitive, Zero};
 
-use super::ItemGeometry;
+use super::{ItemGeometry, stroke_mesh};
 use crate::board::{
     camera::Camera,
     coordinates::{Coordinate, WorldPoint},
@@ -67,6 +67,12 @@ pub(super) fn paint(
 }
 
 pub(super) fn paint_projected(painter: &Painter, runs: &[Vec<Pos2>], width: f32, ink: Color32) {
+    let pixels_per_point = painter.pixels_per_point();
+    if stroke_mesh::suitable(width * pixels_per_point, ink) {
+        let mesh = stroke_mesh::build(runs.iter().map(Vec::as_slice), width, pixels_per_point, ink);
+        painter.add(Shape::mesh(mesh));
+        return;
+    }
     let radius = width * 0.5;
     let physical_radius = radius * painter.pixels_per_point();
     if physical_radius < 0.5 {

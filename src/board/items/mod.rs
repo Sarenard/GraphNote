@@ -5,6 +5,7 @@ mod geometry;
 mod image;
 mod item;
 mod note;
+mod stroke_mesh;
 
 pub use drawing::{Drawing, DrawingPath};
 pub use fill::FilledRegion;

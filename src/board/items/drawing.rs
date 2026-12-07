@@ -1,11 +1,12 @@
 use std::{
-    cell::OnceCell,
+    cell::{OnceCell, RefCell},
+    collections::VecDeque,
     sync::{Arc, OnceLock},
 };
 
-use egui::{Color32, Painter, Pos2, Rect};
+use egui::{Color32, Mesh, Painter, Pos2, Rect, emath::TSTransform};
 
-use super::{ItemGeometry, ItemPosition, brush, geometry::point_segment_distance_sq};
+use super::{ItemGeometry, ItemPosition, brush, geometry::point_segment_distance_sq, stroke_mesh};
 use crate::board::{
     camera::{Camera, Zoom},
     coordinates::{Coordinate, WorldBounds, WorldPoint},
@@ -27,6 +28,20 @@ pub struct Drawing {
     width: Option<Coordinate>,
     #[serde(skip)]
     bounds: OnceCell<Option<WorldBounds>>,
+    #[serde(skip)]
+    detail: RefCell<VecDeque<StrokeDetail>>,
+}
+
+struct StrokeDetail {
+    scale: Zoom,
+    pixels_per_point: f32,
+    offsets: Vec<Pos2>,
+    mesh: Option<(Color32, Mesh)>,
+}
+
+struct ProjectedStroke {
+    runs: Vec<Vec<Pos2>>,
+    mesh: Option<Mesh>,
 }
 
 #[derive(serde::Deserialize)]
@@ -68,6 +83,7 @@ impl Clone for Drawing {
             color: self.color,
             width: self.width.clone(),
             bounds: OnceCell::new(),
+            detail: RefCell::default(),
         }
     }
 }
@@ -79,6 +95,7 @@ impl Drawing {
             color,
             width: None,
             bounds: OnceCell::new(),
+            detail: RefCell::default(),
         }
     }
 
@@ -89,11 +106,13 @@ impl Drawing {
 
     pub fn path_mut(&mut self) -> &mut DrawingPath {
         self.bounds.take();
+        self.detail.get_mut().clear();
         Arc::make_mut(&mut self.path)
     }
 
     pub fn set_width(&mut self, width: Coordinate) {
         self.bounds.take();
+        self.detail.get_mut().clear();
         self.width = Some(width);
     }
 
@@ -240,15 +259,118 @@ impl Drawing {
             return brush::paint(painter, camera, viewport, paths, width, ink);
         }
         let clip = viewport.expand(screen_width * 0.5 + 1.0 / painter.pixels_per_point());
-        let tolerance = 0.125 / painter.pixels_per_point();
-        let runs: Vec<_> = paths
-            .iter()
-            .flat_map(|points| screen_runs(points, camera, viewport, clip))
-            .map(|run| simplify_screen_run(run, tolerance))
-            .collect();
-        let geometry = ItemGeometry::path(runs, screen_width);
-        geometry.paint_brush(painter, ink);
+        let pixels_per_point = painter.pixels_per_point();
+        let projected = match self.path.as_ref() {
+            DrawingPath::Freehand(points) if points.len() >= 8 => {
+                self.cached_projection(points, camera, viewport, clip, pixels_per_point, ink)
+            }
+            _ => None,
+        }
+        .unwrap_or_else(|| ProjectedStroke {
+            runs: paths
+                .iter()
+                .flat_map(|points| screen_runs(points, camera, viewport, clip))
+                .map(|run| simplify_screen_run(run, 0.125 / pixels_per_point))
+                .collect(),
+            mesh: None,
+        });
+        let geometry = ItemGeometry::path(projected.runs, screen_width);
+        if let Some(mesh) = projected.mesh {
+            if geometry.bounds.size().max_elem() * pixels_per_point >= 1.0 {
+                painter.add(egui::Shape::mesh(mesh));
+            }
+        } else {
+            geometry.paint_brush(painter, ink);
+        }
         geometry
+    }
+
+    fn cached_projection(
+        &self,
+        points: &[WorldPoint],
+        camera: &Camera,
+        viewport: Rect,
+        clip: Rect,
+        pixels_per_point: f32,
+        ink: Color32,
+    ) -> Option<ProjectedStroke> {
+        let world = self.world_bounds()?;
+        let projector = camera.projector(viewport);
+        let bounds =
+            Rect::from_min_max(projector.project(&world.min), projector.project(&world.max));
+        if [bounds.min, bounds.max].iter().any(|&corner| {
+            (corner - viewport.center()).abs().max_elem() * pixels_per_point > 8192.0
+        }) {
+            return None;
+        }
+
+        let scale = camera.zoom.detail_level();
+        let mut detail = self.detail.borrow_mut();
+        let cached = detail.iter().position(|detail| {
+            detail.scale == scale && detail.pixels_per_point == pixels_per_point
+        });
+        if let Some(index) = cached {
+            if index != 0
+                && let Some(level) = detail.remove(index)
+            {
+                detail.push_front(level);
+            }
+        } else {
+            let local = Camera {
+                center: points[0].clone(),
+                zoom: scale,
+            };
+            let projector = local.projector(Rect::ZERO);
+            let offsets = points
+                .iter()
+                .map(|point| projector.project(point))
+                .collect();
+            if detail.len() >= 4 {
+                detail.pop_back();
+            }
+            detail.push_front(StrokeDetail {
+                scale,
+                pixels_per_point,
+                offsets: simplify_screen_run(offsets, 0.16 / pixels_per_point),
+                mesh: None,
+            });
+        }
+        let detail = detail.front_mut().expect("niveau de détail du trait");
+        let origin = projector.project(&points[0]);
+        let ratio = camera.zoom.units_on_screen(detail.scale, 1.0) as f32;
+        let mut projected = detail
+            .offsets
+            .iter()
+            .map(|offset| origin + offset.to_vec2() * ratio);
+        let runs = if clip.contains_rect(bounds) {
+            vec![projected.collect()]
+        } else {
+            let mut runs = Vec::new();
+            let mut start = projected.next()?;
+            for end in projected {
+                if clip.intersects(Rect::from_two_pos(start, end)) {
+                    add_segment(&mut runs, start, end);
+                }
+                start = end;
+            }
+            runs
+        };
+        let width = detail.scale.screen_length(self.world_width());
+        let mesh = if stroke_mesh::suitable(width * ratio * pixels_per_point, ink)
+            && !runs.is_empty()
+        {
+            if detail.mesh.as_ref().is_none_or(|(color, _)| *color != ink) {
+                let mesh =
+                    stroke_mesh::build([detail.offsets.as_slice()], width, pixels_per_point, ink);
+                detail.mesh = Some((ink, mesh));
+            }
+            let mut mesh = detail.mesh.as_ref().expect("maillage du trait").1.clone();
+            mesh.transform(TSTransform::new(origin.to_vec2(), ratio));
+            Some(mesh)
+        } else {
+            None
+        };
+        Some(ProjectedStroke { runs, mesh })
     }
 }
 
@@ -312,17 +434,21 @@ fn screen_runs(
         if let Some([start, end]) =
             camera.clip_segment(&pair[0], &pair[1], [projected, next], viewport, clip)
         {
-            if let Some(last) = runs.last_mut()
-                && last.last() == Some(&start)
-            {
-                last.push(end);
-            } else {
-                runs.push(vec![start, end]);
-            }
+            add_segment(&mut runs, start, end);
         }
         projected = next;
     }
     runs
+}
+
+fn add_segment(runs: &mut Vec<Vec<Pos2>>, start: Pos2, end: Pos2) {
+    if let Some(last) = runs.last_mut()
+        && last.last() == Some(&start)
+    {
+        last.push(end);
+    } else {
+        runs.push(vec![start, end]);
+    }
 }
 
 #[cfg(test)]
