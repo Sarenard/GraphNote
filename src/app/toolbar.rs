@@ -261,6 +261,7 @@ impl NotesGraph {
                     ("Blanc", [255, 255, 255]),
                     ("Rouge", [190, 53, 65]),
                     ("Orange", [199, 101, 28]),
+                    ("Jaune", [255, 218, 66]),
                     ("Vert", [47, 150, 103]),
                     ("Bleu", [56, 117, 207]),
                     ("Violet", [148, 83, 188]),
@@ -276,14 +277,16 @@ impl NotesGraph {
                     });
                 }
             });
-            let current = self.ink.unwrap_or(default);
-            let mut rgb = [current.r(), current.g(), current.b()];
-            if ui
-                .color_edit_button_srgb(&mut rgb)
-                .on_hover_text("Choisir une couleur d’encre personnalisée")
-                .changed()
+            let mut current = self.ink.unwrap_or(default);
+            if egui::color_picker::color_edit_button_srgba(
+                ui,
+                &mut current,
+                egui::color_picker::Alpha::OnlyBlend,
+            )
+            .on_hover_text("Choisir la couleur et l’opacité de l’encre")
+            .changed()
             {
-                self.ink = Some(Color32::from_rgb(rgb[0], rgb[1], rgb[2]));
+                self.ink = Some(current);
             }
         });
     }

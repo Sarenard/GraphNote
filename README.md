@@ -17,7 +17,7 @@ Sous Linux, NotesGraph enregistre son lanceur et son icône dans le répertoire 
 | Zoomer au centre du tableau | Boutons **+** et **−** sur le bord droit |
 | Revenir au point de départ | **Origine** ou **Entrée** |
 | Changer le fond du tableau actif | **Fond** → **Grille**, **Blanc** ou **Noir** |
-| Choisir l’encre des prochaines notes, des traits et des flèches | Menu **Encre** ou sélecteur de couleur à côté |
+| Choisir l’encre et son opacité | Menu **Encre** ou sélecteur de couleur à côté. Pour surligner, choisissez une couleur translucide et augmentez l’épaisseur du **Stylo** |
 | Écrire | **Texte** ou **LaTeX**, puis cliquer sur le tableau. Exemple de formule `\frac{1}{2} + \sqrt{x}` |
 | Modifier une note ou une formule | Double-cliquer dessus avec **Sélection** |
 | Dessiner | **Stylo**, puis glisser. Pour une droite, maintenir **Maj** et glisser, ou maintenir **Maj** au clic qui prolonge le dernier trait. Avec **Flèche**, glisser du départ vers la pointe |

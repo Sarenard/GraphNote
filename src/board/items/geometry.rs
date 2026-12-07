@@ -1,4 +1,4 @@
-use egui::{Color32, Painter, Pos2, Rect, Vec2};
+use egui::{Color32, ColorImage, Painter, Pos2, Rect, TextureOptions, Vec2};
 use resvg::tiny_skia;
 
 use super::brush;
@@ -20,8 +20,48 @@ impl ItemGeometry {
         if self.bounds.size().max_elem() * painter.pixels_per_point() >= 1.0
             && let ShapeHit::Path { runs, width } = &self.shape
         {
-            brush::paint_projected(painter, runs, *width, ink);
+            if ink.is_opaque() {
+                brush::paint_projected(painter, runs, *width, ink);
+            } else {
+                self.paint_translucent_brush(painter, ink);
+            }
         }
+    }
+
+    pub(super) fn paint_translucent_brush(&self, painter: &Painter, ink: Color32) {
+        let pixel = painter.pixels_per_point().recip();
+        let bounds = self.bounds.expand(pixel).intersect(painter.clip_rect());
+        if ink == Color32::TRANSPARENT || !bounds.is_positive() {
+            return;
+        }
+        let max_side = painter.ctx().input(|input| input.max_texture_side) as f32;
+        let density = painter
+            .pixels_per_point()
+            .min(max_side / bounds.size().max_elem());
+        let size = (bounds.size() * density).ceil();
+        let Some(mut mask) = tiny_skia::Pixmap::new(size.x as u32, size.y as u32) else {
+            return;
+        };
+        let transform = tiny_skia::Transform::from_scale(density, density)
+            .post_translate(-bounds.min.x * density, -bounds.min.y * density);
+        // Composite the resulting coverage once, even where this stroke crosses itself.
+        self.paint_mask(&mut mask, transform, true, 0.0);
+        let pixels = mask
+            .pixels()
+            .iter()
+            .map(|pixel| ink.gamma_multiply_u8(pixel.alpha()))
+            .collect();
+        let texture = painter.ctx().load_texture(
+            "trait translucide",
+            ColorImage::new([size.x as usize, size.y as usize], pixels),
+            TextureOptions::LINEAR,
+        );
+        painter.image(
+            texture.id(),
+            Rect::from_min_size(bounds.min, size / density),
+            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+            Color32::WHITE,
+        );
     }
 
     pub(super) fn path(runs: Vec<Vec<Pos2>>, width: f32) -> Self {
@@ -161,8 +201,18 @@ impl ItemGeometry {
     }
 
     pub fn paint_bucket_mask(&self, mask: &mut tiny_skia::Pixmap, transform: tiny_skia::Transform) {
+        self.paint_mask(mask, transform, false, transform.sx.recip());
+    }
+
+    fn paint_mask(
+        &self,
+        mask: &mut tiny_skia::Pixmap,
+        transform: tiny_skia::Transform,
+        anti_alias: bool,
+        min_width: f32,
+    ) {
         let paint = tiny_skia::Paint {
-            anti_alias: false,
+            anti_alias,
             ..Default::default()
         };
         let mut path = tiny_skia::PathBuilder::new();
@@ -184,7 +234,7 @@ impl ItemGeometry {
                 }
             }
             ShapeHit::Path { runs, width } => {
-                let width = width.max(transform.sx.recip());
+                let width = width.max(min_width);
                 for run in runs {
                     if let Some((&first, remaining)) = run.split_first() {
                         if remaining.is_empty() || remaining.iter().all(|&point| point == first) {
@@ -308,5 +358,37 @@ mod tests {
         let line = ItemGeometry::path(vec![vec![pos2(45.0, 10.0), pos2(45.0, 90.0)]], 2.0);
         assert!(line.touches_segment(pos2(0.0, 50.0), pos2(100.0, 50.0), 9.0));
         assert!(!line.touches_segment(pos2(0.0, -2.0), pos2(100.0, -2.0), 9.0));
+    }
+
+    #[test]
+    fn a_translucent_stroke_keeps_the_same_opacity_where_it_crosses_itself() {
+        let geometry = ItemGeometry::path(
+            vec![
+                vec![pos2(10.0, 25.0), pos2(40.0, 25.0)],
+                vec![pos2(25.0, 10.0), pos2(25.0, 40.0)],
+            ],
+            8.0,
+        );
+        let context = egui::Context::default();
+        let output = context.run(egui::RawInput::default(), |ctx| {
+            let painter = Painter::new(
+                ctx.clone(),
+                egui::LayerId::background(),
+                Rect::from_min_max(pos2(0.0, 0.0), pos2(50.0, 50.0)),
+            );
+            geometry.paint_brush(&painter, Color32::from_white_alpha(96));
+        });
+        let image = output
+            .textures_delta
+            .set
+            .iter()
+            .find_map(|(_, delta)| {
+                let egui::ImageData::Color(image) = &delta.image;
+                (image.size == [40, 40]).then_some(image)
+            })
+            .expect("masque du trait");
+        assert_eq!(image[(20, 20)].a(), 96);
+        assert_eq!(image[(10, 20)].a(), 96);
+        assert_eq!(image[(10, 10)].a(), 0);
     }
 }

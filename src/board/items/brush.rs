@@ -47,7 +47,9 @@ pub(super) fn paint(
         for point in &mut polygon {
             *point += origin;
         }
-        painter.add(Shape::convex_polygon(polygon.clone(), ink, Stroke::NONE));
+        if ink.is_opaque() {
+            painter.add(Shape::convex_polygon(polygon.clone(), ink, Stroke::NONE));
+        }
         polygons.push(polygon);
         fills_view && ink.is_opaque()
     };
@@ -63,7 +65,11 @@ pub(super) fn paint(
             break;
         }
     }
-    ItemGeometry::footprints(polygons)
+    let geometry = ItemGeometry::footprints(polygons);
+    if !ink.is_opaque() {
+        geometry.paint_translucent_brush(painter, ink);
+    }
+    geometry
 }
 
 pub(super) fn paint_projected(painter: &Painter, runs: &[Vec<Pos2>], width: f32, ink: Color32) {
