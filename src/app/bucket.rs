@@ -16,6 +16,11 @@ enum FillError {
     OnEdge,
 }
 
+const EMPTY: u8 = 0;
+const WALL: u8 = 1;
+const FILLED: u8 = 2;
+const UNDER_INK: u8 = 3;
+
 impl NotesGraph {
     pub(super) fn handle_bucket(
         &mut self,
@@ -32,7 +37,8 @@ impl NotesGraph {
         else {
             return;
         };
-        let density = 2.0_f32.min(3072.0 / response.rect.size().max_elem());
+        let density =
+            (4.0 * ui.ctx().pixels_per_point()).min(4096.0 / response.rect.size().max_elem());
         let rings = fill_visible_region(geometry, response.rect, position, density);
         self.bucket_notice = match rings {
             Ok(rings) => {
@@ -83,7 +89,10 @@ fn fill_visible_region(
         (seed.x as usize).min(width - 1),
         (seed.y as usize).min(height - 1),
     ];
-    let filled = flood(&mut cells, width, height, start)?;
+    let mut filled = flood(&mut cells, width, height, start)?;
+    for _ in 0..(density * 0.6).round().clamp(1.0, 3.0) as usize {
+        filled = extend_under_ink(&mut cells, width, height, filled);
+    }
     let mut rings = trace_edges(&cells, width, filled);
     for ring in &mut rings {
         for point in ring {
@@ -100,12 +109,12 @@ fn flood(
     [x, y]: [usize; 2],
 ) -> Result<[usize; 4], FillError> {
     let start = y * width + x;
-    if cells[start] != 0 {
+    if cells[start] != EMPTY {
         return Err(FillError::OnEdge);
     }
     let (mut left, mut top, mut right, mut bottom) = (x, y, x, y);
     let mut pending = VecDeque::from([start]);
-    cells[start] = 2;
+    cells[start] = FILLED;
     while let Some(cell) = pending.pop_front() {
         let (x, y) = (cell % width, cell / width);
         if x == 0 || y == 0 || x + 1 == width || y + 1 == height {
@@ -116,13 +125,53 @@ fn flood(
         right = right.max(x);
         bottom = bottom.max(y);
         for next in [cell - 1, cell + 1, cell - width, cell + width] {
-            if cells[next] == 0 {
-                cells[next] = 2;
+            if cells[next] == EMPTY {
+                cells[next] = FILLED;
                 pending.push_back(next);
             }
         }
     }
     Ok([left, top, right, bottom])
+}
+
+fn extend_under_ink(
+    cells: &mut [u8],
+    width: usize,
+    height: usize,
+    [left, top, right, bottom]: [usize; 4],
+) -> [usize; 4] {
+    let mut grown = [left, top, right, bottom];
+    let rows = top.saturating_sub(1).max(1)..=(bottom + 1).min(height - 2);
+    let columns = left.saturating_sub(1).max(1)..=(right + 1).min(width - 2);
+    let mut added = Vec::new();
+    for y in rows {
+        for x in columns.clone() {
+            let cell = y * width + x;
+            if cells[cell] != WALL {
+                continue;
+            }
+            // Cover the antialiased edge from below, leaving solid ink between the
+            // fill and exterior pixels. Keep the original flood's topology.
+            if [cell - 1, cell + 1, cell - width, cell + width]
+                .into_iter()
+                .any(|neighbor| cells[neighbor] == FILLED)
+                && [cell - width, cell, cell + width]
+                    .into_iter()
+                    .all(|row| cells[row - 1..=row + 1].iter().all(|&state| state != EMPTY))
+            {
+                cells[cell] = UNDER_INK;
+                added.push(cell);
+                grown[0] = grown[0].min(x);
+                grown[1] = grown[1].min(y);
+                grown[2] = grown[2].max(x);
+                grown[3] = grown[3].max(y);
+            }
+        }
+    }
+    for cell in added {
+        cells[cell] = FILLED;
+    }
+    grown
 }
 
 fn trace_edges(
@@ -137,20 +186,20 @@ fn trace_edges(
     for y in top..=bottom {
         for x in left..=right {
             let cell = y * width + x;
-            if cells[cell] != 2 {
+            if cells[cell] != FILLED {
                 continue;
             }
             let corner = (y - top) * columns + x - left;
-            if cells[cell - width] != 2 {
+            if cells[cell - width] != FILLED {
                 edges[corner] |= 1;
             }
-            if cells[cell + 1] != 2 {
+            if cells[cell + 1] != FILLED {
                 edges[corner + 1] |= 2;
             }
-            if cells[cell + width] != 2 {
+            if cells[cell + width] != FILLED {
                 edges[corner + columns + 1] |= 4;
             }
-            if cells[cell - 1] != 2 {
+            if cells[cell - 1] != FILLED {
                 edges[corner + columns] |= 8;
             }
         }
@@ -245,6 +294,55 @@ mod tests {
         document::{Document, history::EditHistory},
     };
     use egui::{Color32, Context, LayerId, Painter, RawInput, Vec2};
+
+    #[test]
+    fn fill_reaches_under_diagonal_ink_without_crossing_the_outer_edge() {
+        let viewport = Rect::from_min_size(Pos2::ZERO, Vec2::splat(100.0));
+        let path = vec![
+            pos2(50.0, 10.0),
+            pos2(90.0, 50.0),
+            pos2(50.0, 90.0),
+            pos2(10.0, 50.0),
+            pos2(50.0, 10.0),
+        ];
+        let ctx = Context::default();
+        let camera = Camera::default();
+        let _ = ctx.run(RawInput::default(), |ctx| {
+            let painter = Painter::new(ctx.clone(), LayerId::background(), viewport);
+            let shape = |points: &[Pos2]| {
+                let mut drawing = Drawing::new(
+                    DrawingPath::Freehand(
+                        points
+                            .iter()
+                            .map(|&point| camera.to_world(point, viewport))
+                            .collect(),
+                    ),
+                    None,
+                );
+                drawing.set_width(camera.zoom.world_length(4.0));
+                drawing.paint(&painter, &camera, viewport, Color32::BLACK)
+            };
+            let rings = fill_visible_region(&[(0, shape(&path))], viewport, viewport.center(), 4.0)
+                .unwrap();
+            let [ring] = rings.as_slice() else {
+                panic!("le losange doit former un seul contour");
+            };
+            let diagonal = ring
+                .iter()
+                .filter_map(|point| {
+                    ((75.0..84.0).contains(&point.x) && point.y < 45.0)
+                        .then_some(point.y - (point.x - 40.0))
+                })
+                .collect::<Vec<_>>();
+            assert!(!diagonal.is_empty());
+            assert!(diagonal.iter().all(|&inset| (0.0..2.7).contains(&inset)));
+
+            assert_eq!(
+                fill_visible_region(&[(0, shape(&path[..4]))], viewport, viewport.center(), 4.0),
+                Err(FillError::Open)
+            );
+        });
+    }
 
     #[test]
     fn bucket_fills_a_closed_stroke_preserves_holes_and_saves_the_result() {
