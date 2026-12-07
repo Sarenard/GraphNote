@@ -5,7 +5,7 @@ use crate::{
     app::theme::Palette,
     board::{
         camera::{Background, Camera},
-        coordinates::{WorldBounds, WorldPoint},
+        coordinates::{Coordinate, WorldBounds, WorldPoint},
         items::{Item, ItemGeometry, ItemPosition},
     },
 };
@@ -48,6 +48,15 @@ impl Board {
 
     pub fn items(&self) -> &[Item] {
         &self.items
+    }
+
+    pub fn items_overlapping(&mut self, area: Rect, camera: &Camera, viewport: Rect) -> Vec<usize> {
+        let bounds = WorldBounds {
+            min: camera.to_world(area.min, viewport),
+            max: camera.to_world(area.max, viewport),
+        };
+        self.visibility
+            .visible(&self.items, &bounds, &Coordinate::ZERO)
     }
 
     pub fn move_items(&mut self, origins: &[(usize, ItemPosition)], delta: &WorldPoint) {

@@ -157,8 +157,17 @@ impl Selection {
         })
     }
 
-    pub fn update(&mut self, ui: &Ui, response: &Response, view: &SelectionView<'_>) {
+    pub fn update(
+        &mut self,
+        ui: &Ui,
+        response: &Response,
+        board: &mut Board,
+        geometry: &[(usize, ItemGeometry)],
+        camera: &Camera,
+    ) {
         let pixels_per_point = ui.pixels_per_point();
+        let viewport = response.rect;
+        let pixel = pixels_per_point.recip();
         ui.input(|input| {
             if !input.focused || input.key_pressed(Key::Escape) {
                 return;
@@ -170,7 +179,35 @@ impl Selection {
                 && let Some(position) = pointer.press_origin().or_else(|| pointer.interact_pos())
                 && response.rect.contains(position)
             {
-                self.begin(position, input.modifiers.shift, view, pixels_per_point);
+                let painted = hit_test(geometry, position);
+                let hit = if painted
+                    .is_some_and(|index| !matches!(board.items()[index], Item::Fill(_)))
+                {
+                    painted
+                } else {
+                    let area = Rect::from_center_size(position, Vec2::splat(6.0 * pixel));
+                    unrendered_items(board, geometry, camera, viewport, area, pixel)
+                        .min_by(|(_, a), (_, b)| {
+                            a.center()
+                                .distance_sq(position)
+                                .total_cmp(&b.center().distance_sq(position))
+                        })
+                        .map(|(index, _)| index)
+                        .or(painted)
+                };
+                let view = SelectionView {
+                    items: board.items(),
+                    geometry,
+                    camera,
+                    viewport,
+                };
+                self.begin(
+                    position,
+                    input.modifiers.shift,
+                    &view,
+                    pixels_per_point,
+                    hit,
+                );
             }
 
             if let Some(Drag::Area { end, .. }) = &mut self.drag
@@ -190,12 +227,16 @@ impl Selection {
                     self.indices.clear();
                 }
                 if start.distance(end) >= DRAG_THRESHOLD {
-                    let area = Rect::from_two_pos(start, end);
+                    let area = Rect::from_two_pos(start, end).intersect(viewport);
                     self.indices.extend(
-                        view.geometry
+                        geometry
                             .iter()
                             .filter(|(_, item)| item.intersects(area))
                             .map(|&(index, _)| index),
+                    );
+                    self.indices.extend(
+                        unrendered_items(board, geometry, camera, viewport, area, pixel)
+                            .map(|(index, _)| index),
                     );
                 }
             }
@@ -212,8 +253,9 @@ impl Selection {
         additive: bool,
         view: &SelectionView<'_>,
         pixels_per_point: f32,
+        hit: Option<usize>,
     ) {
-        if let Some(index) = hit_test(view.geometry, position) {
+        if let Some(index) = hit {
             if additive && self.indices.remove(&index) {
                 return;
             }
@@ -292,6 +334,30 @@ impl Selection {
     }
 }
 
+fn unrendered_items<'a>(
+    board: &'a mut Board,
+    geometry: &'a [(usize, ItemGeometry)],
+    camera: &'a Camera,
+    viewport: Rect,
+    area: Rect,
+    pixel: f32,
+) -> impl DoubleEndedIterator<Item = (usize, Rect)> + 'a {
+    let candidates = board.items_overlapping(area, camera, viewport);
+    let projector = camera.projector(viewport);
+    candidates.into_iter().rev().filter_map(move |index| {
+        if geometry
+            .binary_search_by_key(&index, |(item, _)| *item)
+            .is_ok()
+        {
+            return None;
+        }
+        let world = board.items()[index].visibility_bounds()?;
+        let bounds =
+            Rect::from_min_max(projector.project(&world.min), projector.project(&world.max));
+        (bounds.size().max_elem() <= pixel && bounds.intersects(area)).then_some((index, bounds))
+    })
+}
+
 fn selection_frame(bounds: Rect, padding: f32, pixels_per_point: f32) -> Rect {
     if bounds.is_negative() {
         return Rect::NOTHING;
@@ -329,7 +395,37 @@ mod tests {
             coordinates::WorldPoint,
             items::{Drawing, DrawingPath},
         },
+        document::{Document, history::EditHistory},
     };
+
+    #[test]
+    fn selection_finds_subpixel_strokes_without_painting_them() {
+        let viewport = Rect::from_min_size(Pos2::ZERO, Vec2::splat(100.0));
+        let camera = Camera::default();
+        let mut document = Document::default();
+        let mut edits = EditHistory::default();
+        for x in [0.0, 40.0] {
+            let mut drawing = Drawing::new(
+                DrawingPath::Freehand(vec![WorldPoint::from_units(x, 0.0)]),
+                None,
+            );
+            drawing.set_width(camera.zoom.world_length(0.1));
+            edits.put_item(&mut document, None, Item::Drawing(drawing));
+        }
+        let ctx = Context::default();
+        let _ = ctx.run(RawInput::default(), |ctx| {
+            let painter = Painter::new(ctx.clone(), LayerId::background(), viewport);
+            let board = document.active_mut();
+            let geometry =
+                board.paint_items(&painter, &camera, viewport, Palette::new(false), |_| false);
+            assert!(geometry.is_empty());
+            let area = Rect::from_center_size(viewport.center(), Vec2::splat(10.0));
+            let selected: Vec<_> = unrendered_items(board, &geometry, &camera, viewport, area, 1.0)
+                .map(|(index, _)| index)
+                .collect();
+            assert_eq!(selected, [0]);
+        });
+    }
 
     #[test]
     fn outlines_keep_a_physical_minimum_for_tiny_objects() {

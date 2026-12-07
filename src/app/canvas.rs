@@ -118,15 +118,21 @@ impl NotesGraph {
                 .drawing
                 .paint(&painter, &camera, self.viewport, palette.ink);
         }
+        if selecting {
+            self.selection.update(
+                ui,
+                &response,
+                self.document.active_mut(),
+                &geometry,
+                &camera,
+            );
+        }
         let selection_view = SelectionView {
             items: self.document.active().items(),
             geometry: &geometry,
             camera: &camera,
             viewport: self.viewport,
         };
-        if selecting {
-            self.selection.update(ui, &response, &selection_view);
-        }
         if self.selection.len() != selection_count {
             ui.ctx().request_repaint();
         }
