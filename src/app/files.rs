@@ -60,14 +60,21 @@ impl NotesGraph {
         ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
     }
 
-    pub(super) fn handle_file_action(&mut self, action: FileAction) -> io::Result<()> {
+    pub(super) fn handle_file_action(
+        &mut self,
+        ctx: &egui::Context,
+        action: FileAction,
+    ) -> io::Result<()> {
         let mode = match action {
             FileAction::Save => {
                 self.storage.changed();
                 return self.flush_current();
             }
             FileAction::New => PickerMode::New,
-            FileAction::Open => PickerMode::Open,
+            FileAction::Open => {
+                self.file_picker = Some(FilePicker::open(ctx, self.storage.path()));
+                return Ok(());
+            }
             FileAction::SaveAs => PickerMode::SaveAs,
         };
         self.file_picker = Some(FilePicker::new(mode, self.storage.path()));
@@ -105,6 +112,7 @@ impl NotesGraph {
         path: PathBuf,
         replace: bool,
     ) -> io::Result<()> {
+        mode.check_extension(&path)?;
         if mode == PickerMode::Open && super::is_pdf(&path) {
             return self.import_pdf(ctx, path);
         }

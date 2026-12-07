@@ -59,6 +59,8 @@ Utilisez **Retour** ou Alt + Flèche gauche pour revenir au tableau précédent,
 
 **Fichier** permet de créer un tableau, d’ouvrir un fichier `.notesgraph`, d’enregistrer le tableau actif ou de l’enregistrer sous un autre nom. Les changements sont aussi enregistrés automatiquement dans le fichier actif, qui contient tous ses tableaux et sous-tableaux.
 
+Sous Linux, **Ouvrir…** et **Ctrl+O** utilisent le sélecteur de fichiers du bureau via le portail XDG. Sous KDE Plasma, le dialogue retrouve les emplacements de Dolphin. NotesGraph utilise son sélecteur intégré si le portail est indisponible.
+
 Dans le sélecteur intégré, double-cliquez sur un dossier pour l’ouvrir ou saisissez directement un chemin. Le remplacement d’un fichier existant demande une confirmation.
 
 **Fichier** → **Ouvrir…** accepte aussi les PDF. Importez leurs pages comme images dans le tableau actif, à la verticale, en grille, par sections d’après les signets du document ou en choisissant les pages de chaque ligne. Dans la disposition personnalisée, `4, 1-3` place la page 4 à gauche, suivie des pages 1 à 3. L’import complet s’annule en une fois. Les images restent dans le fichier de tableau après déplacement ou suppression du PDF original.

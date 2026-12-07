@@ -10,6 +10,8 @@ mod files;
 mod image_editor;
 mod link_editor;
 mod native_clipboard;
+#[cfg(target_os = "linux")]
+mod native_file_picker;
 mod navigation;
 mod ocr;
 mod pdf;

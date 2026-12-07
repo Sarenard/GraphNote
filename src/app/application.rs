@@ -144,7 +144,7 @@ impl eframe::App for NotesGraph {
             self.storage.changed();
         }
         let result = if let Some(action) = file_action {
-            self.handle_file_action(action)
+            self.handle_file_action(ctx, action)
         } else if let Some(navigation) = self.navigation.take() {
             self.navigate(ctx, navigation)
         } else {

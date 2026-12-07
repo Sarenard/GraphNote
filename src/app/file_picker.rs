@@ -7,6 +7,9 @@ use egui::{Button, Context, Id, Modal, ScrollArea, TextEdit};
 
 use crate::document::storage::EXTENSION;
 
+#[cfg(target_os = "linux")]
+use super::native_file_picker::NativeOpen;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum PickerMode {
     New,
@@ -16,7 +19,7 @@ pub enum PickerMode {
 }
 
 impl PickerMode {
-    fn title(self) -> &'static str {
+    pub(super) fn title(self) -> &'static str {
         match self {
             Self::New => "Nouveau tableau",
             Self::Open => "Ouvrir un tableau ou importer un PDF",
@@ -41,6 +44,18 @@ impl PickerMode {
     fn accepts(self, path: &Path) -> bool {
         matches_extension(path) || (self == Self::Open && super::is_pdf(path))
     }
+
+    pub(super) fn check_extension(self, path: &Path) -> io::Result<()> {
+        if self.accepts(path) {
+            Ok(())
+        } else {
+            Err(io::Error::other(if self == Self::Open {
+                "Utilisez l’extension .notesgraph ou .pdf."
+            } else {
+                "Utilisez l’extension .notesgraph."
+            }))
+        }
+    }
 }
 
 struct Entry {
@@ -62,20 +77,38 @@ pub struct FilePicker {
     name: String,
     error: Option<String>,
     replace: Option<PathBuf>,
+    #[cfg(target_os = "linux")]
+    native: Option<NativeOpen>,
 }
 
 impl FilePicker {
+    pub fn open(_ctx: &Context, path: &Path) -> Self {
+        #[cfg(target_os = "linux")]
+        {
+            let directory = containing_directory(path);
+            if let Ok(native) = NativeOpen::start(_ctx, directory) {
+                let mut picker = Self::empty(PickerMode::Open);
+                picker.directory = directory.to_path_buf();
+                picker.native = Some(native);
+                return picker;
+            }
+        }
+        Self::new(PickerMode::Open, path)
+    }
+
     pub fn new(mode: PickerMode, path: &Path) -> Self {
-        let directory = path
-            .parent()
-            .unwrap_or_else(|| Path::new("."))
-            .to_path_buf();
+        let mut picker = Self::empty(mode);
+        picker.open_directory(containing_directory(path).to_path_buf());
+        picker
+    }
+
+    fn empty(mode: PickerMode) -> Self {
         let name = match mode {
             PickerMode::New => format!("Nouveau tableau.{EXTENSION}"),
             PickerMode::SaveAs => format!("Copie.{EXTENSION}"),
             _ => String::new(),
         };
-        let mut picker = Self {
+        Self {
             mode,
             directory: PathBuf::new(),
             entries: Vec::new(),
@@ -83,9 +116,9 @@ impl FilePicker {
             name,
             error: None,
             replace: None,
-        };
-        picker.open_directory(directory);
-        picker
+            #[cfg(target_os = "linux")]
+            native: None,
+        }
     }
 
     fn open_directory(&mut self, directory: PathBuf) {
@@ -139,13 +172,7 @@ impl FilePicker {
         if self.mode.creates_file() && path.extension().is_none() {
             path.set_extension(EXTENSION);
         }
-        if !self.mode.accepts(&path) {
-            return Err(io::Error::other(if self.mode == PickerMode::Open {
-                "Utilisez l’extension .notesgraph ou .pdf."
-            } else {
-                "Utilisez l’extension .notesgraph."
-            }));
-        }
+        self.mode.check_extension(&path)?;
         if self.mode.creates_file() {
             if path.try_exists()? {
                 if self.mode == PickerMode::New {
@@ -166,6 +193,15 @@ impl FilePicker {
     }
 
     pub fn show(&mut self, ctx: &Context) -> Pick {
+        #[cfg(target_os = "linux")]
+        if let Some(native) = &self.native {
+            if let Some(pick) = native.poll() {
+                return pick;
+            }
+            self.native = None;
+            self.open_directory(self.directory.clone());
+        }
+
         let dialog = Modal::new(Id::new("notesgraph-file-picker")).show(ctx, |ui| {
             ui.set_width(490.0);
             if let Some(path) = self.replace.clone() {
@@ -291,4 +327,10 @@ fn matches_extension(path: &Path) -> bool {
     path.extension()
         .and_then(|extension| extension.to_str())
         .is_some_and(|extension| extension.eq_ignore_ascii_case(EXTENSION))
+}
+
+fn containing_directory(path: &Path) -> &Path {
+    path.parent()
+        .filter(|directory| !directory.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."))
 }
