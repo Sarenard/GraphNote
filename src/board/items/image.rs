@@ -11,7 +11,7 @@ use num_traits::ToPrimitive;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
 
 use super::{
-    ItemGeometry,
+    ItemGeometry, SvgPage,
     image_previews::{self, Decode, PREVIEW_SIDE, Preview},
 };
 use crate::board::{
@@ -326,6 +326,8 @@ pub struct ImageBlock {
     pub size: Vec2,
     pub rotation: f32,
     raster: RasterImage,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    svg: Option<SvgPage>,
 }
 
 impl ImageBlock {
@@ -336,7 +338,13 @@ impl ImageBlock {
             size,
             rotation: 0.0,
             raster,
+            svg: None,
         }
+    }
+
+    pub fn with_svg(mut self, svg: SvgPage) -> Self {
+        self.svg = Some(svg);
+        self
     }
 
     pub fn raster(&self) -> &RasterImage {
@@ -384,6 +392,12 @@ impl ImageBlock {
             self.scale,
             f64::from(self.size.max_elem()) * f64::from(painter.pixels_per_point()),
         );
+        if physical_side > f64::from(self.raster.pixel_size().max_elem())
+            && let Some(svg) = &self.svg
+            && svg.paint(self, painter, camera, viewport, bounds)
+        {
+            return ItemGeometry::footprints(vec![hit]);
+        }
         let preview = self.raster.preview(painter, physical_side);
         if let Ok(Some(texture)) = preview {
             let mut mesh = Mesh::with_texture(texture.id());

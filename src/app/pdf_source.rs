@@ -12,7 +12,7 @@ use std::{
     time::Duration,
 };
 
-use crate::board::items::RasterImage;
+use crate::board::items::{RasterImage, SvgPage};
 
 pub(super) struct PdfInfo {
     pub pages: usize,
@@ -110,16 +110,58 @@ fn read_outline(xml: &str, pages: usize) -> BTreeMap<usize, String> {
     sections
 }
 
+pub(super) struct PdfPage {
+    pub svg: SvgPage,
+    pub preview: RasterImage,
+}
+
 pub(super) fn render(
     path: &Path,
     pages: usize,
     progress: &RenderProgress,
-) -> io::Result<Vec<RasterImage>> {
+) -> io::Result<Vec<PdfPage>> {
     let cores = thread::available_parallelism().map_or(1, |cores| cores.get());
     let workers = cores.min(4).min(pages.div_ceil(4)).max(1);
-    let images = render_parallel(path, pages, workers, 1800, progress)?;
-    RasterImage::preload(&images);
-    Ok(images)
+    let output = tempfile::tempdir()?;
+    let directory = output.path();
+    let mut rendered = thread::scope(|scope| {
+        let workers = (1..=workers)
+            .map(|start| {
+                thread::Builder::new().spawn_scoped(scope, move || {
+                    (start..=pages)
+                        .step_by(workers)
+                        .map(|page| {
+                            let output = directory.join(format!("page-{page}.svg"));
+                            let mut command = Command::new("pdftocairo");
+                            command
+                                .args(["-svg", "-origpagesizes", "-f"])
+                                .arg(page.to_string())
+                                .arg("-l")
+                                .arg(page.to_string())
+                                .arg(path)
+                                .arg(&output);
+                            run_cancellable(&mut command, progress)?;
+                            let (svg, preview) = SvgPage::from_pdf(fs::read_to_string(output)?)?;
+                            progress.rendered.fetch_add(1, Ordering::Relaxed);
+                            Ok((page, PdfPage { svg, preview }))
+                        })
+                        .collect::<io::Result<Vec<_>>>()
+                })
+            })
+            .collect::<io::Result<Vec<_>>>()?;
+        let mut rendered = Vec::with_capacity(pages);
+        for worker in workers {
+            rendered.extend(
+                worker
+                    .join()
+                    .map_err(|_| io::Error::other("Rendu du PDF interrompu."))??,
+            );
+        }
+        Ok::<_, io::Error>(rendered)
+    })?;
+    rendered.sort_unstable_by_key(|(page, _)| *page);
+    RasterImage::preload(rendered.iter().map(|(_, page)| &page.preview));
+    Ok(rendered.into_iter().map(|(_, page)| page).collect())
 }
 
 pub(super) fn thumbnails(
@@ -127,69 +169,21 @@ pub(super) fn thumbnails(
     pages: usize,
     progress: &RenderProgress,
 ) -> io::Result<Vec<RasterImage>> {
-    render_parallel(path, pages, 1, 150, progress)
-}
-
-fn render_parallel(
-    path: &Path,
-    pages: usize,
-    workers: usize,
-    side: u32,
-    progress: &RenderProgress,
-) -> io::Result<Vec<RasterImage>> {
-    let chunk = pages.div_ceil(workers);
-    if workers == 1 {
-        return render_range(path, 1, pages, pages, side, progress);
-    }
-    thread::scope(|scope| {
-        let workers = (1..=pages)
-            .step_by(chunk)
-            .map(|first| {
-                let last = first.saturating_add(chunk - 1).min(pages);
-                thread::Builder::new().spawn_scoped(scope, move || {
-                    render_range(path, first, last, pages, side, progress)
-                })
-            })
-            .collect::<io::Result<Vec<_>>>()?;
-
-        let mut images = Vec::with_capacity(pages);
-        for worker in workers {
-            let range = worker
-                .join()
-                .map_err(|_| io::Error::other("Rendu du PDF interrompu."))??;
-            images.extend(range);
-        }
-        Ok(images)
-    })
-}
-
-fn render_range(
-    path: &Path,
-    first: usize,
-    last: usize,
-    pages: usize,
-    side: u32,
-    progress: &RenderProgress,
-) -> io::Result<Vec<RasterImage>> {
     let output = tempfile::tempdir()?;
-    let mut command = Command::new("pdftoppm");
-    command
-        .args(["-png", "-cropbox", "-progress", "-scale-to"])
-        .arg(side.to_string())
-        .arg("-f")
-        .arg(first.to_string());
-    if last < pages {
-        command.arg("-l").arg(last.to_string());
-    }
-    command.arg(path).arg(output.path().join("page"));
-    render_pages(&mut command, first, last, progress)?;
+    run_cancellable(
+        Command::new("pdftoppm")
+            .args(["-png", "-cropbox", "-scale-to", "150"])
+            .arg(path)
+            .arg(output.path().join("page")),
+        progress,
+    )?;
 
     let mut files = fs::read_dir(output.path())?
         .map(|entry| entry.map(|entry| entry.path()))
         .collect::<io::Result<Vec<_>>>()?;
-    // Each range has its own output directory and Poppler pads its page numbers.
+    // Poppler pads page numbers so sorting also preserves their numeric order.
     files.sort_unstable();
-    if files.len() != last - first + 1 {
+    if files.len() != pages {
         return Err(io::Error::other(
             "Le PDF a changé ou certaines pages sont illisibles.",
         ));
@@ -203,20 +197,16 @@ fn render_range(
         .collect()
 }
 
-fn render_pages(
-    command: &mut Command,
-    first: usize,
-    last: usize,
-    progress: &RenderProgress,
-) -> io::Result<()> {
+fn run_cancellable(command: &mut Command, progress: &RenderProgress) -> io::Result<()> {
     progress.check()?;
+    let program = command.get_program().to_string_lossy().into_owned();
     let mut child = command
         .env("LC_ALL", "C")
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|error| launch_error("pdftoppm", error))?;
-    let stderr = child.stderr.take().expect("sortie d’erreur de pdftoppm");
+        .map_err(|error| launch_error(&program, error))?;
+    let stderr = child.stderr.take().expect("sortie d’erreur de Poppler");
     thread::scope(|scope| {
         let (send, receive) = mpsc::channel();
         let reader = thread::Builder::new().spawn_scoped(scope, move || {
@@ -231,7 +221,6 @@ fn render_pages(
             let _ = child.wait();
             return Err(error);
         }
-        let mut next = first;
         let mut diagnostic = None;
         let reading = loop {
             if let Err(error) = progress.check() {
@@ -239,17 +228,7 @@ fn render_pages(
             }
             match receive.recv_timeout(Duration::from_millis(32)) {
                 Ok(Ok(line)) => {
-                    let mut fields = line.splitn(3, ' ');
-                    let page = fields.next().and_then(|field| field.parse::<usize>().ok());
-                    let total = fields.next().and_then(|field| field.parse::<usize>().ok());
-                    if page == Some(next)
-                        && next <= last
-                        && total.is_some()
-                        && fields.next().is_some()
-                    {
-                        progress.rendered.fetch_add(1, Ordering::Relaxed);
-                        next += 1;
-                    } else if diagnostic.is_none() {
+                    if diagnostic.is_none() {
                         diagnostic = Some(line);
                     }
                 }
@@ -266,7 +245,7 @@ fn render_pages(
         let status = status?;
         if !status.success() {
             return Err(io::Error::other(format!(
-                "pdftoppm : {}",
+                "{program} : {}",
                 diagnostic.unwrap_or_else(|| status.to_string())
             )));
         }
@@ -317,7 +296,7 @@ mod tests {
 
     #[test]
     fn inspects_and_renders_a_real_two_page_pdf_when_poppler_is_available() {
-        if Command::new("pdftoppm").arg("-v").output().is_err()
+        if Command::new("pdftocairo").arg("-v").output().is_err()
             || Command::new("pdfinfo").arg("-v").output().is_err()
             || Command::new("pdftohtml").arg("-v").output().is_err()
         {
@@ -325,23 +304,28 @@ mod tests {
         }
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("Document avec espaces.PDF");
+        let text = "BT /F1 24 Tf 30 55 Td (NotesGraph) Tj ET\n";
+        let stream = format!("<< /Length {} >>\nstream\n{text}endstream", text.len());
         let objects = [
             "<< /Type /Catalog /Pages 2 0 R /Outlines 5 0 R >>",
             "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
-            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 500] >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 500] /Contents 8 0 R /Resources << /Font << /F1 7 0 R >> >> >>",
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 500 300] >>",
             "<< /Type /Outlines /First 6 0 R /Last 6 0 R /Count 1 >>",
             "<< /Title (Second) /Parent 5 0 R /Dest [4 0 R /Fit] >>",
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+            &stream,
         ];
+        let object_count = objects.len() + 1;
         let mut pdf = String::from("%PDF-1.4\n");
-        let mut xref = format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1);
+        let mut xref = format!("xref\n0 {object_count}\n0000000000 65535 f \n");
         for (index, object) in objects.iter().enumerate() {
             xref.push_str(&format!("{:010} 00000 n \n", pdf.len()));
             pdf.push_str(&format!("{} 0 obj\n{object}\nendobj\n", index + 1));
         }
         let start = pdf.len();
         pdf.push_str(&format!(
-            "{xref}trailer\n<< /Size 7 /Root 1 0 R >>\nstartxref\n{start}\n%%EOF\n"
+            "{xref}trailer\n<< /Size {object_count} /Root 1 0 R >>\nstartxref\n{start}\n%%EOF\n"
         ));
         fs::write(&path, pdf).unwrap();
 
@@ -349,10 +333,12 @@ mod tests {
         assert_eq!(info.pages, 2);
         assert_eq!(info.outline.get(&2).map(String::as_str), Some("Second"));
         let progress = RenderProgress::default();
-        let images = render_parallel(&path, info.pages, 2, 1800, &progress).unwrap();
+        let images = render(&path, info.pages, &progress).unwrap();
         assert_eq!(progress.completed(), 2);
-        assert!(images[0].pixel_size().y > images[0].pixel_size().x);
-        assert!(images[1].pixel_size().x > images[1].pixel_size().y);
+        assert!(images[0].preview.pixel_size().y > images[0].preview.pixel_size().x);
+        assert!(images[1].preview.pixel_size().x > images[1].preview.pixel_size().y);
+        let source = serde_json::to_value(&images[0].svg).unwrap();
+        assert!(source.as_str().unwrap().contains("<path"));
 
         progress.cancel();
         let cancelled = render(&path, info.pages, &progress).err().unwrap();

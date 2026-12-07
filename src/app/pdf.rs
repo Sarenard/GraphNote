@@ -11,13 +11,11 @@ use std::{
 
 use egui::{self, Context, Id, Modal, vec2};
 
-use crate::board::items::RasterImage;
-
 use super::{
     NotesGraph,
     pdf_custom::CustomLayout,
     pdf_layout::{self, PageRow},
-    pdf_source::{self, PdfInfo, RenderProgress},
+    pdf_source::{self, PdfInfo, PdfPage, RenderProgress},
 };
 
 pub(super) enum PdfImport {
@@ -29,7 +27,7 @@ pub(super) enum PdfImport {
 pub(super) struct RenderJob {
     pages: usize,
     progress: Arc<RenderProgress>,
-    worker: Receiver<io::Result<Vec<RasterImage>>>,
+    worker: Receiver<io::Result<Vec<PdfPage>>>,
 }
 
 impl Drop for RenderJob {
@@ -116,7 +114,7 @@ impl NotesGraph {
         }
     }
 
-    fn insert_pdf(&mut self, rows: Vec<PageRow>, pages: Vec<RasterImage>) {
+    fn insert_pdf(&mut self, rows: Vec<PageRow>, pages: Vec<PdfPage>) {
         let board = self.document.active_mut();
         let zoom = board.camera.zoom;
         let corner = vec2(30.0, 30.0) - self.viewport.size() * 0.5;

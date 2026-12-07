@@ -5,8 +5,10 @@ use egui::{Vec2, vec2};
 use crate::board::{
     camera::Zoom,
     coordinates::WorldPoint,
-    items::{ImageBlock, Item, NoteKind, RasterImage, TextNote},
+    items::{ImageBlock, Item, NoteKind, TextNote},
 };
+
+use super::pdf_source::PdfPage;
 
 const COLUMN_GAP: f32 = 24.0;
 const ROW_GAP: f32 = 36.0;
@@ -54,7 +56,7 @@ fn rows(range: std::ops::RangeInclusive<usize>, columns: usize) -> Vec<PageRow> 
 
 pub(super) fn place(
     rows: Vec<PageRow>,
-    pages: Vec<RasterImage>,
+    pages: Vec<PdfPage>,
     origin: &WorldPoint,
     zoom: Zoom,
 ) -> Vec<Item> {
@@ -77,15 +79,14 @@ pub(super) fn place(
         let mut x = 0.0;
         let mut height = 0.0_f32;
         for page in row.pages {
-            let raster = &pages[page - 1];
-            let size = raster.pixel_size() * (PAGE_LONG_SIDE / raster.pixel_size().max_elem());
+            let page = &pages[page - 1];
+            let pixels = page.svg.size().unwrap_or_else(|| page.preview.pixel_size());
+            let size = pixels * (PAGE_LONG_SIDE / pixels.max_elem());
             let center = at(vec2(x, y) + size * 0.5);
-            items.push(Item::Image(ImageBlock::new(
-                center,
-                zoom,
-                size,
-                raster.clone(),
-            )));
+            items.push(Item::Image(
+                ImageBlock::new(center, zoom, size, page.preview.clone())
+                    .with_svg(page.svg.clone()),
+            ));
             x += size.x + COLUMN_GAP;
             height = height.max(size.y);
         }

@@ -4,6 +4,12 @@ OPTIMISE OPTIMISE OPTIMISE. Laisse ce truc dans les TODO, mais ne le run qu'une 
 
 # Fait
 
+Quand on importe un PDF, le texte (pas les images) je veux qu'il soit rendu en svg pour pouvoir bien zoomer dedans à l'infini. La page entière est conservée en SVG, avec ses images intégrées.
+
+Quand je choisis "option custom" pour la répartition des pages d'un PDF, fais en sorte que je puisse faire ça graphiquement avec une preview et tout.
+
+La sélection semble mal marcher quand y a des objets si petit qu'ils sont pas rendus dans la zone : utilise une strucre genre quad tree ou jsp pour mieux keep track de quoi est où.
+
 Quand on importe un PDF, rajoute une barre de chargement.
 
 Fais en sorte que quand je clique sur "ouvrir" ça ouvre le truc par défaut qui permet d'explorer des fichiers (ici dolphin)
