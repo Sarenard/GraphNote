@@ -17,6 +17,7 @@ Les fichiers `mod.rs` déclarent les modules et leurs réexports. `src/main.rs` 
 | `files.rs`, `file_picker.rs`, `desktop.rs` | Ouverture et sauvegarde des fichiers, sélecteur intégré et association du lanceur Linux. |
 | `native_file_picker.rs` | Dialogue d’ouverture du bureau Linux via le portail XDG. |
 | `pdf.rs`, `pdf_source.rs`, `pdf_layout.rs` | Dialogue d’import, lecture et rendu des pages avec Poppler, disposition des images sur le tableau. |
+| `pdf_custom.rs` | Disposition personnalisée des PDF par glisser-déposer avec miniatures. |
 
 ## Coordonnées et rendu
 

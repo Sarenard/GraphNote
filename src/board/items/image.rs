@@ -139,6 +139,22 @@ impl RasterImage {
         Vec2::new(self.pixels[0] as f32, self.pixels[1] as f32)
     }
 
+    pub fn paint_thumbnail(&self, painter: &Painter, area: Rect) {
+        let size = self.pixel_size();
+        let size = size * (area.size() / size).min_elem();
+        let side = size.max_elem() * painter.pixels_per_point();
+        if area.intersects(painter.clip_rect())
+            && let Ok(Some(texture)) = self.preview(painter, f64::from(side))
+        {
+            painter.image(
+                texture.id(),
+                Rect::from_center_size(area.center(), size),
+                Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)),
+                Color32::WHITE,
+            );
+        }
+    }
+
     pub fn preload<'a>(images: impl IntoIterator<Item = &'a Self>) {
         // TODO: for documents with many images, preload around the viewport and
         // bound the RAM cache. For now one small preview per image keeps pan smooth.

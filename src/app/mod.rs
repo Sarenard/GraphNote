@@ -15,6 +15,7 @@ mod native_file_picker;
 mod navigation;
 mod ocr;
 mod pdf;
+mod pdf_custom;
 mod pdf_layout;
 mod pdf_source;
 mod selection;

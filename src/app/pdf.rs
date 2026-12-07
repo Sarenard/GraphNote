@@ -9,12 +9,13 @@ use std::{
     time::Duration,
 };
 
-use egui::{self, Context, Id, Modal, ScrollArea, TextEdit, Vec2, vec2};
+use egui::{self, Context, Id, Modal, vec2};
 
 use crate::board::items::RasterImage;
 
 use super::{
     NotesGraph,
+    pdf_custom::CustomLayout,
     pdf_layout::{self, PageRow},
     pdf_source::{self, PdfInfo, RenderProgress},
 };
@@ -50,8 +51,7 @@ pub(super) struct ImportOptions {
     info: PdfInfo,
     layout: Layout,
     columns: usize,
-    custom: Vec<String>,
-    error: Option<String>,
+    custom: CustomLayout,
 }
 
 impl PdfImport {
@@ -151,9 +151,8 @@ impl ImportOptions {
             path,
             layout: Layout::Vertical,
             columns: 4,
-            custom: pdf_layout::custom_fields(info.pages, 4),
+            custom: CustomLayout::new(info.pages),
             info,
-            error: None,
         }
     }
 
@@ -174,9 +173,7 @@ impl ImportOptions {
                     (Layout::Outline, "Sommaire"),
                     (Layout::Custom, "Personnalisé"),
                 ] {
-                    if ui.selectable_value(&mut self.layout, choice, label).changed() {
-                        self.error = None;
-                    }
+                    ui.selectable_value(&mut self.layout, choice, label);
                 }
             });
             match self.layout {
@@ -193,10 +190,7 @@ impl ImportOptions {
                         ui.label(format!("{} sections détectées. Chaque section commence sur une nouvelle ligne.", self.info.outline.len()));
                     }
                 }
-                Layout::Custom => self.show_custom(ui),
-            }
-            if let Some(error) = &self.error {
-                ui.colored_label(ui.visuals().error_fg_color, error);
+                Layout::Custom => self.custom.show(ui, &self.path, self.info.pages, self.columns),
             }
             ui.add_space(8.0);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -207,13 +201,7 @@ impl ImportOptions {
                         Layout::Grid => pdf_layout::grid(pages, self.columns),
                         Layout::Outline if self.info.outline.is_empty() => pdf_layout::grid(pages, 1),
                         Layout::Outline => pdf_layout::by_outline(pages, &self.info.outline),
-                        Layout::Custom => match pdf_layout::custom(pages, &self.custom) {
-                            Ok(rows) => rows,
-                            Err(error) => {
-                                self.error = Some(error);
-                                return Choice::Pending;
-                            }
-                        },
+                        Layout::Custom => self.custom.rows(),
                     };
                     Choice::Import(rows)
                 } else if ui.button("Annuler").clicked() {
@@ -227,56 +215,6 @@ impl ImportOptions {
             Choice::Cancel
         } else {
             modal.inner
-        }
-    }
-
-    fn show_custom(&mut self, ui: &mut egui::Ui) {
-        ui.label("Saisissez les pages de gauche à droite. Exemple : 4, 1-3.");
-        ui.horizontal(|ui| {
-            if ui.button("Ajouter une ligne").clicked() {
-                self.custom.push(String::new());
-            }
-            if ui.button("Répartir en grille").clicked() {
-                self.custom = pdf_layout::custom_fields(self.info.pages, self.columns);
-                self.error = None;
-            }
-        });
-        let mut remove = None;
-        let row_height = ui.spacing().interact_size.y;
-        ScrollArea::vertical().max_height(205.0).show_rows(
-            ui,
-            row_height,
-            self.custom.len(),
-            |ui, range| {
-                for index in range {
-                    ui.push_id(index, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().interact_size.y = row_height;
-                            ui.add_sized(
-                                Vec2::new(72.0, row_height),
-                                egui::Label::new(format!("Ligne {}", index + 1)),
-                            );
-                            if ui
-                                .add(
-                                    TextEdit::singleline(&mut self.custom[index])
-                                        .desired_width(300.0)
-                                        .hint_text("Numéros de pages"),
-                                )
-                                .changed()
-                            {
-                                self.error = None;
-                            }
-                            if ui.button("×").on_hover_text("Retirer la ligne").clicked() {
-                                remove = Some(index);
-                            }
-                        });
-                    });
-                }
-            },
-        );
-        if let Some(index) = remove {
-            self.custom.remove(index);
-            self.error = None;
         }
     }
 }
@@ -302,7 +240,7 @@ fn progress(ctx: &Context, message: &str, pages: Option<(usize, usize)>) -> bool
     !modal.inner && !modal.should_close()
 }
 
-fn work<T: Send + 'static>(
+pub(super) fn work<T: Send + 'static>(
     ctx: &Context,
     action: impl FnOnce() -> io::Result<T> + Send + 'static,
 ) -> io::Result<Receiver<io::Result<T>>> {

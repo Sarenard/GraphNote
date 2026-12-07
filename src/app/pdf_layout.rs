@@ -15,7 +15,7 @@ const PAGE_LONG_SIDE: f32 = 600.0;
 #[derive(Debug)]
 pub(super) struct PageRow {
     pub title: Option<String>,
-    pages: Vec<usize>,
+    pub pages: Vec<usize>,
 }
 
 pub(super) fn grid(pages: usize, columns: usize) -> Vec<PageRow> {
@@ -48,70 +48,6 @@ fn rows(range: std::ops::RangeInclusive<usize>, columns: usize) -> Vec<PageRow> 
         .map(|first| PageRow {
             title: None,
             pages: (first..=first.saturating_add(columns - 1).min(last)).collect(),
-        })
-        .collect()
-}
-
-pub(super) fn custom(pages: usize, inputs: &[String]) -> Result<Vec<PageRow>, String> {
-    let mut seen = vec![false; pages];
-    let mut rows = Vec::new();
-    for input in inputs {
-        let mut row = Vec::new();
-        for part in input.split(|ch: char| ch == ',' || ch == ';' || ch.is_whitespace()) {
-            if part.is_empty() {
-                continue;
-            }
-            let parse = |value: &str| {
-                value
-                    .parse::<usize>()
-                    .ok()
-                    .filter(|page| (1..=pages).contains(page))
-                    .ok_or_else(|| {
-                        format!("Page « {value} » invalide. Utilisez des numéros de 1 à {pages}.")
-                    })
-            };
-            let (first, last) = match part.split_once(['-', '–']) {
-                Some((first, last)) => (parse(first)?, parse(last)?),
-                None => {
-                    let page = parse(part)?;
-                    (page, page)
-                }
-            };
-            for offset in 0..=first.abs_diff(last) {
-                let page = if first <= last {
-                    first + offset
-                } else {
-                    first - offset
-                };
-                if std::mem::replace(&mut seen[page - 1], true) {
-                    return Err(format!("La page {page} apparaît plusieurs fois."));
-                }
-                row.push(page);
-            }
-        }
-        if !row.is_empty() {
-            rows.push(PageRow {
-                title: None,
-                pages: row,
-            });
-        }
-    }
-    if let Some(missing) = seen.iter().position(|&present| !present) {
-        return Err(format!(
-            "La page {} manque dans la disposition.",
-            missing + 1
-        ));
-    }
-    Ok(rows)
-}
-
-pub(super) fn custom_fields(pages: usize, columns: usize) -> Vec<String> {
-    grid(pages, columns)
-        .into_iter()
-        .map(|row| match row.pages.as_slice() {
-            [page] => page.to_string(),
-            [first, .., last] => format!("{first}-{last}"),
-            [] => unreachable!("une ligne contient au moins une page"),
         })
         .collect()
 }
@@ -161,19 +97,6 @@ pub(super) fn place(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn custom_layout_checks_missing_and_duplicate_pages_and_allows_reordering() {
-        let rows = custom(5, &["5, 2-1".into(), "3 4".into()]).unwrap();
-        assert_eq!(rows[0].pages, [5, 2, 1]);
-        assert_eq!(rows[1].pages, [3, 4]);
-        assert!(custom(5, &["1-4".into()]).unwrap_err().contains("5 manque"));
-        assert!(
-            custom(5, &["1-5, 3".into()])
-                .unwrap_err()
-                .contains("3 apparaît")
-        );
-    }
 
     #[test]
     fn outline_layout_starts_a_row_at_each_destination_and_keeps_unmarked_pages() {

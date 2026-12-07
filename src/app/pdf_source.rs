@@ -117,20 +117,29 @@ pub(super) fn render(
 ) -> io::Result<Vec<RasterImage>> {
     let cores = thread::available_parallelism().map_or(1, |cores| cores.get());
     let workers = cores.min(4).min(pages.div_ceil(4)).max(1);
-    let images = render_parallel(path, pages, workers, progress)?;
+    let images = render_parallel(path, pages, workers, 1800, progress)?;
     RasterImage::preload(&images);
     Ok(images)
+}
+
+pub(super) fn thumbnails(
+    path: &Path,
+    pages: usize,
+    progress: &RenderProgress,
+) -> io::Result<Vec<RasterImage>> {
+    render_parallel(path, pages, 1, 150, progress)
 }
 
 fn render_parallel(
     path: &Path,
     pages: usize,
     workers: usize,
+    side: u32,
     progress: &RenderProgress,
 ) -> io::Result<Vec<RasterImage>> {
     let chunk = pages.div_ceil(workers);
     if workers == 1 {
-        return render_range(path, 1, pages, pages, progress);
+        return render_range(path, 1, pages, pages, side, progress);
     }
     thread::scope(|scope| {
         let workers = (1..=pages)
@@ -138,7 +147,7 @@ fn render_parallel(
             .map(|first| {
                 let last = first.saturating_add(chunk - 1).min(pages);
                 thread::Builder::new().spawn_scoped(scope, move || {
-                    render_range(path, first, last, pages, progress)
+                    render_range(path, first, last, pages, side, progress)
                 })
             })
             .collect::<io::Result<Vec<_>>>()?;
@@ -159,12 +168,15 @@ fn render_range(
     first: usize,
     last: usize,
     pages: usize,
+    side: u32,
     progress: &RenderProgress,
 ) -> io::Result<Vec<RasterImage>> {
     let output = tempfile::tempdir()?;
     let mut command = Command::new("pdftoppm");
     command
-        .args(["-png", "-cropbox", "-scale-to", "1800", "-progress", "-f"])
+        .args(["-png", "-cropbox", "-progress", "-scale-to"])
+        .arg(side.to_string())
+        .arg("-f")
         .arg(first.to_string());
     if last < pages {
         command.arg("-l").arg(last.to_string());
@@ -337,7 +349,7 @@ mod tests {
         assert_eq!(info.pages, 2);
         assert_eq!(info.outline.get(&2).map(String::as_str), Some("Second"));
         let progress = RenderProgress::default();
-        let images = render_parallel(&path, info.pages, 2, &progress).unwrap();
+        let images = render_parallel(&path, info.pages, 2, 1800, &progress).unwrap();
         assert_eq!(progress.completed(), 2);
         assert!(images[0].pixel_size().y > images[0].pixel_size().x);
         assert!(images[1].pixel_size().x > images[1].pixel_size().y);
