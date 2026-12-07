@@ -43,6 +43,8 @@ L’OCR utilise Tesseract installé sur la machine. Il privilégie les modèles 
 
 Le zoom conserve le point sous le pointeur et les coordonnées restent précises aux fortes magnifications. Vous pouvez dessiner, écrire et créer des repères à ces échelles. Les notes et liens gardent leur échelle de création. Le garde-fou numérique est fixé à un million de doublements dans chaque sens.
 
+Le texte et les formules restent définis par leurs contours. Au zoom, NotesGraph redessine ces contours à la résolution de l’écran. Au dézoom, il conserve la couverture des traits fins jusqu’à l’échelle du pixel.
+
 ## Relier des tableaux
 
 1. Choisissez **Lien** et cliquez à l’emplacement du bloc.

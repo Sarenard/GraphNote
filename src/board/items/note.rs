@@ -2,9 +2,10 @@ use egui::{self, Color32, FontId, Painter, Rect, Stroke, StrokeKind, Vec2};
 
 use crate::app::theme::Palette;
 use crate::board::{
-    camera::{Camera, Zoom, paint_galley},
+    camera::{Camera, Zoom},
     coordinates::{WorldBounds, WorldPoint},
     formula::LatexNote,
+    vector::{Placement, VectorArt, with_fonts},
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
@@ -114,7 +115,13 @@ pub struct TextNote {
     #[serde(default, skip_serializing_if = "Zoom::is_default")]
     pub scale: Zoom,
     #[serde(skip)]
-    formula: Option<(Color32, Result<LatexNote, String>)>,
+    preview: Option<NotePreview>,
+}
+
+struct NotePreview {
+    ink: Color32,
+    size: Vec2,
+    art: VectorArt,
 }
 
 impl PartialEq for TextNote {
@@ -135,29 +142,41 @@ impl TextNote {
             kind,
             style: NoteStyle::default(),
             scale: Zoom::default(),
-            formula: None,
+            preview: None,
         }
     }
 
     pub(super) fn clear_preview(&mut self) {
-        self.formula = None;
+        self.preview = None;
     }
 
     pub(super) fn visibility_bounds(&self) -> WorldBounds {
         let font = f64::from(self.style.font_size);
-        let wrap = self.wrap_width();
-        let length = self.source.len() as f64;
-        // A byte can occupy at most a row. Leave room for glyph overhang and fallback fonts.
-        let (mut width, mut height) = (wrap + 4.0 * font, 4.0 * font * (length + 1.0));
-        if self.kind == NoteKind::Latex {
-            let delimiters = self.source.bytes().filter(|&ch| ch == b'$').count();
-            let formula_side = 4098.0 * font / 17.0;
-            // Text within LaTeX can also contain an unbroken run.
-            let formulas = formula_side * (1 + delimiters / 2) as f64;
-            width = width.max(4.0 * font * length) + formulas;
-            height += formulas;
-        }
-        self.bounds_from_size(self.card_size([width, height]))
+        let size = if let Some(preview) = &self.preview {
+            self.content_size(preview.size)
+        } else if self.kind == NoteKind::Latex {
+            // A formula can explicitly set its dimensions. Refine the bounds
+            // when the note has been laid out.
+            [f64::from(f32::MAX) * font; 2]
+        } else {
+            let length = self.source.len() as f64;
+            // Each byte can occupy a row. Include room for fallback fonts.
+            [self.wrap_width() + 4.0 * font, 4.0 * font * (length + 1.0)]
+        };
+        self.bounds_from_size(self.card_size(size))
+    }
+
+    pub fn has_layout(&self) -> bool {
+        self.preview.is_some()
+    }
+
+    fn font_scale(&self) -> f64 {
+        f64::from(self.style.font_size) / 17.0
+    }
+
+    fn content_size(&self, size: Vec2) -> [f64; 2] {
+        let scale = self.font_scale();
+        [f64::from(size.x) * scale, f64::from(size.y) * scale]
     }
 
     fn wrap_width(&self) -> f64 {
@@ -178,19 +197,49 @@ impl TextNote {
         }
     }
 
-    pub fn prepare_formula(
-        &mut self,
-        ctx: &eframe::egui::Context,
-        ink: Color32,
-    ) -> Result<(), String> {
-        if self.kind == NoteKind::Text {
-            return Ok(());
+    pub fn prepare_formula(&mut self, ink: Color32) -> Result<(), String> {
+        if self.kind == NoteKind::Latex {
+            let (ink, _) = self.ink(ink);
+            let formula = LatexNote::render(&self.source, ink)?;
+            self.preview = Some(self.layout(ink, Some(&formula)));
         }
-        let ink = self.style.color.map_or(ink, NoteColor::color);
-        let (_, result) = self
-            .formula
-            .insert((ink, LatexNote::render(ctx, &self.source, ink)));
-        result.as_ref().map(|_| ()).map_err(Clone::clone)
+        Ok(())
+    }
+
+    fn ink(&self, fallback: Color32) -> (Color32, u8) {
+        let [r, g, b, a] = self
+            .style
+            .color
+            .map_or_else(|| fallback.to_srgba_unmultiplied(), NoteColor::rgba);
+        (Color32::from_rgb(r, g, b), a)
+    }
+
+    fn layout(&self, ink: Color32, formula: Option<&LatexNote>) -> NotePreview {
+        let wrap = (self.wrap_width() / self.font_scale()) as f32;
+        let font = FontId::proportional(17.0);
+        with_fonts(|fonts, outlines| {
+            let (size, art) = if let Some(formula) = formula {
+                let layout = formula.layout(fonts, font.clone(), wrap);
+                let size = layout.size;
+                (
+                    size,
+                    layout.vectorize(self.style.horizontal.fraction(), font.size, ink, outlines),
+                )
+            } else {
+                let mut job = egui::text::LayoutJob::simple(
+                    self.source.clone(),
+                    font.clone(),
+                    Color32::WHITE,
+                    wrap,
+                );
+                job.halign = self.style.horizontal.horizontal();
+                let text = fonts.layout_job(job);
+                let mut art = VectorArt::default();
+                art.add_text(&text, -text.rect.min.to_vec2(), font.size, ink, outlines);
+                (text.size(), art)
+            };
+            NotePreview { ink, size, art }
+        })
     }
 
     pub fn paint(
@@ -200,91 +249,53 @@ impl TextNote {
         viewport: Rect,
         palette: Palette,
     ) -> Rect {
-        let ink = self.style.color.map_or(palette.ink, NoteColor::color);
-        let background = self
-            .style
-            .background
-            .map_or(palette.chrome, NoteColor::color);
-        if self.kind == NoteKind::Latex
-            && self
-                .formula
-                .as_ref()
-                .is_none_or(|(cached_ink, _)| *cached_ink != ink)
+        let (ink, alpha) = self.ink(palette.ink);
+        if self
+            .preview
+            .as_ref()
+            .is_none_or(|preview| preview.ink != ink)
         {
-            let _ = self.prepare_formula(painter.ctx(), palette.ink);
+            let formula = if self.kind == NoteKind::Latex {
+                LatexNote::render(&self.source, ink).ok()
+            } else {
+                None
+            };
+            self.preview = Some(self.layout(ink, formula.as_ref()));
         }
-        // Layout uses a fixed font size so large notes never inflate the glyph atlas.
-        let font_scale = f64::from(self.style.font_size) / 17.0;
-        let content_size = |content: Vec2| {
-            [
-                f64::from(content.x) * font_scale,
-                f64::from(content.y) * font_scale,
-            ]
-        };
-        let card = |content: Vec2| {
-            let size = self.card_size(content_size(content));
-            let world = self.bounds_from_size(size);
-            (
-                Rect::from_min_max(
-                    camera.to_screen(&world.min, viewport),
-                    camera.to_screen(&world.max, viewport),
-                ),
-                size,
-            )
-        };
-        let horizontal = self.style.horizontal.fraction();
-        let vertical = self.style.vertical.fraction();
-        let origin = |room: [f64; 2], size: Vec2, offset: Vec2| {
-            let [width, height] = content_size(size);
-            self.position.offset(&self.scale.world_delta_units([
-                14.0 + (room[0] - width - 28.0).max(0.0) * f64::from(horizontal)
-                    + f64::from(offset.x) * font_scale,
-                14.0 + (room[1] - height - 28.0).max(0.0) * f64::from(vertical)
-                    + f64::from(offset.y) * font_scale,
-            ]))
-        };
-        let font = FontId::proportional(17.0);
-        let wrap = (self.wrap_width() / font_scale) as f32;
-        let scale = camera.zoom.units_on_screen(self.scale, font_scale) as f32;
-        if let Some((_, Ok(formula))) = &self.formula {
-            let layout = formula.layout(painter, font, ink, wrap);
-            let (bounds, size) = card(layout.size);
-            if viewport.intersects(bounds)
-                && bounds.size().max_elem() * painter.pixels_per_point() >= 1.0
-            {
-                paint_card(painter, bounds, background, palette.border);
-                if (1.0 / 256.0..=4096.0).contains(&scale) {
-                    let position = origin(size, layout.size, Vec2::ZERO);
-                    layout.paint(
-                        painter,
-                        camera.to_screen(&position, viewport),
-                        horizontal,
-                        ink,
-                        scale,
-                    );
-                }
-            }
-            return bounds;
-        }
-
-        let mut job = egui::text::LayoutJob::simple(self.source.clone(), font, ink, wrap);
-        job.halign = self.style.horizontal.horizontal();
-        let text = painter.layout_job(job);
-        let (bounds, size) = card(text.size());
+        let preview = self.preview.as_ref().expect("note mise en page");
+        let content = self.content_size(preview.size);
+        let size = self.card_size(content);
+        let world = self.bounds_from_size(size);
+        let bounds = Rect::from_min_max(
+            camera.to_screen(&world.min, viewport),
+            camera.to_screen(&world.max, viewport),
+        );
         if viewport.intersects(bounds)
             && bounds.size().max_elem() * painter.pixels_per_point() >= 1.0
         {
+            let background = self
+                .style
+                .background
+                .map_or(palette.chrome, NoteColor::color);
             paint_card(painter, bounds, background, palette.border);
-            if (1.0 / 256.0..=4096.0).contains(&scale) {
-                let position = origin(size, text.size(), -text.rect.min.to_vec2());
-                paint_galley(
-                    painter,
-                    camera.to_screen(&position, viewport),
-                    text,
-                    ink,
-                    scale,
-                );
-            }
+            let origin = self.position.offset(&self.scale.world_delta_units([
+                14.0 + (size[0] - content[0] - 28.0).max(0.0)
+                    * f64::from(self.style.horizontal.fraction()),
+                14.0 + (size[1] - content[1] - 28.0).max(0.0)
+                    * f64::from(self.style.vertical.fraction()),
+            ]));
+            let placement = Placement {
+                camera,
+                viewport,
+                origin: &origin,
+                scale: self.scale,
+                unit: self.font_scale(),
+            };
+            self.preview
+                .as_mut()
+                .expect("note mise en page")
+                .art
+                .paint(painter, &placement, alpha);
         }
         bounds
     }
@@ -303,6 +314,33 @@ fn paint_card(painter: &Painter, bounds: Rect, background: Color32, border: Colo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn text_and_latex_keep_ink_when_reduced_to_a_few_pixels() {
+        let viewport = Rect::from_min_size(egui::Pos2::ZERO, Vec2::splat(500.0));
+        let mut camera = Camera::default();
+        camera.zoom_at(0.16, viewport.center(), viewport);
+        for (kind, source) in [
+            (NoteKind::Text, "Des lettres fines"),
+            (NoteKind::Latex, r"Somme $\frac{1}{2} + x$"),
+        ] {
+            let mut note = TextNote::new(WorldPoint::ZERO, source.into(), kind);
+            note.style.color = Some(NoteColor::from_rgba([255, 0, 0, 180]));
+            let ctx = egui::Context::default();
+            let output = ctx.run(egui::RawInput::default(), |ctx| {
+                let painter = Painter::new(ctx.clone(), egui::LayerId::background(), viewport);
+                note.paint(&painter, &camera, viewport, Palette::new(false));
+            });
+            let contains_ink = output.textures_delta.set.iter().any(|(_, delta)| {
+                let egui::ImageData::Color(image) = &delta.image;
+                image
+                    .pixels
+                    .iter()
+                    .any(|pixel| pixel.r() > 0 && pixel.g() == 0 && pixel.a() > 0)
+            });
+            assert!(contains_ink, "note sans encre au dézoom");
+        }
+    }
 
     #[test]
     fn rgba_preserves_hidden_channels_and_reads_legacy_note_ink() {

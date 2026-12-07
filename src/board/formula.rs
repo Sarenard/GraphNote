@@ -1,32 +1,22 @@
 use std::sync::Arc;
 
-use eframe::egui::{
-    Color32, ColorImage, Context, FontId, Galley, Painter, Pos2, Rect, TextureHandle,
-    TextureOptions, Vec2,
-};
+use egui::{Color32, FontId, Galley, Vec2, epaint::text::FontsView};
 use latex_rust::{Color, Dim, MathFont, MathStyle, SvgOptions, layout, parse, render_svg};
-use resvg::{tiny_skia, usvg};
+use resvg::usvg;
 
-use super::camera::paint_galley;
+use super::vector::{Outlines, VectorArt};
 
 struct Formula {
-    texture: TextureHandle,
+    tree: usvg::Tree,
     size: Vec2,
     baseline: f32,
 }
 
 impl Formula {
-    fn render(
-        ctx: &Context,
-        source: &str,
-        font: &MathFont,
-        ink: Color32,
-        display: bool,
-    ) -> Result<Self, String> {
-        let [r, g, b, _] = ink.to_srgba_unmultiplied();
+    fn render(source: &str, font: &MathFont, ink: Color32, display: bool) -> Result<Self, String> {
         let options = SvgOptions {
             font_size_pt: Dim::from_i64(17),
-            color: Color::rgb(r, g, b),
+            color: Color::rgb(ink.r(), ink.g(), ink.b()),
             display,
         };
         let style = if display {
@@ -42,27 +32,9 @@ impl Formula {
         let size = Vec2::new(tree.size().width(), tree.size().height());
         let baseline = size.y
             * f32::from_bits((&math.height / &(&math.height + &math.depth)).to_ieee32_bits());
-        let max_side = size.x.max(size.y);
-        let texture_limit = ctx.input(|input| input.max_texture_side.min(4096)) as f32;
-        if max_side > texture_limit {
-            return Err("La formule est trop grande.".into());
-        }
-
-        let scale = (texture_limit / max_side).min(3.0);
-        let width = (size.x * scale).ceil().min(texture_limit) as u32;
-        let height = (size.y * scale).ceil().min(texture_limit) as u32;
-        let mut pixels = tiny_skia::Pixmap::new(width, height)
-            .ok_or("Impossible de préparer l’image de la formule.")?;
-        resvg::render(
-            &tree,
-            tiny_skia::Transform::from_scale(scale, scale),
-            &mut pixels.as_mut(),
-        );
-        let image =
-            ColorImage::from_rgba_premultiplied([width as usize, height as usize], pixels.data());
         Ok(Self {
-            texture: ctx.load_texture("formule LaTeX", image, TextureOptions::LINEAR),
-            size: Vec2::new(width as f32, height as f32) / scale,
+            tree,
+            size,
             baseline,
         })
     }
@@ -120,37 +92,28 @@ enum Part {
 pub struct LatexNote(Vec<Part>);
 
 impl LatexNote {
-    pub fn render(ctx: &Context, source: &str, ink: Color32) -> Result<Self, String> {
+    pub fn render(source: &str, ink: Color32) -> Result<Self, String> {
         let font = MathFont::stix_two_math().map_err(|error| error.to_string())?;
         source_parts(source)?
             .into_iter()
             .map(|part| match part {
                 SourcePart::Text(text) => Ok(Part::Text(text.replace(r"\$", "$"))),
-                SourcePart::Math(source, display) => {
-                    Formula::render(ctx, source, &font, ink, display)
-                        .map(|formula| Part::Math(formula, display))
-                }
+                SourcePart::Math(source, display) => Formula::render(source, &font, ink, display)
+                    .map(|formula| Part::Math(formula, display)),
             })
             .collect::<Result<Vec<_>, _>>()
             .map(Self)
     }
 
-    pub fn layout(
-        &self,
-        painter: &Painter,
-        font: FontId,
-        ink: Color32,
-        wrap: f32,
-    ) -> FormulaLayout<'_> {
-        let scale = font.size / 17.0;
-        let sample = painter.layout_no_wrap("M".into(), font.clone(), ink);
+    pub fn layout(&self, fonts: &mut FontsView<'_>, font: FontId, wrap: f32) -> FormulaLayout<'_> {
+        let sample = fonts.layout_no_wrap("M".into(), font.clone(), Color32::WHITE);
         let line_height = sample.size().y;
         let mut lines = vec![Line::default()];
         let mut after_display = false;
         for part in &self.0 {
             match part {
                 Part::Math(formula, display) => {
-                    let piece = Piece::Math(formula, scale);
+                    let piece = Piece::Math(formula);
                     add_piece(&mut lines, piece, wrap, after_display || *display);
                     after_display = *display;
                 }
@@ -159,7 +122,8 @@ impl LatexNote {
                         let newline = segment.ends_with('\n');
                         let word = segment.trim_end_matches(['\n', '\r']);
                         if !word.is_empty() && (!after_display || !word.trim().is_empty()) {
-                            let text = painter.layout_no_wrap(word.into(), font.clone(), ink);
+                            let text =
+                                fonts.layout_no_wrap(word.into(), font.clone(), Color32::WHITE);
                             add_piece(&mut lines, Piece::Text(text), wrap, after_display);
                             after_display = false;
                         }
@@ -185,14 +149,14 @@ impl LatexNote {
 
 enum Piece<'a> {
     Text(Arc<Galley>),
-    Math(&'a Formula, f32),
+    Math(&'a Formula),
 }
 
 impl Piece<'_> {
     fn size(&self) -> Vec2 {
         match self {
             Self::Text(text) => text.size(),
-            Self::Math(formula, scale) => formula.size * *scale,
+            Self::Math(formula) => formula.size,
         }
     }
 
@@ -203,7 +167,7 @@ impl Piece<'_> {
                 .first()
                 .and_then(|row| row.glyphs.first())
                 .map_or(0.0, |glyph| glyph.pos.y),
-            Self::Math(formula, scale) => formula.baseline * *scale,
+            Self::Math(formula) => formula.baseline,
         }
     }
 }
@@ -243,7 +207,14 @@ pub struct FormulaLayout<'a> {
 }
 
 impl FormulaLayout<'_> {
-    pub fn paint(self, painter: &Painter, position: Pos2, align: f32, ink: Color32, scale: f32) {
+    pub fn vectorize(
+        self,
+        align: f32,
+        font_size: f32,
+        ink: Color32,
+        fonts: &mut Outlines<'_>,
+    ) -> VectorArt {
+        let mut art = VectorArt::default();
         let mut y = 0.0;
         for line in self.lines {
             let mut x = (self.size.x - line.width) * align;
@@ -251,22 +222,16 @@ impl FormulaLayout<'_> {
             let baseline = y + line.ascent + (height - line.ascent - line.descent) * 0.5;
             for piece in line.pieces {
                 let size = piece.size();
-                let origin = position + Vec2::new(x, baseline - piece.baseline()) * scale;
+                let origin = Vec2::new(x, baseline - piece.baseline());
                 match piece {
-                    Piece::Text(text) => paint_galley(painter, origin, text, ink, scale),
-                    Piece::Math(formula, _) => {
-                        painter.image(
-                            formula.texture.id(),
-                            Rect::from_min_size(origin, size * scale),
-                            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                            Color32::from_white_alpha(ink.a()),
-                        );
-                    }
+                    Piece::Text(text) => art.add_text(&text, origin, font_size, ink, fonts),
+                    Piece::Math(formula) => art.add_svg(&formula.tree, origin),
                 }
                 x += size.x;
             }
             y += height;
         }
+        art
     }
 }
 

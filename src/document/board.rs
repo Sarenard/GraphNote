@@ -64,12 +64,15 @@ impl Board {
             .into_iter()
             .filter(|&index| !hidden(index))
             .map(|index| {
-                (
-                    index,
-                    self.items[index].paint(painter, camera, viewport, palette),
-                )
+                let new_layout =
+                    matches!(&self.items[index], Item::Note(note) if !note.has_layout());
+                let geometry = self.items[index].paint(painter, camera, viewport, palette);
+                if new_layout {
+                    self.visibility.item_changed(index);
+                }
+                (index, geometry)
             })
-            .filter(|(_, geometry)| !geometry.bounds.is_negative())
+            .filter(|(_, geometry)| viewport.intersects(geometry.bounds))
             .collect()
     }
 }

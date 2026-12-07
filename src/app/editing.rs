@@ -107,7 +107,7 @@ impl NotesGraph {
                     TextNote::new(editor.position.clone(), source.to_owned(), editor.kind);
                 note.style = editor.style;
                 note.scale = editor.scale;
-                if let Err(error) = note.prepare_formula(ctx, palette.ink) {
+                if let Err(error) = note.prepare_formula(palette.ink) {
                     editor.error =
                         Some(format!("Formule invalide ou non prise en charge. {error}"));
                     ctx.request_repaint();
