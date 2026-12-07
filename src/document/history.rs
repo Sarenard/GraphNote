@@ -65,6 +65,19 @@ impl<T: PartialEq> ListEdit<T> {
                 items.insert(index, value);
                 Self::Delete(vec![index])
             }
+            Self::Insert(entries)
+                if entries
+                    .first()
+                    .is_none_or(|(index, _)| *index == items.len()) =>
+            {
+                items.reserve(entries.len());
+                let mut indices = Vec::with_capacity(entries.len());
+                for (index, value) in entries {
+                    items.push(value);
+                    indices.push(index);
+                }
+                Self::Delete(indices)
+            }
             Self::Insert(entries) => {
                 let mut existing = std::mem::take(items).into_iter();
                 items.reserve(existing.len() + entries.len());
@@ -78,6 +91,11 @@ impl<T: PartialEq> ListEdit<T> {
                 Self::Delete(indices)
             }
             Self::Delete(indices) => {
+                if let Some(&first) = indices.first()
+                    && items.len().checked_sub(first) == Some(indices.len())
+                {
+                    return Self::Insert(indices.into_iter().zip(items.drain(first..)).collect());
+                }
                 let mut pending = indices.iter().copied().peekable();
                 let mut index = 0;
                 let removed: Vec<_> = items
@@ -315,6 +333,19 @@ mod tests {
         assert!(history.put_item(&mut document, Some(0), note("édité")));
         assert!(!history.redo(&mut document));
         assert_eq!(sources(&document), ["édité", "b", "c", "d"]);
+    }
+
+    #[test]
+    fn batch_append_undo_and_redo_preserve_existing_items() {
+        let mut document = Document::default();
+        document.active_mut().items = vec![note("a"), note("b")];
+        let mut history = EditHistory::default();
+        history.append_items(&mut document, vec![note("c"), note("d"), note("e")]);
+        assert_eq!(sources(&document), ["a", "b", "c", "d", "e"]);
+        assert!(history.undo(&mut document));
+        assert_eq!(sources(&document), ["a", "b"]);
+        assert!(history.redo(&mut document));
+        assert_eq!(sources(&document), ["a", "b", "c", "d", "e"]);
     }
 
     #[test]

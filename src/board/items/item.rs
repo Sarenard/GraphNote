@@ -66,9 +66,8 @@ impl Item {
     pub fn clear_preview(&mut self) {
         match self {
             Self::Note(note) => note.clear_preview(),
-            Self::Image(image) => image.clear_preview(),
             Self::Fill(fill) => fill.clear_preview(),
-            Self::Drawing(_) | Self::Link(_) => {}
+            Self::Drawing(_) | Self::Image(_) | Self::Link(_) => {}
         }
     }
 

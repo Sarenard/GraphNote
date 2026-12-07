@@ -1,5 +1,3 @@
-use std::collections::VecDeque;
-
 use egui::{CursorIcon, Pos2, Rect, Response, Ui, pos2};
 use resvg::tiny_skia::{Pixmap, Transform};
 
@@ -108,30 +106,56 @@ fn flood(
     height: usize,
     [x, y]: [usize; 2],
 ) -> Result<[usize; 4], FillError> {
-    let start = y * width + x;
-    if cells[start] != EMPTY {
+    if cells[y * width + x] != EMPTY {
         return Err(FillError::OnEdge);
     }
-    let (mut left, mut top, mut right, mut bottom) = (x, y, x, y);
-    let mut pending = VecDeque::from([start]);
-    cells[start] = FILLED;
-    while let Some(cell) = pending.pop_front() {
-        let (x, y) = (cell % width, cell / width);
-        if x == 0 || y == 0 || x + 1 == width || y + 1 == height {
+    let first = mark_span(cells, width, x, y)?;
+    let (mut left, mut right, mut top, mut bottom) = (first.left, first.right, y, y);
+    // Visit each horizontal span once, while preserving four-way connectivity.
+    let mut pending = vec![first];
+    while let Some(span) = pending.pop() {
+        if span.y == 0 || span.y + 1 == height {
             return Err(FillError::Open);
         }
-        left = left.min(x);
-        top = top.min(y);
-        right = right.max(x);
-        bottom = bottom.max(y);
-        for next in [cell - 1, cell + 1, cell - width, cell + width] {
-            if cells[next] == EMPTY {
-                cells[next] = FILLED;
-                pending.push_back(next);
+        left = left.min(span.left);
+        right = right.max(span.right);
+        top = top.min(span.y);
+        bottom = bottom.max(span.y);
+        for y in [span.y - 1, span.y + 1] {
+            let mut x = span.left;
+            while x <= span.right {
+                if cells[y * width + x] == EMPTY {
+                    let neighbor = mark_span(cells, width, x, y)?;
+                    x = neighbor.right + 1;
+                    pending.push(neighbor);
+                } else {
+                    x += 1;
+                }
             }
         }
     }
     Ok([left, top, right, bottom])
+}
+
+struct Span {
+    left: usize,
+    right: usize,
+    y: usize,
+}
+
+fn mark_span(cells: &mut [u8], width: usize, x: usize, y: usize) -> Result<Span, FillError> {
+    let row = &mut cells[y * width..][..width];
+    let left = row[..x]
+        .iter()
+        .rposition(|&cell| cell != EMPTY)
+        .ok_or(FillError::Open)?
+        + 1;
+    let right = x + row[x + 1..]
+        .iter()
+        .position(|&cell| cell != EMPTY)
+        .ok_or(FillError::Open)?;
+    row[left..=right].fill(FILLED);
+    Ok(Span { left, right, y })
 }
 
 fn extend_under_ink(

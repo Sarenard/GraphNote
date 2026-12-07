@@ -1,9 +1,9 @@
 use std::{io::Cursor, sync::Arc};
 
-use base64::{Engine as _, engine::general_purpose::STANDARD};
+use base64::{Engine as _, display::Base64Display, engine::general_purpose::STANDARD};
 use egui::{
     Align2, Color32, ColorImage, FontId, Mesh, Painter, Pos2, Rect, TextureHandle, TextureOptions,
-    Vec2, emath::Rot2, epaint::Vertex, pos2,
+    Vec2, cache::FramePublisher, emath::Rot2, epaint::Vertex, pos2,
 };
 use image::{ExtendedColorType, ImageEncoder, ImageFormat, ImageReader, codecs::png::PngEncoder};
 use num_rational::BigRational;
@@ -20,6 +20,15 @@ use crate::board::{
 pub struct RasterImage {
     png: Arc<[u8]>,
     pixels: [u32; 2],
+}
+
+type ImagePreviews = FramePublisher<(usize, u32), ImagePreview>;
+
+#[derive(Clone)]
+struct ImagePreview {
+    // Keep the bytes alive while using their address as a cache key.
+    _source: Arc<[u8]>,
+    texture: Result<TextureHandle, String>,
 }
 
 impl RasterImage {
@@ -59,9 +68,44 @@ impl RasterImage {
         Vec2::new(self.pixels[0] as f32, self.pixels[1] as f32)
     }
 
-    fn upload(&self, painter: &Painter) -> Result<TextureHandle, image::ImageError> {
+    fn preview(&self, painter: &Painter, physical_side: f64) -> Result<TextureHandle, String> {
+        let ctx = painter.ctx();
+        let gpu_limit = ctx.input(|input| input.max_texture_side) as u32;
+        // Keep the same preview across small zoom steps.
+        let requested = (physical_side.ceil().max(64.0) as u32)
+            .checked_next_power_of_two()
+            .unwrap_or(u32::MAX);
+        let side = requested
+            .min(gpu_limit)
+            .min(self.pixels[0].max(self.pixels[1]));
+        let key = (self.png.as_ptr() as usize, side);
+        let cached = ctx.memory_mut(|memory| {
+            let previews = memory.caches.cache::<ImagePreviews>();
+            let preview = previews.get(&key)?.clone();
+            let texture = preview.texture.clone();
+            previews.set(key, preview);
+            Some(texture)
+        });
+        if let Some(texture) = cached {
+            return texture;
+        }
+        let texture = self
+            .upload(painter, side)
+            .map_err(|error| error.to_string());
+        ctx.memory_mut(|memory| {
+            memory.caches.cache::<ImagePreviews>().set(
+                key,
+                ImagePreview {
+                    _source: Arc::clone(&self.png),
+                    texture: texture.clone(),
+                },
+            );
+        });
+        texture
+    }
+
+    fn upload(&self, painter: &Painter, limit: u32) -> Result<TextureHandle, image::ImageError> {
         let pixels = image::load_from_memory_with_format(&self.png, ImageFormat::Png)?;
-        let limit = painter.ctx().input(|input| input.max_texture_side) as u32;
         let pixels = if pixels.width() > limit || pixels.height() > limit {
             pixels.resize(limit, limit, image::imageops::FilterType::Triangle)
         } else {
@@ -80,7 +124,7 @@ impl RasterImage {
 
 impl Serialize for RasterImage {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(&STANDARD.encode(&self.png))
+        serializer.collect_str(&Base64Display::new(&self.png, &STANDARD))
     }
 }
 
@@ -92,25 +136,13 @@ impl<'de> Deserialize<'de> for RasterImage {
     }
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, PartialEq, Deserialize, Serialize)]
 pub struct ImageBlock {
     pub position: WorldPoint,
     pub scale: Zoom,
     pub size: Vec2,
     pub rotation: f32,
     raster: RasterImage,
-    #[serde(skip)]
-    texture: Option<Result<TextureHandle, String>>,
-}
-
-impl PartialEq for ImageBlock {
-    fn eq(&self, other: &Self) -> bool {
-        self.position == other.position
-            && self.scale == other.scale
-            && self.size == other.size
-            && self.rotation == other.rotation
-            && self.raster == other.raster
-    }
 }
 
 impl ImageBlock {
@@ -121,12 +153,7 @@ impl ImageBlock {
             size,
             rotation: 0.0,
             raster,
-            texture: None,
         }
-    }
-
-    pub(super) fn clear_preview(&mut self) {
-        self.texture = None;
     }
 
     pub(super) fn is_valid(&self) -> bool {
@@ -152,12 +179,7 @@ impl ImageBlock {
         WorldBounds::from_points(self.corners().iter()).expect("quatre sommets d’image")
     }
 
-    pub(super) fn paint(
-        &mut self,
-        painter: &Painter,
-        camera: &Camera,
-        viewport: Rect,
-    ) -> ItemGeometry {
+    pub(super) fn paint(&self, painter: &Painter, camera: &Camera, viewport: Rect) -> ItemGeometry {
         let corners = self.corners();
         let polygon = projected_polygon(&corners, camera, viewport);
         let bounds = polygon.iter().fold(Rect::NOTHING, |bounds, vertex| {
@@ -171,11 +193,11 @@ impl ImageBlock {
         }
 
         let hit = polygon.iter().map(|vertex| vertex.pos).collect();
-        if let Ok(texture) = self.texture.get_or_insert_with(|| {
-            self.raster
-                .upload(painter)
-                .map_err(|error| error.to_string())
-        }) {
+        let physical_side = camera.zoom.units_on_screen(
+            self.scale,
+            f64::from(self.size.max_elem()) * f64::from(painter.pixels_per_point()),
+        );
+        if let Ok(texture) = self.raster.preview(painter, physical_side) {
             let mut mesh = Mesh::with_texture(texture.id());
             mesh.indices
                 .extend((1..polygon.len() as u32 - 1).flat_map(|i| [0, i, i + 1]));
@@ -198,9 +220,8 @@ impl ImageBlock {
 
 fn projected_polygon(corners: &[WorldPoint; 4], camera: &Camera, viewport: Rect) -> Vec<Vertex> {
     let uv = [Pos2::ZERO, pos2(1.0, 0.0), pos2(1.0, 1.0), pos2(0.0, 1.0)];
-    let projected = corners
-        .each_ref()
-        .map(|point| camera.to_screen(point, viewport));
+    let projector = camera.projector(viewport);
+    let projected = corners.each_ref().map(|point| projector.project(point));
     if projected
         .iter()
         .all(|&point| (point - viewport.center()).abs().max_elem() < 65_536.0)
@@ -357,6 +378,31 @@ mod tests {
             .unwrap()
             .into_rgba8();
         assert_eq!(pixels.as_raw(), &[200, 150, 100, 50, 20, 40, 60, 255]);
+    }
+
+    #[test]
+    fn image_previews_track_screen_size_and_release_offscreen_textures() {
+        let ctx = Context::default();
+        let viewport = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0));
+        let raster = RasterImage::from_rgba(512, 256, &vec![255; 512 * 256 * 4]).unwrap();
+        let mut previous = None;
+        for side in [80.0, 90.0, 600.0] {
+            let _ = ctx.run(RawInput::default(), |ctx| {
+                let painter = Painter::new(ctx.clone(), LayerId::background(), viewport);
+                let texture = raster.preview(&painter, side).unwrap();
+                if side == 600.0 {
+                    assert_eq!(texture.size(), [512, 256]);
+                } else {
+                    assert_eq!(texture.size(), [128, 64]);
+                    if let Some(id) = previous {
+                        assert_eq!(texture.id(), id);
+                    }
+                }
+                previous = Some(texture.id());
+            });
+        }
+        let empty_frame = ctx.run(RawInput::default(), |_| {});
+        assert!(empty_frame.textures_delta.free.contains(&previous.unwrap()));
     }
 
     #[test]

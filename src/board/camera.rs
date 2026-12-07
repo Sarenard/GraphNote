@@ -255,9 +255,10 @@ impl Camera {
         original: Zoom,
         viewport: Rect,
     ) -> Rect {
+        let projector = self.projector(viewport);
         Rect::from_min_max(
-            self.to_screen(position, viewport),
-            self.to_screen(&position.offset(&original.world_delta(size)), viewport),
+            projector.project(position),
+            projector.project(&position.offset(&original.world_delta(size))),
         )
     }
 
