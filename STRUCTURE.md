@@ -27,8 +27,8 @@ Les fichiers `mod.rs` déclarent les modules et leurs réexports. `src/main.rs` 
 | `link.rs` | Bloc de lien et référence à un tableau local ou externe. |
 | `items/item.rs`, `items/geometry.rs` | Types d’objets et géométries pour la sélection, la gomme et le seau. |
 | `items/drawing.rs`, `items/brush.rs`, `items/stroke_mesh.rs` | Données des traits, projection, caps et maillages. |
-| `items/note.rs`, `items/image.rs`, `items/fill.rs` | Données et rendu des notes, images PNG et régions remplies. |
-| `items/image_previews.rs` | Préchargement et décodage des aperçus d’image en arrière-plan. |
+| `items/note.rs`, `items/image.rs`, `items/fill.rs` | Données et rendu des notes, images PNG et régions remplies. `image.rs` gère aussi le cache des textures d’image. |
+| `items/image_previews.rs` | Préchargement et décodage des images à différents niveaux de détail en arrière-plan. |
 
 ## Fichiers de tableau
 

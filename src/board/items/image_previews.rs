@@ -9,7 +9,7 @@ use std::{
 };
 
 use egui::{ColorImage, Context};
-use image::{ImageFormat, imageops::FilterType};
+use image::{DynamicImage, ImageFormat, imageops::FilterType};
 
 type Pixels = Result<Arc<ColorImage>, String>;
 
@@ -67,31 +67,63 @@ impl Decode {
         }
     }
 
-    fn run(self) {
+    fn run(self, decoder: &mut Decoder) {
         if let (Some(png), Some(preview)) = (self.png.upgrade(), self.preview.upgrade()) {
-            preview.pixels.get_or_init(|| decode(&png, self.side));
+            preview
+                .pixels
+                .get_or_init(|| decoder.decode(&png, self.side));
         }
     }
 }
 
-fn decode(png: &[u8], side: u32) -> Pixels {
-    let source = image::load_from_memory_with_format(png, ImageFormat::Png)
-        .map_err(|error| error.to_string())?;
-    let pixels = if source.width().max(source.height()) > side {
-        source.resize(side, side, FilterType::Triangle)
-    } else {
-        source
-    };
-    let pixels = pixels.into_rgba8();
-    Ok(Arc::new(ColorImage::from_rgba_unmultiplied(
+#[derive(Default)]
+struct Decoder {
+    last: Option<(Weak<[u8]>, DynamicImage)>,
+}
+
+impl Decoder {
+    fn decode(&mut self, png: &Arc<[u8]>, side: u32) -> Pixels {
+        let key = Arc::downgrade(png);
+        let source = match self
+            .last
+            .take()
+            .filter(|(key_before, _)| key.ptr_eq(key_before))
+        {
+            Some((_, image)) => image,
+            None => image::load_from_memory_with_format(png, ImageFormat::Png)
+                .map_err(|error| error.to_string())?,
+        };
+        let preview = if source.width().max(source.height()) > side {
+            let resized = source.resize(side, side, FilterType::Triangle).into_rgba8();
+            color_image(&resized)
+        } else if let Some(rgba) = source.as_rgba8() {
+            color_image(rgba)
+        } else {
+            color_image(&source.to_rgba8())
+        };
+        // Keep only the last decoded source for consecutive requests at adjacent zooms.
+        if source.as_bytes().len() <= 16 * 1024 * 1024 {
+            self.last = Some((key, source));
+        }
+        Ok(Arc::new(preview))
+    }
+}
+
+fn color_image(pixels: &image::RgbaImage) -> ColorImage {
+    ColorImage::from_rgba_unmultiplied(
         [pixels.width() as usize, pixels.height() as usize],
         pixels.as_raw(),
-    )))
+    )
 }
 
 enum Request {
     Visible(Decode, Context),
+    NearbyZoom(Decode),
     Preload(Vec<Decode>),
+}
+
+pub(super) fn preload_nearby_zoom(job: Decode) {
+    submit(Request::NearbyZoom(job));
 }
 
 pub(super) fn preload(jobs: Vec<Decode>) {
@@ -117,6 +149,7 @@ fn submit(request: Request) -> bool {
 
 fn run(receive: Receiver<Request>) {
     let mut preloads: VecDeque<Decode> = VecDeque::new();
+    let mut decoder = Decoder::default();
     loop {
         // Check for visible images before starting the next offscreen preview.
         let request = if preloads.is_empty() {
@@ -127,13 +160,14 @@ fn run(receive: Receiver<Request>) {
         };
         match request {
             Some(Request::Visible(job, ctx)) => {
-                job.run();
+                job.run(&mut decoder);
                 ctx.request_repaint();
             }
+            Some(Request::NearbyZoom(job)) => preloads.push_front(job),
             Some(Request::Preload(jobs)) => preloads.extend(jobs),
             None => {
                 if let Some(job) = preloads.pop_front() {
-                    job.run();
+                    job.run(&mut decoder);
                 }
             }
         }
