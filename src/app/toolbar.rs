@@ -1,5 +1,6 @@
 use eframe::egui::{
-    self, Button, Color32, Key, Margin, Modifiers, RichText, Sense, Stroke, Theme, Ui, Vec2,
+    self, Align2, Button, Color32, CursorIcon, FontId, Key, Margin, Modifiers, PointerButton,
+    RichText, Sense, Stroke, Theme, Ui, Vec2,
 };
 
 use crate::board::camera::{Background, Camera};
@@ -243,8 +244,59 @@ impl NotesGraph {
                     let zoom = self.document.active().camera.zoom.label();
                     ui.add(egui::Label::new(&zoom).truncate())
                         .on_hover_text(zoom);
+                    ui.add_space(6.0);
+                    ui.add_enabled_ui(
+                        self.controls_available() || self.zoom_drag.is_some(),
+                        |ui| self.show_zoom_drag(ui, palette),
+                    );
                 });
             });
+    }
+
+    fn show_zoom_drag(&mut self, ui: &mut Ui, palette: Palette) {
+        let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::drag());
+        let response = response
+            .on_hover_cursor(CursorIcon::ResizeVertical)
+            .on_hover_text("Glissez vers le haut pour zoomer, vers le bas pour dézoomer");
+        let (origin, position, down, focused) = ui.input(|input| {
+            (
+                input.pointer.press_origin(),
+                input.pointer.interact_pos(),
+                input.pointer.primary_down(),
+                input.focused,
+            )
+        });
+        if focused && response.drag_started_by(PointerButton::Primary) {
+            self.zoom_drag = origin.map(|point| point.y);
+        }
+        if let Some(previous) = self.zoom_drag {
+            if focused && let Some(position) = position {
+                let doublings = ((previous - position.y) / 100.0).clamp(-20.0, 20.0);
+                if doublings != 0.0 {
+                    self.zoom_at_center(doublings.exp2());
+                }
+                self.zoom_drag = Some(position.y);
+            }
+            if !down || !focused {
+                self.zoom_drag = None;
+            } else {
+                ui.ctx().set_cursor_icon(CursorIcon::ResizeVertical);
+            }
+        }
+        if rect.height() >= 24.0 {
+            let color = if response.hovered() || self.zoom_drag.is_some() {
+                palette.ink
+            } else {
+                palette.muted
+            };
+            ui.painter().text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                "↕",
+                FontId::proportional(22.0),
+                color,
+            );
+        }
     }
 
     pub(super) fn show_ink_picker(&mut self, ui: &mut Ui, available: bool, default: Color32) {
@@ -289,5 +341,57 @@ impl NotesGraph {
                 self.ink = Some(current);
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        board::coordinates::Coordinate,
+        document::{Document, storage::Storage},
+    };
+    use egui::{Event, Pos2, RawInput, Rect, pos2};
+
+    #[test]
+    fn dragging_the_right_rail_zooms_around_the_canvas_center() {
+        let directory = tempfile::tempdir().unwrap();
+        let document = Document::default();
+        let storage =
+            Storage::save_as(directory.path().join("Test.notesgraph"), &document, false).unwrap();
+        let ctx = egui::Context::default();
+        let mut app = NotesGraph::new(&ctx, storage, document);
+        let screen = Rect::from_min_size(Pos2::ZERO, Vec2::splat(600.0));
+        app.viewport = Rect::from_min_max(pos2(0.0, 100.0), pos2(540.0, 560.0));
+        let press = pos2(580.0, 300.0);
+        let fly = pos2(470.0, 200.0);
+        let release = pos2(470.0, 250.0);
+        let button = |pos, pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        let mut frame = |events| {
+            let _ = ctx.run(
+                RawInput {
+                    screen_rect: Some(screen),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| app.show_zoom_controls(ctx, Palette::new(false)),
+            );
+        };
+        frame(vec![]);
+        frame(vec![Event::PointerMoved(press), button(press, true)]);
+        frame(vec![Event::PointerMoved(fly)]);
+        frame(vec![Event::PointerMoved(release), button(release, false)]);
+        let camera = &app.document.active().camera;
+        assert!(
+            (camera.zoom.screen_length(&Coordinate::from_float(1.0)) - 2.0_f32.sqrt()).abs()
+                < 0.001
+        );
+        assert!(camera.center == Camera::default().center);
+        assert!(app.zoom_drag.is_none());
     }
 }

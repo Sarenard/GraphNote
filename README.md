@@ -14,7 +14,7 @@ Sous Linux, NotesGraph enregistre son lanceur et son icône dans le répertoire 
 | --- | --- |
 | Déplacer la vue | Maintenir Espace et glisser, ou glisser avec le bouton du milieu ou de droite |
 | Zoomer sous le pointeur | Molette ou pincement sur le pavé tactile |
-| Zoomer au centre du tableau | Boutons **+** et **−** sur le bord droit |
+| Zoomer au centre du tableau | Boutons **+** et **−** sur le bord droit, ou glisser vers le haut ou le bas dans la zone **↕** |
 | Revenir au point de départ | **Origine** ou **Entrée** |
 | Changer le fond du tableau actif | **Fond** → **Grille**, **Blanc** ou **Noir** |
 | Choisir l’encre et son opacité | Menu **Encre** ou sélecteur de couleur à côté. Pour surligner, choisissez une couleur translucide et augmentez l’épaisseur du **Stylo** |

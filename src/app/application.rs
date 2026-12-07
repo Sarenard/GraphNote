@@ -26,6 +26,7 @@ pub struct NotesGraph {
     pub(super) document: Document,
     pub(super) storage: Storage,
     pub(super) pan: Option<(PointerButton, Pos2)>,
+    pub(super) zoom_drag: Option<f32>,
     pub(super) viewport: Rect,
     pub(super) drawing: Option<DrawingGesture>,
     pub(super) eraser: Option<Eraser>,
@@ -67,6 +68,7 @@ impl NotesGraph {
             document,
             storage,
             pan: None,
+            zoom_drag: None,
             viewport: Rect::NOTHING,
             drawing: None,
             eraser: None,
@@ -176,6 +178,7 @@ impl NotesGraph {
             && self.drawing.is_none()
             && self.eraser.is_none()
             && self.pan.is_none()
+            && self.zoom_drag.is_none()
             && self.ocr_area.is_none()
     }
 

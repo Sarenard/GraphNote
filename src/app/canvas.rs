@@ -60,7 +60,7 @@ impl NotesGraph {
     pub(super) fn show_canvas(&mut self, ui: &mut Ui, palette: Palette) {
         let (response, painter) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
         self.viewport = response.rect;
-        let modal_open = self.modal_open();
+        let modal_open = self.modal_open() || self.zoom_drag.is_some();
         let navigating = !modal_open
             && self.drawing.is_none()
             && self.eraser.is_none()
