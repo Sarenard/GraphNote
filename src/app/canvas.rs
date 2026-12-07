@@ -29,13 +29,31 @@ pub(super) struct DrawingGesture {
 
 impl DrawingGesture {
     fn extend(&mut self, point: WorldPoint, zoom: Zoom) {
-        if self.straight
-            && let DrawingPath::Freehand(points) = self.drawing.path_mut()
-        {
-            points.truncate(1);
-        }
+        let point = if self.straight {
+            let start = match self.drawing.path_mut() {
+                DrawingPath::Freehand(points) => {
+                    points.truncate(1);
+                    &points[0]
+                }
+                DrawingPath::Arrow { start, .. } => start,
+            };
+            snap_to_axis(start, point, zoom)
+        } else {
+            point
+        };
         self.drawing.extend(point, zoom);
     }
+}
+
+fn snap_to_axis(start: &WorldPoint, mut end: WorldPoint, zoom: Zoom) -> WorldPoint {
+    let delta = zoom.screen_delta(&end.difference(start)).abs();
+    let slope = 8.0_f32.to_radians().tan();
+    if delta.y <= delta.x * slope {
+        end.y = start.y.clone();
+    } else if delta.x <= delta.y * slope {
+        end.x = start.x.clone();
+    }
+    end
 }
 
 impl NotesGraph {
@@ -219,7 +237,7 @@ impl NotesGraph {
                     } if response.contains_pointer() && self.viewport.contains(pos) => {
                         let point = camera.to_world(pos, self.viewport);
                         self.drawing = Some(DrawingGesture {
-                            straight: modifiers.shift && self.tool == Tool::Pen,
+                            straight: modifiers.shift,
                             drawing: Drawing::new(
                                 if self.tool == Tool::Arrow {
                                     DrawingPath::Arrow {
@@ -418,6 +436,22 @@ impl NotesGraph {
 mod tests {
     use super::*;
     use crate::document::Document;
+
+    #[test]
+    fn straight_lines_snap_within_eight_degrees_of_an_axis() {
+        let start = WorldPoint::from_units(20.0, 30.0);
+        let zoom = Zoom::default();
+        for (x, y, expected_x, expected_y) in [
+            (120.0, 42.0, 120.0, 30.0),
+            (10.0, -70.0, 20.0, -70.0),
+            (-80.0, 50.0, -80.0, 50.0),
+        ] {
+            assert_eq!(
+                snap_to_axis(&start, WorldPoint::from_units(x, y), zoom),
+                WorldPoint::from_units(expected_x, expected_y)
+            );
+        }
+    }
 
     #[test]
     fn control_scroll_changes_the_pen_width_without_locking_egui_or_zooming() {

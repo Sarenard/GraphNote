@@ -21,6 +21,7 @@ Sous Linux, NotesGraph enregistre son lanceur et son icône dans le répertoire 
 | Écrire | **Texte** ou **LaTeX**, puis cliquer sur le tableau. Exemple de formule `\frac{1}{2} + \sqrt{x}` |
 | Modifier une note ou une formule | Double-cliquer dessus avec **Sélection** |
 | Dessiner | **Stylo**, puis glisser. Pour une droite, maintenir **Maj** et glisser, ou maintenir **Maj** au clic qui prolonge le dernier trait. Avec **Flèche**, glisser du départ vers la pointe |
+| Aligner un trait ou une flèche | Maintenir **Maj** en glissant. À moins de 8° d’un axe, le tracé s’aligne sur l’horizontale ou la verticale |
 | Régler l’épaisseur du prochain trait | Champ en pixels ou **Ctrl + molette** avec le stylo ou la flèche. L’épaisseur à l’écran est constante au moment du tracé |
 | Déplacer plusieurs objets | **Sélection**, puis tracer un rectangle depuis une zone vide et glisser la sélection |
 | Ajouter ou retirer un objet de la sélection | Maj + clic. **Suppr** efface la sélection |
