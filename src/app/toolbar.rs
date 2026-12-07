@@ -258,6 +258,7 @@ impl NotesGraph {
                     ui.close();
                 }
                 for (name, rgb) in [
+                    ("Blanc", [255, 255, 255]),
                     ("Rouge", [190, 53, 65]),
                     ("Orange", [199, 101, 28]),
                     ("Vert", [47, 150, 103]),
