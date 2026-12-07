@@ -25,7 +25,7 @@ impl CanvasTarget {
     }
 }
 
-#[derive(PartialEq, Deserialize, Serialize)]
+#[derive(Clone, PartialEq, Deserialize, Serialize)]
 pub struct LinkBlock {
     pub position: WorldPoint,
     #[serde(default, skip_serializing_if = "Zoom::is_default")]

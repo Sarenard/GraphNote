@@ -2,6 +2,8 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{self, BufReader},
     path::{Path, PathBuf},
+    sync::mpsc::{self, Receiver, TryRecvError},
+    thread,
     time::{Duration, Instant},
 };
 
@@ -19,6 +21,7 @@ pub struct Storage {
     path: PathBuf,
     _lock: File,
     next_save: Option<Instant>,
+    saving: Option<Receiver<io::Result<()>>>,
     pub error: Option<String>,
 }
 
@@ -77,7 +80,7 @@ impl Storage {
 
     pub fn save_as(path: PathBuf, document: &Document, replace: bool) -> io::Result<Self> {
         let storage = Self::lock(path)?;
-        storage.write(document, replace).map_err(|error| {
+        Self::write(storage.path(), document, replace).map_err(|error| {
             io::Error::other(format!(
                 "Impossible d’enregistrer {}. {error}",
                 storage.path.display()
@@ -110,6 +113,7 @@ impl Storage {
             path,
             _lock: lock,
             next_save: None,
+            saving: None,
             error: None,
         })
     }
@@ -138,46 +142,72 @@ impl Storage {
     }
 
     pub fn autosave(&mut self, ctx: &Context, document: &Document) {
+        if let Some(saving) = &self.saving {
+            let result = match saving.try_recv() {
+                Ok(result) => result,
+                Err(TryRecvError::Disconnected) => Err(interrupted_save()),
+                Err(TryRecvError::Empty) => return,
+            };
+            self.saving = None;
+            self.finish_save(result);
+        }
         let Some(deadline) = self.next_save else {
             return;
         };
         let now = Instant::now();
         if deadline > now {
             ctx.request_repaint_after(deadline - now);
-        } else {
-            if !self.flush(document) {
+            return;
+        }
+        let snapshot = document.snapshot();
+        let path = self.path.clone();
+        let repaint = ctx.clone();
+        let (send, receive) = mpsc::channel();
+        self.next_save = None;
+        match thread::Builder::new()
+            .name("notesgraph-autosave".into())
+            .spawn(move || {
+                let result = Self::write(&path, &snapshot, true);
+                let _ = send.send(result);
+                repaint.request_repaint();
+            }) {
+            Ok(_) => self.saving = Some(receive),
+            Err(error) => {
+                self.finish_save(Err(error));
                 ctx.request_repaint_after(RETRY_DELAY);
             }
-            ctx.request_repaint();
         }
     }
 
     pub fn flush(&mut self, document: &Document) -> bool {
-        if self.next_save.is_none() {
-            return true;
+        if let Some(saving) = self.saving.take() {
+            self.finish_save(saving.recv().unwrap_or_else(|_| Err(interrupted_save())));
         }
+        if self.next_save.take().is_some() {
+            let result = Self::write(self.path(), document, true);
+            self.finish_save(result);
+        }
+        self.error.is_none()
+    }
 
-        match self.write(document, true) {
-            Ok(()) => {
-                self.error = None;
-                self.next_save = None;
-                true
-            }
+    fn finish_save(&mut self, result: io::Result<()>) {
+        match result {
+            Ok(()) => self.error = None,
             Err(error) => {
                 self.error = Some(format!(
                     "Impossible d’enregistrer {}. {error}",
                     self.path.display()
                 ));
-                self.next_save = Some(Instant::now() + RETRY_DELAY);
-                false
+                if self.next_save.is_none() {
+                    self.next_save = Some(Instant::now() + RETRY_DELAY);
+                }
             }
         }
     }
 
-    fn write(&self, document: &Document, replace: bool) -> io::Result<()> {
+    fn write(path: &Path, document: &Document, replace: bool) -> io::Result<()> {
         document.check()?;
-        let directory = self
-            .path
+        let directory = path
             .parent()
             .ok_or_else(|| io::Error::other("Dossier parent introuvable"))?;
         let mut temporary = NamedTempFile::new_in(directory)?;
@@ -187,12 +217,25 @@ impl Storage {
         compressed.finish()?.into_inner()?;
         temporary.as_file().sync_all()?;
         if replace {
-            temporary.persist(&self.path)?;
+            temporary.persist(path)?;
         } else {
-            temporary.persist_noclobber(&self.path)?;
+            temporary.persist_noclobber(path)?;
         }
         Ok(())
     }
+}
+
+impl Drop for Storage {
+    fn drop(&mut self) {
+        // Keep the file lock until an in-flight write has finished.
+        if let Some(saving) = self.saving.take() {
+            let _ = saving.recv();
+        }
+    }
+}
+
+fn interrupted_save() -> io::Error {
+    io::Error::other("La sauvegarde automatique a été interrompue.")
 }
 
 #[cfg(test)]
@@ -206,6 +249,43 @@ mod tests {
         },
         document::Waypoint,
     };
+
+    #[test]
+    fn a_background_snapshot_keeps_its_data_and_flush_writes_new_edits() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut storage, mut document) = Storage::open_in(directory.path().to_path_buf()).unwrap();
+        let path = storage.path().to_owned();
+        document.active_mut().items.push(Item::Drawing(Drawing::new(
+            DrawingPath::Freehand(vec![WorldPoint::ZERO]),
+            None,
+        )));
+        storage.next_save = Some(Instant::now());
+        let context = Context::default();
+        storage.autosave(&context, &document);
+
+        let next = WorldPoint::from_units(50.0, 40.0);
+        let Item::Drawing(drawing) = &mut document.active_mut().items[0] else {
+            panic!("trait attendu");
+        };
+        *drawing.path_mut() = DrawingPath::Freehand(vec![next.clone()]);
+        storage.changed();
+
+        let result = storage.saving.take().unwrap().recv().unwrap();
+        storage.finish_save(result);
+        assert_eq!(
+            Storage::read_file(&path).unwrap().active().items[0]
+                .position()
+                .anchor(),
+            &WorldPoint::ZERO,
+        );
+        assert!(storage.flush(&document));
+        assert_eq!(
+            Storage::read_file(&path).unwrap().active().items[0]
+                .position()
+                .anchor(),
+            &next,
+        );
+    }
 
     #[test]
     fn distant_objects_round_trip_in_a_small_file() {

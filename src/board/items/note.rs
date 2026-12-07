@@ -124,6 +124,19 @@ struct NotePreview {
     art: VectorArt,
 }
 
+impl Clone for TextNote {
+    fn clone(&self) -> Self {
+        Self {
+            position: self.position.clone(),
+            source: self.source.clone(),
+            kind: self.kind,
+            style: self.style,
+            scale: self.scale,
+            preview: None,
+        }
+    }
+}
+
 impl PartialEq for TextNote {
     fn eq(&self, other: &Self) -> bool {
         self.position == other.position

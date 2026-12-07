@@ -1,4 +1,7 @@
-use std::{cell::OnceCell, sync::OnceLock};
+use std::{
+    cell::OnceCell,
+    sync::{Arc, OnceLock},
+};
 
 use egui::{Color32, Painter, Pos2, Rect};
 
@@ -8,7 +11,7 @@ use crate::board::{
     coordinates::{Coordinate, WorldBounds, WorldPoint},
 };
 
-#[derive(PartialEq, serde::Deserialize, serde::Serialize)]
+#[derive(Clone, PartialEq, serde::Deserialize, serde::Serialize)]
 pub enum DrawingPath {
     Freehand(Vec<WorldPoint>),
     Arrow { start: WorldPoint, end: WorldPoint },
@@ -17,7 +20,7 @@ pub enum DrawingPath {
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(from = "SavedDrawing")]
 pub struct Drawing {
-    path: DrawingPath,
+    path: Arc<DrawingPath>,
     #[serde(skip_serializing_if = "Option::is_none")]
     color: Option<Color32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -58,10 +61,21 @@ impl PartialEq for Drawing {
     }
 }
 
+impl Clone for Drawing {
+    fn clone(&self) -> Self {
+        Self {
+            path: Arc::clone(&self.path),
+            color: self.color,
+            width: self.width.clone(),
+            bounds: OnceCell::new(),
+        }
+    }
+}
+
 impl Drawing {
     pub fn new(path: DrawingPath, color: Option<Color32>) -> Self {
         Self {
-            path,
+            path: Arc::new(path),
             color,
             width: None,
             bounds: OnceCell::new(),
@@ -75,7 +89,7 @@ impl Drawing {
 
     pub fn path_mut(&mut self) -> &mut DrawingPath {
         self.bounds.take();
-        &mut self.path
+        Arc::make_mut(&mut self.path)
     }
 
     pub fn set_width(&mut self, width: Coordinate) {
@@ -93,7 +107,7 @@ impl Drawing {
     pub(super) fn world_bounds(&self) -> Option<&WorldBounds> {
         self.bounds
             .get_or_init(|| {
-                let mut bounds = match &self.path {
+                let mut bounds = match self.path.as_ref() {
                     DrawingPath::Freehand(points) => WorldBounds::from_points(points.iter())?,
                     DrawingPath::Arrow { start, end } => {
                         WorldBounds::from_points([start, end].into_iter())?
@@ -116,7 +130,7 @@ impl Drawing {
 
     pub(super) fn visibility_bounds(&self) -> Option<WorldBounds> {
         let mut bounds = self.world_bounds()?.clone();
-        if matches!(self.path, DrawingPath::Arrow { .. }) {
+        if matches!(self.path.as_ref(), DrawingPath::Arrow { .. }) {
             bounds.expand(&Coordinate::from_float(20.0));
         }
         Some(bounds)
@@ -126,14 +140,14 @@ impl Drawing {
         if self.width.as_ref().is_some_and(|width| !width.positive()) {
             return false;
         }
-        match &self.path {
+        match self.path.as_ref() {
             DrawingPath::Freehand(points) => !points.is_empty(),
             DrawingPath::Arrow { .. } => true,
         }
     }
 
     pub(super) fn position(&self) -> ItemPosition {
-        match &self.path {
+        match self.path.as_ref() {
             DrawingPath::Freehand(points) => ItemPosition::Stroke(points.clone()),
             DrawingPath::Arrow { start, end } => ItemPosition::Arrow(start.clone(), end.clone()),
         }
@@ -182,7 +196,7 @@ impl Drawing {
     }
 
     pub fn is_visible(&self, zoom: Zoom) -> bool {
-        match &self.path {
+        match self.path.as_ref() {
             DrawingPath::Freehand(points) => !points.is_empty(),
             DrawingPath::Arrow { start, end } => {
                 zoom.screen_delta(&start.difference(end)).length() >= 5.0
@@ -202,7 +216,7 @@ impl Drawing {
         let screen_width = camera.zoom.screen_length(width);
         let shaft;
         let head;
-        let paths: &[&[WorldPoint]] = match &self.path {
+        let paths: &[&[WorldPoint]] = match self.path.as_ref() {
             DrawingPath::Freehand(points) => &[points],
             DrawingPath::Arrow { start, end } => {
                 let delta = end.difference(start);

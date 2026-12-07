@@ -26,6 +26,26 @@ pub struct Board {
 }
 
 impl Board {
+    pub(super) fn snapshot(&self) -> Self {
+        Self {
+            name: self.name.clone(),
+            parent: self.parent,
+            camera: self.camera.clone(),
+            background: self.background,
+            items: self
+                .items
+                .iter()
+                .cloned()
+                .map(|mut item| {
+                    item.clear_preview();
+                    item
+                })
+                .collect(),
+            waypoints: self.waypoints.clone(),
+            visibility: VisibilityIndex::default(),
+        }
+    }
+
     pub fn items(&self) -> &[Item] {
         &self.items
     }

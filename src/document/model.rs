@@ -16,7 +16,7 @@ const VERSION: u32 = 4;
 pub type CanvasId = u64;
 pub const ROOT: CanvasId = 0;
 
-#[derive(PartialEq, serde::Deserialize, serde::Serialize)]
+#[derive(Clone, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct Waypoint {
     pub name: String,
     pub camera: Camera,
@@ -67,6 +67,21 @@ impl Default for Document {
 }
 
 impl Document {
+    pub(super) fn snapshot(&self) -> Self {
+        Self {
+            format: self.format.clone(),
+            version: self.version,
+            dark: self.dark,
+            active: self.active,
+            boards: self
+                .boards
+                .iter()
+                .map(|(&id, board)| (id, board.snapshot()))
+                .collect(),
+            last_canvas_id: self.last_canvas_id,
+        }
+    }
+
     pub fn read(mut reader: impl BufRead) -> io::Result<Self> {
         if reader.fill_buf()?.starts_with(&[0x1f, 0x8b]) {
             Self::read_json(GzDecoder::new(reader))

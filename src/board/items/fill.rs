@@ -1,4 +1,4 @@
-use std::cell::OnceCell;
+use std::{cell::OnceCell, sync::Arc};
 
 use egui::{Color32, Painter, Pos2, Rect, pos2};
 use resvg::tiny_skia::{FillRule, Path, PathBuilder, PathSegment};
@@ -15,7 +15,7 @@ use crate::board::{
 pub struct FilledRegion {
     pub position: WorldPoint,
     scale: Zoom,
-    rings: Vec<Vec<Pos2>>,
+    rings: Arc<[Vec<Pos2>]>,
     color: Color32,
     #[serde(skip)]
     bounds: OnceCell<Rect>,
@@ -32,12 +32,25 @@ impl PartialEq for FilledRegion {
     }
 }
 
+impl Clone for FilledRegion {
+    fn clone(&self) -> Self {
+        Self {
+            position: self.position.clone(),
+            scale: self.scale,
+            rings: Arc::clone(&self.rings),
+            color: self.color,
+            bounds: OnceCell::new(),
+            preview: None,
+        }
+    }
+}
+
 impl FilledRegion {
     pub fn new(position: WorldPoint, scale: Zoom, rings: Vec<Vec<Pos2>>, color: Color32) -> Self {
         Self {
             position,
             scale,
-            rings,
+            rings: rings.into(),
             color,
             bounds: OnceCell::new(),
             preview: None,
@@ -97,7 +110,7 @@ impl FilledRegion {
         }
         if self.preview.is_none() {
             let mut path = PathBuilder::new();
-            for ring in &self.rings {
+            for ring in self.rings.iter() {
                 add_polygon(&mut path, ring);
             }
             let Some(path) = path.finish() else {

@@ -10,7 +10,7 @@ use crate::board::{
     link::LinkBlock,
 };
 
-#[derive(PartialEq, serde::Deserialize, serde::Serialize)]
+#[derive(Clone, PartialEq, serde::Deserialize, serde::Serialize)]
 pub enum Item {
     Note(TextNote),
     Drawing(Drawing),
