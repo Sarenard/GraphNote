@@ -13,7 +13,7 @@ pub struct Palette {
 }
 
 impl Palette {
-    pub(super) fn new(dark: bool) -> Self {
+    pub fn new(dark: bool) -> Self {
         let rgb = Color32::from_rgb;
         if dark {
             Self {

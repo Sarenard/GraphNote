@@ -109,19 +109,19 @@ impl NoteEditor {
     fn show_style(&mut self, ui: &mut Ui) {
         egui::Grid::new("note-style").show(ui, |ui| {
             ui.label("Taille du texte");
-            ui.add(egui::DragValue::new(&mut self.style.font_size).range(8..=96));
+            ui.add(egui::DragValue::new(&mut self.style.font_size).range(8.0..=f32::MAX));
             ui.end_row();
             ui.label("Dimensions minimales");
             ui.horizontal(|ui| {
                 ui.add(
                     egui::DragValue::new(&mut self.style.min_width)
                         .prefix("L ")
-                        .range(32..=2000),
+                        .range(32.0..=f32::MAX),
                 );
                 ui.add(
                     egui::DragValue::new(&mut self.style.min_height)
                         .prefix("H ")
-                        .range(32..=2000),
+                        .range(32.0..=f32::MAX),
                 );
             });
             ui.end_row();

@@ -73,7 +73,7 @@ impl Item {
         };
         match self {
             Self::Drawing(drawing) => drawing.visibility_bounds(),
-            Self::Note(note) => Some(card(&note.position, note.scale, note.size_upper_bound())),
+            Self::Note(note) => Some(note.visibility_bounds()),
             Self::Link(link) => Some(card(&link.position, link.scale, link.size_upper_bound())),
             Self::Image(image) => Some(image.world_bounds()),
         }

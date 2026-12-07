@@ -114,7 +114,18 @@ impl Zoom {
     }
 
     pub fn world_length(self, screen: f32) -> Coordinate {
-        Coordinate::from_float(f64::from(screen) / self.fraction).shift(-self.exponent)
+        self.world_units(f64::from(screen))
+    }
+
+    fn world_units(self, units: f64) -> Coordinate {
+        Coordinate::from_float(units / self.fraction).shift(-self.exponent)
+    }
+
+    pub fn world_delta_units(self, [x, y]: [f64; 2]) -> WorldPoint {
+        WorldPoint {
+            x: self.world_units(x),
+            y: self.world_units(y),
+        }
     }
 
     pub fn exact_screen_length(self, world: &Coordinate) -> Coordinate {
@@ -139,6 +150,11 @@ impl Zoom {
         (-8..=12)
             .contains(&exponent)
             .then(|| (self.fraction / original.fraction * 2.0_f64.powi(exponent)) as f32)
+    }
+
+    pub fn units_on_screen(self, original: Self, units: f64) -> f64 {
+        let exponent = self.exponent - original.exponent;
+        Coordinate::from_float(units / original.fraction).scaled(exponent) * self.fraction
     }
 
     pub fn is_default(&self) -> bool {
