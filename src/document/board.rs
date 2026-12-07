@@ -59,8 +59,14 @@ impl Board {
             max: camera.to_world(margin.max, viewport),
         };
         let pixel = camera.zoom.world_length(pixel);
-        self.visibility
-            .visible(&self.items, &area, &pixel)
+        let visible = self.visibility.visible(&self.items, &area, &pixel);
+        let is_fill = |index: &usize| matches!(&self.items[*index], Item::Fill(_));
+        let fill_count = visible.iter().filter(|index| is_fill(index)).count();
+        let mut visible = visible;
+        if fill_count != 0 {
+            visible.sort_by_key(|index| !is_fill(index));
+        }
+        let mut geometry: Vec<_> = visible
             .into_iter()
             .filter(|&index| !hidden(index))
             .map(|index| {
@@ -73,6 +79,10 @@ impl Board {
                 (index, geometry)
             })
             .filter(|(_, geometry)| viewport.intersects(geometry.bounds))
-            .collect()
+            .collect();
+        if fill_count != 0 {
+            geometry.sort_unstable_by_key(|(index, _)| *index);
+        }
+        geometry
     }
 }

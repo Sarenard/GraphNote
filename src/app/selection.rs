@@ -306,11 +306,16 @@ fn selection_frame(bounds: Rect, padding: f32, pixels_per_point: f32) -> Rect {
 }
 
 pub fn hit_test(geometry: &[(usize, ItemGeometry)], position: Pos2) -> Option<usize> {
-    geometry
-        .iter()
-        .rev()
-        .find(|(_, item)| item.contains(position))
-        .map(|&(index, _)| index)
+    let mut region = None;
+    for (index, item) in geometry.iter().rev() {
+        if item.contains(position) {
+            if !item.is_region() {
+                return Some(*index);
+            }
+            region.get_or_insert(*index);
+        }
+    }
+    region
 }
 
 #[cfg(test)]

@@ -23,7 +23,7 @@ pub struct Placement<'a> {
 }
 
 impl Placement<'_> {
-    fn project(&self, point: Pos2) -> Pos2 {
+    pub fn project(&self, point: Pos2) -> Pos2 {
         self.camera.to_screen(&self.world(point), self.viewport)
     }
 
@@ -64,6 +64,15 @@ impl Default for VectorArt {
 }
 
 impl VectorArt {
+    pub fn filled(path: tiny_skia::Path, fill: tiny_skia::FillRule, color: Color32) -> Self {
+        let [r, g, b, _] = color.to_srgba_unmultiplied();
+        let mut paint = tiny_skia::Paint::default();
+        paint.set_color_rgba8(r, g, b, 255);
+        let mut art = Self::default();
+        art.add(path, paint, fill, tiny_skia::Transform::identity());
+        art
+    }
+
     fn add(
         &mut self,
         path: tiny_skia::Path,

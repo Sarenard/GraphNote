@@ -1,4 +1,5 @@
 use egui::{Color32, Painter, Pos2, Rect, Vec2};
+use resvg::tiny_skia;
 
 use super::brush;
 
@@ -11,6 +12,7 @@ pub(super) enum ShapeHit {
     Card,
     Path { runs: Vec<Vec<Pos2>>, width: f32 },
     Footprints(Vec<Vec<Pos2>>),
+    Region(Vec<Vec<Pos2>>),
 }
 
 impl ItemGeometry {
@@ -62,6 +64,9 @@ impl ItemGeometry {
                         .iter()
                         .any(|polygon| inside_polygon(polygon, position))
             }
+            ShapeHit::Region(rings) => {
+                self.bounds.contains(position) && inside_region(rings, position)
+            }
         }
     }
 
@@ -83,21 +88,25 @@ impl ItemGeometry {
                     }),
                 })
             }
-            ShapeHit::Footprints(polygons) => polygons.iter().any(|polygon| {
-                [
+            ShapeHit::Footprints(polygons) | ShapeHit::Region(polygons) => {
+                let area_inside = [
                     area.left_top(),
                     area.right_top(),
                     area.right_bottom(),
                     area.left_bottom(),
                 ]
                 .into_iter()
-                .any(|point| inside_polygon(polygon, point))
-                    || edges(polygon).any(|(start, end)| {
-                        area.intersects(Rect::from_two_pos(start, end))
-                            && (start == end
-                                || area.intersects_ray(start, (end - start).normalized()))
-                    })
-            }),
+                .any(|point| self.contains(point));
+                area_inside
+                    || polygons
+                        .iter()
+                        .flat_map(|polygon| edges(polygon))
+                        .any(|(start, end)| {
+                            area.intersects(Rect::from_two_pos(start, end))
+                                && (start == end
+                                    || area.intersects_ray(start, (end - start).normalized()))
+                        })
+            }
         }
     }
 
@@ -119,11 +128,14 @@ impl ItemGeometry {
                         .any(|(from, to)| segments_touch(start, end, from, to, radius)),
                 })
             }
-            ShapeHit::Footprints(polygons) => polygons.iter().any(|polygon| {
-                inside_polygon(polygon, start)
-                    || inside_polygon(polygon, end)
-                    || edges(polygon).any(|(from, to)| segments_touch(start, end, from, to, radius))
-            }),
+            ShapeHit::Footprints(polygons) | ShapeHit::Region(polygons) => {
+                self.contains(start)
+                    || self.contains(end)
+                    || polygons
+                        .iter()
+                        .flat_map(|polygon| edges(polygon))
+                        .any(|(from, to)| segments_touch(start, end, from, to, radius))
+            }
         }
     }
 
@@ -136,6 +148,104 @@ impl ItemGeometry {
             shape: ShapeHit::Footprints(polygons),
         }
     }
+
+    pub(super) fn region(bounds: Rect, rings: Vec<Vec<Pos2>>) -> Self {
+        Self {
+            bounds,
+            shape: ShapeHit::Region(rings),
+        }
+    }
+
+    pub fn is_region(&self) -> bool {
+        matches!(self.shape, ShapeHit::Region(_))
+    }
+
+    pub fn paint_bucket_mask(&self, mask: &mut tiny_skia::Pixmap, transform: tiny_skia::Transform) {
+        let paint = tiny_skia::Paint {
+            anti_alias: false,
+            ..Default::default()
+        };
+        let mut path = tiny_skia::PathBuilder::new();
+        match &self.shape {
+            ShapeHit::Region(_) => return,
+            ShapeHit::Card => {
+                if let Some(rect) = tiny_skia::Rect::from_ltrb(
+                    self.bounds.left(),
+                    self.bounds.top(),
+                    self.bounds.right(),
+                    self.bounds.bottom(),
+                ) {
+                    path.push_rect(rect);
+                }
+            }
+            ShapeHit::Footprints(polygons) => {
+                for polygon in polygons {
+                    add_polygon(&mut path, polygon);
+                }
+            }
+            ShapeHit::Path { runs, width } => {
+                let width = width.max(transform.sx.recip());
+                for run in runs {
+                    if let Some((&first, remaining)) = run.split_first() {
+                        if remaining.is_empty() || remaining.iter().all(|&point| point == first) {
+                            let mut dot = tiny_skia::PathBuilder::new();
+                            dot.push_circle(first.x, first.y, width * 0.5);
+                            if let Some(dot) = dot.finish() {
+                                mask.fill_path(
+                                    &dot,
+                                    &paint,
+                                    tiny_skia::FillRule::Winding,
+                                    transform,
+                                    None,
+                                );
+                            }
+                        } else {
+                            path.move_to(first.x, first.y);
+                            for point in remaining {
+                                path.line_to(point.x, point.y);
+                            }
+                        }
+                    }
+                }
+                if let Some(path) = path.finish() {
+                    let stroke = tiny_skia::Stroke {
+                        width,
+                        line_cap: tiny_skia::LineCap::Round,
+                        line_join: tiny_skia::LineJoin::Round,
+                        ..Default::default()
+                    };
+                    mask.stroke_path(&path, &paint, &stroke, transform, None);
+                }
+                return;
+            }
+        }
+        if let Some(path) = path.finish() {
+            mask.fill_path(&path, &paint, tiny_skia::FillRule::Winding, transform, None);
+        }
+    }
+}
+
+pub(super) fn add_polygon(path: &mut tiny_skia::PathBuilder, points: &[Pos2]) {
+    if let Some((first, rest)) = points.split_first() {
+        path.move_to(first.x, first.y);
+        for point in rest {
+            path.line_to(point.x, point.y);
+        }
+        path.close();
+    }
+}
+
+fn inside_region(rings: &[Vec<Pos2>], point: Pos2) -> bool {
+    rings
+        .iter()
+        .flat_map(|ring| edges(ring))
+        .filter(|&(a, b)| {
+            (a.y > point.y) != (b.y > point.y)
+                && point.x < (b.x - a.x) * (point.y - a.y) / (b.y - a.y) + a.x
+        })
+        .count()
+        % 2
+        == 1
 }
 
 fn edges_open(points: &[Pos2]) -> impl Iterator<Item = (Pos2, Pos2)> {

@@ -1,4 +1,5 @@
 mod application;
+mod bucket;
 mod canvas;
 pub(crate) mod desktop;
 mod editing;

@@ -58,6 +58,7 @@ impl NotesGraph {
                         (Tool::Latex, "LaTeX"),
                         (Tool::Pen, "Stylo"),
                         (Tool::Eraser, "Gomme"),
+                        (Tool::Bucket, "Seau"),
                         (Tool::Arrow, "Flèche"),
                         (Tool::Link, "Lien"),
                         (Tool::Ocr, "OCR"),
@@ -79,6 +80,7 @@ impl NotesGraph {
                             && !selected
                         {
                             self.selection.clear();
+                            self.bucket_notice = None;
                             self.tool = tool;
                         }
                     }
@@ -168,6 +170,9 @@ impl NotesGraph {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let hint = match self.selection.len() {
                         0 if self.ocr_job.is_some() => "Reconnaissance du texte…".to_owned(),
+                        0 if self.tool == Tool::Bucket => {
+                            self.bucket_notice.unwrap_or(self.tool.hint()).to_owned()
+                        }
                         0 => self.tool.hint().to_owned(),
                         1 => "1 objet sélectionné  ·  Suppr pour effacer".to_owned(),
                         count => format!("{count} objets sélectionnés  ·  Suppr pour effacer"),

@@ -1,6 +1,8 @@
 use egui::{Painter, Rect, Vec2};
 
-use super::{Drawing, ImageBlock, ItemGeometry, NoteKind, TextNote, geometry::ShapeHit};
+use super::{
+    Drawing, FilledRegion, ImageBlock, ItemGeometry, NoteKind, TextNote, geometry::ShapeHit,
+};
 use crate::app::theme::Palette;
 use crate::board::{
     camera::{Camera, Zoom},
@@ -12,6 +14,7 @@ use crate::board::{
 pub enum Item {
     Note(TextNote),
     Drawing(Drawing),
+    Fill(FilledRegion),
     Link(LinkBlock),
     Image(ImageBlock),
 }
@@ -25,6 +28,7 @@ impl Item {
                     && (note.kind != NoteKind::Latex || note.source.chars().count() <= 4096)
             }
             Self::Drawing(drawing) => drawing.is_valid(),
+            Self::Fill(fill) => fill.is_valid(),
             Self::Image(image) => image.is_valid(),
             Self::Link(link) => {
                 !link.label.trim().is_empty()
@@ -50,6 +54,7 @@ impl Item {
                 shape: ShapeHit::Card,
             },
             Self::Drawing(drawing) => drawing.paint(painter, camera, viewport, palette.ink),
+            Self::Fill(fill) => fill.paint(painter, camera, viewport),
             Self::Image(image) => image.paint(painter, camera, viewport),
             Self::Link(link) => ItemGeometry {
                 bounds: link.paint(painter, camera, viewport, palette),
@@ -62,6 +67,7 @@ impl Item {
         match self {
             Self::Note(note) => note.clear_preview(),
             Self::Image(image) => image.clear_preview(),
+            Self::Fill(fill) => fill.clear_preview(),
             Self::Drawing(_) | Self::Link(_) => {}
         }
     }
@@ -73,6 +79,7 @@ impl Item {
         };
         match self {
             Self::Drawing(drawing) => drawing.visibility_bounds(),
+            Self::Fill(fill) => Some(fill.world_bounds()),
             Self::Note(note) => Some(note.visibility_bounds()),
             Self::Link(link) => Some(card(&link.position, link.scale, link.size_upper_bound())),
             Self::Image(image) => Some(image.world_bounds()),
@@ -99,6 +106,13 @@ impl Item {
                     camera.to_screen(&world.max, viewport),
                 )
             }
+            Self::Fill(fill) => {
+                let world = fill.world_bounds();
+                Rect::from_min_max(
+                    camera.to_screen(&world.min, viewport),
+                    camera.to_screen(&world.max, viewport),
+                )
+            }
             _ => bounds,
         }
     }
@@ -108,6 +122,7 @@ impl Item {
             Self::Note(note) => ItemPosition::Point(note.position.clone()),
             Self::Link(link) => ItemPosition::Point(link.position.clone()),
             Self::Image(image) => ItemPosition::Point(image.position.clone()),
+            Self::Fill(fill) => ItemPosition::Point(fill.position.clone()),
             Self::Drawing(drawing) => drawing.position(),
         }
     }
@@ -116,6 +131,7 @@ impl Item {
         match (self, origin) {
             (Self::Note(note), ItemPosition::Point(point)) => note.position = point.offset(delta),
             (Self::Link(link), ItemPosition::Point(point)) => link.position = point.offset(delta),
+            (Self::Fill(fill), ItemPosition::Point(point)) => fill.position = point.offset(delta),
             (Self::Image(image), ItemPosition::Point(point)) => {
                 image.position = point.offset(delta)
             }
@@ -129,6 +145,7 @@ impl Item {
         match (self, position) {
             (Self::Note(note), ItemPosition::Point(point)) => swap(&mut note.position, point),
             (Self::Link(link), ItemPosition::Point(point)) => swap(&mut link.position, point),
+            (Self::Fill(fill), ItemPosition::Point(point)) => swap(&mut fill.position, point),
             (Self::Image(image), ItemPosition::Point(point)) => swap(&mut image.position, point),
             (Self::Drawing(drawing), position) => drawing.swap_position(position),
             _ => unreachable!("position d’un autre type d’objet"),

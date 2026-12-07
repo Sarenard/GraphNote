@@ -157,6 +157,10 @@ impl NotesGraph {
             self.handle_eraser(ui, &response, &painter, &geometry);
             return;
         }
+        if self.tool == Tool::Bucket {
+            self.handle_bucket(ui, &response, &camera, &geometry, palette);
+            return;
+        }
         if self.tool == Tool::Ocr {
             self.show_ocr_area(ui, &response, &painter, &camera);
             return;
