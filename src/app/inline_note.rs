@@ -9,7 +9,11 @@ use crate::board::{
     items::{Item, NoteColor, NoteKind, NoteStyle, TextNote},
 };
 
-use super::{NotesGraph, Tool, theme::Palette};
+use super::{
+    NotesGraph, Tool,
+    editor::{NOTE_NEWLINE, consume_note_confirmation},
+    theme::Palette,
+};
 
 pub(super) struct InlineNote {
     position: WorldPoint,
@@ -87,7 +91,7 @@ impl NotesGraph {
             ui.ctx().request_repaint();
             return;
         }
-        let confirm = ui.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::Enter));
+        let confirm = consume_note_confirmation(ui.ctx());
         let room = self.viewport.shrink(8.0);
         let min_size = Vec2::new(draft.style.min_width, draft.style.min_height);
         let at = camera.to_screen(&draft.position, self.viewport);
@@ -120,6 +124,7 @@ impl NotesGraph {
                 ui.add(
                     TextEdit::multiline(&mut draft.source)
                         .id(field_id())
+                        .return_key(NOTE_NEWLINE)
                         .desired_rows(1)
                         .desired_width(min_size.x - 28.0)
                         .min_size(min_size)
@@ -235,13 +240,14 @@ mod tests {
 
         run(
             &mut app,
-            vec![key(Key::Enter, Modifiers::NONE), Event::Text("ici".into())],
-            Modifiers::NONE,
+            vec![key(Key::Enter, Modifiers::SHIFT), Event::Text("ici".into())],
+            Modifiers::SHIFT,
         );
+        assert_eq!(app.inline_note.as_ref().unwrap().source, "Écrire\nici");
         run(
             &mut app,
-            vec![key(Key::Enter, Modifiers::COMMAND)],
-            Modifiers::COMMAND,
+            vec![key(Key::Enter, Modifiers::NONE)],
+            Modifiers::NONE,
         );
         assert!(app.inline_note.is_none());
         let [Item::Note(note)] = app.document.active().items() else {

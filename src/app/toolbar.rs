@@ -174,7 +174,7 @@ impl NotesGraph {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let hint = match self.selection.len() {
                         _ if self.inline_note.is_some() => {
-                            "Ctrl + Entrée pour valider · Échap pour annuler".into()
+                            "Entrée pour valider · Maj + Entrée pour aller à la ligne · Échap pour annuler".into()
                         }
                         1.. if self.selection.transform_mode => {
                             "Cercle pour tourner (Maj pour cranter) · Carré pour redimensionner".into()

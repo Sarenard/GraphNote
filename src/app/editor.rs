@@ -1,4 +1,6 @@
-use eframe::egui::{self, Color32, Context, Id, Key, Modal, Modifiers, TextEdit, Ui};
+use eframe::egui::{
+    self, Color32, Context, Event, Id, Key, KeyboardShortcut, Modal, Modifiers, TextEdit, Ui,
+};
 
 use crate::board::{
     camera::Zoom,
@@ -10,6 +12,24 @@ pub enum EditorAction {
     Pending,
     Cancel,
     Save,
+}
+
+pub(super) const NOTE_NEWLINE: KeyboardShortcut =
+    KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter);
+
+pub(super) fn consume_note_confirmation(ctx: &Context) -> bool {
+    ctx.input_mut(|input| {
+        let count = input.events.len();
+        input.events.retain(|event| {
+            !matches!(
+                event,
+                Event::Key { key: Key::Enter, pressed: true, modifiers, .. }
+                    if modifiers.matches_exact(Modifiers::NONE)
+                        || modifiers.matches_exact(Modifiers::COMMAND)
+            )
+        });
+        input.events.len() != count
+    })
 }
 
 pub struct NoteEditor {
@@ -50,7 +70,7 @@ impl NoteEditor {
     }
 
     pub fn show(&mut self, ctx: &Context) -> EditorAction {
-        let confirm = ctx.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::Enter));
+        let confirm = consume_note_confirmation(ctx);
         let dialog = Modal::new(Id::new("note_editor")).show(ctx, |ui| {
             ui.set_width(410.0);
             let formula = self.kind == NoteKind::Latex;
@@ -62,6 +82,7 @@ impl NoteEditor {
             });
             ui.add_space(8.0);
             let mut field = TextEdit::multiline(&mut self.source)
+                .return_key(NOTE_NEWLINE)
                 .desired_width(f32::INFINITY)
                 .desired_rows(6);
             field = if formula {
