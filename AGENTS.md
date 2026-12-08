@@ -1,7 +1,7 @@
 # but global
 
 Le but général de ce projet est de faire une application utilisable par moi pour pouvoir travailler et prendre des notes.
-Elle prendra la forme d'un gigantesque tableau (blanc sur fond noir, ou inversement, togglable), dans lequel je peux agir.
+Elle prendra la forme d'un gigantesque tableau, dans lequel je peux agir.
 
 # spécifications
 
