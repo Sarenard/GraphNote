@@ -8,6 +8,7 @@ Les fichiers `mod.rs` déclarent les modules et leurs réexports. `src/main.rs` 
 | --- | --- |
 | `application.rs` | État de l’application et ordre de rendu des panneaux et dialogues. |
 | `toolbar.rs`, `tool.rs`, `theme.rs` | Commandes, choix de l’outil et de l’encre, zoom à droite et palette de l’interface. |
+| `frame_stats.rs` | Fréquence d’affichage et temps CPU par image dans la barre d’état. |
 | `canvas.rs` | Surface de travail, gestes du stylo et de la flèche, déplacement et zoom de la vue. |
 | `selection.rs`, `eraser.rs`, `bucket.rs` | Sélection, déplacements d’objets, gommage et remplissage des contours fermés. |
 | `navigation.rs`, `waypoints.rs` | Navigation entre tableaux, liste et éditeur des repères. |

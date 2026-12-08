@@ -4,6 +4,8 @@ OPTIMISE OPTIMISE OPTIMISE. Laisse ce truc dans les TODO, mais ne le run qu'une 
 
 # Fait
 
+Rajoute le nombre de FPS et le temps que prends une frame à render.
+
 Quand on importe un PDF, le texte (pas les images) je veux qu'il soit rendu en svg pour pouvoir bien zoomer dedans à l'infini. La page entière est conservée en SVG, avec ses images intégrées.
 
 Quand je choisis "option custom" pour la répartition des pages d'un PDF, fais en sorte que je puisse faire ça graphiquement avec une preview et tout.

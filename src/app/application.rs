@@ -10,6 +10,7 @@ use super::{
     editor::NoteEditor,
     eraser::Eraser,
     file_picker::FilePicker,
+    frame_stats::FrameStats,
     image_editor::ImageEditor,
     link_editor::LinkEditor,
     native_clipboard::{PasteJob, PasteKeys},
@@ -55,6 +56,7 @@ pub struct NotesGraph {
     pub(super) file_error: Option<String>,
     pub(super) close_warning: bool,
     pub(super) discard_changes: bool,
+    pub(super) frame_stats: FrameStats,
 }
 
 impl NotesGraph {
@@ -98,6 +100,7 @@ impl NotesGraph {
             file_error: None,
             close_warning: false,
             discard_changes: false,
+            frame_stats: FrameStats::default(),
         };
         app.update_title(ctx);
         app
@@ -109,7 +112,8 @@ impl eframe::App for NotesGraph {
         self.paste_keys.observe(input, self.menu_text_paste);
     }
 
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        self.frame_stats.update(ctx, frame);
         self.poll_ocr(ctx);
         let menu_was_open = egui::Popup::is_any_open(ctx);
         let (camera, dark) = (self.document.active().camera.clone(), self.document.dark);

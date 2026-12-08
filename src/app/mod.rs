@@ -7,6 +7,7 @@ mod editor;
 mod eraser;
 mod file_picker;
 mod files;
+mod frame_stats;
 mod image_editor;
 mod link_editor;
 mod native_clipboard;

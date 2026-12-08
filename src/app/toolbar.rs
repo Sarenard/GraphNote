@@ -211,6 +211,8 @@ impl NotesGraph {
                     {
                         self.open_image_editor(index);
                     }
+                    ui.label(RichText::new(self.frame_stats.label()).monospace().color(palette.muted))
+                        .on_hover_text("Images affichées par seconde et temps CPU de la dernière image, rendu compris.");
                     ui.add(
                         egui::Label::new(
                             RichText::new(format!("{hint}  ·  Espace + glisser  ·  Molette"))
