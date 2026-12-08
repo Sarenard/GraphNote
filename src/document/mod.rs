@@ -2,6 +2,7 @@ mod board;
 pub mod clipboard;
 pub mod history;
 mod model;
+mod paint_cache;
 pub mod storage;
 mod visibility;
 

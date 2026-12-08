@@ -198,11 +198,16 @@ impl Ord for Coordinate {
         let magnitude = |coordinate: &Self| {
             i64::from(coordinate.exponent) + coordinate.significand.bits() as i64
         };
+        let aligned_cmp = |first: &Self, second: &Self| {
+            let shifted = first.significand.magnitude() << (first.exponent - second.exponent);
+            shifted.cmp(second.significand.magnitude())
+        };
         let order = magnitude(self).cmp(&magnitude(other)).then_with(|| {
-            let exponent = self.exponent.min(other.exponent);
-            let first = self.significand.magnitude() << (self.exponent - exponent);
-            let second = other.significand.magnitude() << (other.exponent - exponent);
-            first.cmp(&second)
+            if self.exponent > other.exponent {
+                aligned_cmp(self, other)
+            } else {
+                aligned_cmp(other, self).reverse()
+            }
         });
         if sign == Sign::Minus {
             order.reverse()
@@ -340,6 +345,13 @@ impl WorldBounds {
             && self.max.x >= other.min.x
             && self.min.y <= other.max.y
             && self.max.y >= other.min.y
+    }
+
+    pub(crate) fn contains(&self, other: &Self) -> bool {
+        self.min.x <= other.min.x
+            && self.min.y <= other.min.y
+            && self.max.x >= other.max.x
+            && self.max.y >= other.max.y
     }
 
     pub fn extent(&self) -> Coordinate {

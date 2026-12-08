@@ -115,12 +115,12 @@ impl<T: PartialEq> ListEdit<T> {
 impl ListEdit<Item> {
     fn apply_items(self, board: &mut Board) -> Self {
         match &self {
-            Self::Replace(index, _) => board.visibility.item_changed(*index),
+            Self::Replace(index, _) => board.item_changed(*index),
             Self::Insert(entries)
                 if entries
                     .first()
                     .is_none_or(|(index, _)| *index == board.items.len()) => {}
-            _ => board.visibility.invalidate(),
+            _ => board.invalidate_items(),
         }
         self.apply(&mut board.items)
     }

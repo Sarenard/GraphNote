@@ -388,7 +388,7 @@ impl Camera {
 }
 
 pub struct Projection<'a> {
-    camera: &'a Camera,
+    pub(super) camera: &'a Camera,
     viewport_center: Pos2,
     scaled_center: [f64; 2],
 }

@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::HashSet;
 
 use crate::board::{
     coordinates::{Coordinate, WorldBounds},
@@ -6,12 +6,12 @@ use crate::board::{
 };
 
 const LEAF_SIZE: usize = 16;
-const MAX_PENDING: usize = 128;
+const MIN_REBUILD_THRESHOLD: usize = 128;
 
 #[derive(Default)]
 pub(super) struct VisibilityIndex {
     indexed: Option<Box<IndexedScene>>,
-    modified: BTreeSet<usize>,
+    modified: HashSet<usize>,
 }
 
 impl VisibilityIndex {
@@ -33,7 +33,9 @@ impl VisibilityIndex {
         pixel: &Coordinate,
     ) -> Vec<usize> {
         if self.indexed.as_ref().is_none_or(|scene| {
-            items.len() < scene.len || items.len() - scene.len + self.modified.len() > MAX_PENDING
+            items.len() < scene.len
+                || items.len() - scene.len + self.modified.len()
+                    > MIN_REBUILD_THRESHOLD.max(scene.len / 16)
         }) {
             self.indexed = Some(Box::new(IndexedScene::new(items)));
             self.modified.clear();
@@ -44,7 +46,14 @@ impl VisibilityIndex {
             .expect("index de visibilité initialisé");
         let mut visible = Vec::new();
         if let Some(tree) = &scene.tree {
-            tree.query(&scene.entries, area, pixel, &self.modified, &mut visible);
+            tree.query(
+                &scene.entries,
+                area,
+                pixel,
+                &self.modified,
+                &mut visible,
+                false,
+            );
         }
 
         // Recheck edits in place and new tail items while the tree remains reusable.
@@ -154,23 +163,25 @@ impl Node {
         entries: &[Entry],
         area: &WorldBounds,
         pixel: &Coordinate,
-        modified: &BTreeSet<usize>,
+        modified: &HashSet<usize>,
         found: &mut Vec<usize>,
+        inside: bool,
     ) {
-        if self.max_extent < *pixel || !self.bounds.intersects(area) {
+        if self.max_extent < *pixel || (!inside && !self.bounds.intersects(area)) {
             return;
         }
+        let inside = inside || area.contains(&self.bounds);
         if let Some(split) = &self.split {
             let (low, high) = entries.split_at(split.middle);
-            split.low.query(low, area, pixel, modified, found);
-            split.high.query(high, area, pixel, modified, found);
+            split.low.query(low, area, pixel, modified, found, inside);
+            split.high.query(high, area, pixel, modified, found, inside);
         } else {
             found.extend(
                 entries
                     .iter()
                     .filter(|entry| {
                         entry.extent >= *pixel
-                            && entry.bounds.intersects(area)
+                            && (inside || entry.bounds.intersects(area))
                             && !modified.contains(&entry.index)
                     })
                     .map(|entry| entry.index),

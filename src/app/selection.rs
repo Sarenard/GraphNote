@@ -591,7 +591,7 @@ mod tests {
                 viewport,
                 Palette::new(false),
                 PaintMode::Batched,
-                |_| false,
+                None,
             );
             assert!(geometry.is_empty());
             let area = Rect::from_center_size(viewport.center(), Vec2::splat(10.0));
@@ -670,7 +670,7 @@ mod tests {
                                 viewport,
                                 Palette::new(false),
                                 PaintMode::Batched,
-                                |_| false,
+                                None,
                             );
                             selection.edit(ui, &camera, viewport, board);
                             selection.update(ui, &response, board, &geometry, &camera);

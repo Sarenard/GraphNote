@@ -1,8 +1,9 @@
 use egui::{Painter, Rect, Vec2};
 
 use super::{
-    Drawing, FilledRegion, ImageBlock, ItemGeometry, NoteKind, TextNote, geometry::ShapeHit,
-    transform::TransformedItem,
+    Drawing, FilledRegion, ImageBlock, ItemGeometry, NoteKind, TextNote,
+    geometry::ShapeHit,
+    transform::{Placement, TransformedItem},
 };
 use crate::app::theme::Palette;
 use crate::board::{
@@ -88,15 +89,31 @@ impl Item {
     }
 
     pub fn transformed(&self, pivot: &WorldPoint, angle: f64, scale: f64) -> Option<Self> {
+        let placement = self.next_placement(pivot, angle, scale)?;
         Some(
-            Self::Transformed(TransformedItem::transformed(
-                self.ungrouped(),
-                pivot,
-                angle,
-                scale,
-            )?)
-            .with_group(self.group_id()),
+            Self::Transformed(TransformedItem::new(self.content().clone(), placement))
+                .with_group(self.group_id()),
         )
+    }
+
+    pub(crate) fn next_placement(
+        &self,
+        pivot: &WorldPoint,
+        angle: f64,
+        scale: f64,
+    ) -> Option<Placement> {
+        TransformedItem::next_placement(self.ungrouped(), pivot, angle, scale)
+    }
+
+    pub(crate) fn update_placement(&mut self, placement: Placement) {
+        match self {
+            Self::Grouped { item, .. } => item.update_placement(placement),
+            Self::Transformed(item) => {
+                item.placement = placement;
+                item.clear_bounds();
+            }
+            _ => unreachable!("objet en cours de transformation"),
+        }
     }
 
     pub fn is_valid(&self) -> bool {

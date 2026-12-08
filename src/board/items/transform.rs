@@ -1,6 +1,7 @@
 use std::{
     cell::OnceCell,
     f64::consts::{FRAC_PI_2, PI, TAU},
+    sync::Arc,
 };
 
 use egui::{Id, LayerId, Painter, Pos2, Rect, Shape, Vec2, epaint::Primitive};
@@ -16,7 +17,7 @@ use crate::{
 };
 
 #[derive(Clone, PartialEq, Deserialize, Serialize)]
-pub(super) struct Placement {
+pub(crate) struct Placement {
     anchor: WorldPoint,
     pub(super) position: WorldPoint,
     angle: f64,
@@ -58,25 +59,22 @@ impl TransformedItem {
         self.bounds.take();
     }
 
-    pub(super) fn transformed(
+    pub(super) fn next_placement(
         previous: &Item,
         pivot: &WorldPoint,
         angle: f64,
         scale: f64,
-    ) -> Option<Self> {
-        let (item, mut placement) = match previous {
-            Item::Transformed(transformed) => (&*transformed.item, transformed.placement.clone()),
+    ) -> Option<Placement> {
+        let mut placement = match previous {
+            Item::Transformed(transformed) => transformed.placement.clone(),
             item => {
                 let anchor = item.anchor().clone();
-                (
-                    item,
-                    Placement {
-                        anchor: anchor.clone(),
-                        position: anchor,
-                        angle: 0.0,
-                        scale: 1.0,
-                    },
-                )
+                Placement {
+                    anchor: anchor.clone(),
+                    position: anchor,
+                    angle: 0.0,
+                    scale: 1.0,
+                }
             }
         };
         let next_scale = placement.scale * scale;
@@ -87,7 +85,7 @@ impl TransformedItem {
         placement.position = pivot.offset(&linear.apply(&placement.position.difference(pivot)));
         placement.angle = normalize_angle(placement.angle + angle);
         placement.scale = next_scale;
-        Some(Self::new(item.clone(), placement))
+        Some(placement)
     }
 
     fn local_bounds(&self) -> Option<WorldBounds> {
@@ -187,13 +185,20 @@ impl TransformedItem {
         let layer = LayerId::new(painter.layer_id().order, Id::new("notesgraph_transform"));
         let scratch = Painter::new(painter.ctx().clone(), layer, local_viewport);
         let geometry = self.item.paint(&scratch, &local, local_viewport, palette);
-        let shapes = painter.ctx().graphics_mut(|graphics| {
+        let mut shapes = painter.ctx().graphics_mut(|graphics| {
             std::mem::take(graphics.entry(layer))
                 .all_entries()
                 .cloned()
                 .collect::<Vec<_>>()
         });
-        if !shapes.is_empty() {
+        if let [shape] = shapes.as_mut_slice()
+            && let Shape::Mesh(mesh) = &mut shape.shape
+        {
+            for vertex in &mut Arc::make_mut(mesh).vertices {
+                vertex.pos = rotate(vertex.pos);
+            }
+            painter.add(shapes.pop().expect("maillage projeté").shape);
+        } else if !shapes.is_empty() {
             for primitive in painter.ctx().tessellate(shapes, painter.pixels_per_point()) {
                 if let Primitive::Mesh(mut mesh) = primitive.primitive {
                     for vertex in &mut mesh.vertices {

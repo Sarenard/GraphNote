@@ -1,3 +1,5 @@
+use std::{collections::BTreeSet, sync::Arc};
+
 use egui::{Mesh, Painter, Rect, Shape};
 use serde::{Deserialize, Serialize};
 
@@ -6,11 +8,18 @@ use crate::{
     board::{
         camera::{Background, Camera},
         coordinates::{Coordinate, WorldBounds, WorldPoint},
-        items::{Item, ItemGeometry, ItemPosition},
+        items::{Item, ItemPosition},
     },
 };
 
-use super::{CanvasId, Waypoint, visibility::VisibilityIndex};
+use super::{
+    CanvasId, Waypoint,
+    paint_cache::{PaintCache, PaintStep, PaintView, PaintedItems},
+    visibility::VisibilityIndex,
+};
+
+const MIN_CACHED_STROKES: usize = 8;
+const MAX_CACHED_VERTICES: usize = 400_000;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PaintMode {
@@ -30,6 +39,8 @@ pub struct Board {
     pub waypoints: Vec<Waypoint>,
     #[serde(skip)]
     pub(super) visibility: VisibilityIndex,
+    #[serde(skip)]
+    pub(super) paint_cache: Option<PaintCache>,
 }
 
 impl Board {
@@ -50,6 +61,7 @@ impl Board {
                 .collect(),
             waypoints: self.waypoints.clone(),
             visibility: VisibilityIndex::default(),
+            paint_cache: None,
         }
     }
 
@@ -68,8 +80,18 @@ impl Board {
     pub(crate) fn swap_items(&mut self, entries: &mut [(usize, Item)]) {
         for (index, item) in entries {
             std::mem::swap(&mut self.items[*index], item);
-            self.visibility.item_changed(*index);
+            self.item_changed(*index);
         }
+    }
+
+    pub(super) fn item_changed(&mut self, index: usize) {
+        self.visibility.item_changed(index);
+        self.paint_cache = None;
+    }
+
+    pub(super) fn invalidate_items(&mut self) {
+        self.visibility.invalidate();
+        self.paint_cache = None;
     }
 
     pub fn items_overlapping(&mut self, area: Rect, camera: &Camera, viewport: Rect) -> Vec<usize> {
@@ -84,15 +106,36 @@ impl Board {
     pub fn move_items(&mut self, origins: &[(usize, ItemPosition)], delta: &WorldPoint) {
         for (index, position) in origins {
             self.items[*index].move_from(position, delta);
-            self.visibility.item_changed(*index);
+            self.item_changed(*index);
         }
     }
 
     pub fn swap_item_positions(&mut self, positions: &mut [(usize, ItemPosition)]) {
         for (index, position) in positions {
             self.items[*index].swap_position(position);
-            self.visibility.item_changed(*index);
+            self.item_changed(*index);
         }
+    }
+
+    pub(crate) fn preview_transform(
+        &mut self,
+        originals: &[(usize, Item)],
+        pivot: &WorldPoint,
+        angle: f64,
+        scale: f64,
+    ) -> bool {
+        let placements: Option<Vec<_>> = originals
+            .iter()
+            .map(|(_, item)| item.next_placement(pivot, angle, scale))
+            .collect();
+        let Some(placements) = placements else {
+            return false;
+        };
+        for ((index, _), placement) in originals.iter().zip(placements) {
+            self.items[*index].update_placement(placement);
+            self.item_changed(*index);
+        }
+        true
     }
 
     pub(crate) fn paint_items(
@@ -102,9 +145,26 @@ impl Board {
         viewport: Rect,
         palette: Palette,
         mode: PaintMode,
-        hidden: impl Fn(usize) -> bool,
-    ) -> Vec<(usize, ItemGeometry)> {
+        hidden: Option<&BTreeSet<usize>>,
+    ) -> PaintedItems {
         let pixels_per_point = painter.pixels_per_point();
+        let view = PaintView {
+            camera,
+            viewport,
+            clip: painter.clip_rect(),
+            pixels_per_point,
+            ink: palette.ink,
+            mode,
+            item_count: self.items.len(),
+        };
+        let retain = mode != PaintMode::Interactive && hidden.is_none();
+        if retain
+            && let Some(cache) = &self.paint_cache
+            && cache.matches(&view)
+        {
+            return cache.paint(&mut self.items, painter, palette);
+        }
+        self.paint_cache = None;
         let pixel = pixels_per_point.recip();
         let margin = viewport.expand(pixel);
         let area = WorldBounds {
@@ -120,21 +180,34 @@ impl Board {
             visible.sort_by_key(|index| !is_fill(index));
         }
         let hit_geometry = mode != PaintMode::Display;
+        let projection = camera.projector(viewport);
         let mut geometry = Vec::new();
         let mut batch = Mesh::default();
-        let flush = |batch: &mut Mesh| {
+        let mut steps = Vec::new();
+        let mut stroke_count = 0;
+        let mut cached_vertices = 0;
+        let mut flush = |batch: &mut Mesh, steps: &mut Vec<PaintStep>| {
             if !batch.is_empty() {
-                painter.add(Shape::mesh(std::mem::take(batch)));
+                cached_vertices += batch.vertices.len();
+                let shape = Shape::mesh(std::mem::take(batch));
+                if retain && cached_vertices <= MAX_CACHED_VERTICES {
+                    steps.push(PaintStep::Strokes(shape.clone()));
+                }
+                painter.add(shape);
             }
         };
-        for index in visible.into_iter().filter(|&index| !hidden(index)) {
+        for index in visible
+            .into_iter()
+            .filter(|index| hidden.is_none_or(|hidden| !hidden.contains(index)))
+        {
             let item = &mut self.items[index];
             let bounds = if mode != PaintMode::Interactive
                 && let Some(drawing) = item.batch_drawing()
                 && drawing.can_batch(camera.zoom, pixels_per_point, palette.ink)
             {
+                stroke_count += 1;
                 drawing.paint_batched(
-                    camera,
+                    &projection,
                     viewport,
                     pixels_per_point,
                     palette.ink,
@@ -142,11 +215,14 @@ impl Board {
                     hit_geometry,
                 )
             } else {
-                flush(&mut batch);
+                flush(&mut batch, &mut steps);
                 let new_layout = matches!(item.content(), Item::Note(note) if !note.has_layout());
                 let bounds = item.paint(painter, camera, viewport, palette);
                 if new_layout {
                     self.visibility.item_changed(index);
+                }
+                if retain {
+                    steps.push(PaintStep::Item(index));
                 }
                 hit_geometry.then_some(bounds)
             };
@@ -156,9 +232,13 @@ impl Board {
                 geometry.push((index, bounds));
             }
         }
-        flush(&mut batch);
+        flush(&mut batch, &mut steps);
         if fill_count != 0 {
             geometry.sort_unstable_by_key(|(index, _)| *index);
+        }
+        let geometry = Arc::new(geometry);
+        if retain && stroke_count >= MIN_CACHED_STROKES && cached_vertices <= MAX_CACHED_VERTICES {
+            self.paint_cache = Some(PaintCache::new(view, steps, Arc::clone(&geometry)));
         }
         geometry
     }
@@ -169,6 +249,58 @@ mod tests {
     use super::*;
     use crate::board::items::{Drawing, DrawingPath};
     use egui::{Color32, Context, LayerId, Pos2, RawInput, Vec2, epaint::Primitive, pos2};
+
+    #[test]
+    fn cached_paint_reuses_hit_geometry_until_an_item_or_view_changes() {
+        let dot = |x| {
+            Item::Drawing(Drawing::new(
+                DrawingPath::Freehand(vec![WorldPoint::from_units(x, 0.0)]),
+                None,
+            ))
+        };
+        let mut board = Board {
+            items: (0..MIN_CACHED_STROKES + 1)
+                .map(|i| dot(i as f64 * 8.0))
+                .collect(),
+            ..Board::default()
+        };
+        let viewport = Rect::from_min_size(Pos2::ZERO, Vec2::splat(200.0));
+        let camera = Camera::default();
+        let ctx = Context::default();
+        let _ = ctx.run(RawInput::default(), |ctx| {
+            let painter = Painter::new(ctx.clone(), LayerId::background(), viewport);
+            let draw = |board: &mut Board, camera: &Camera, hidden| {
+                board.paint_items(
+                    &painter,
+                    camera,
+                    viewport,
+                    Palette::new(false),
+                    PaintMode::Batched,
+                    hidden,
+                )
+            };
+            let first = draw(&mut board, &camera, None);
+            assert!(Arc::ptr_eq(&first, &draw(&mut board, &camera, None)));
+            let not_drawn = BTreeSet::from([0]);
+            assert_eq!(draw(&mut board, &camera, Some(&not_drawn))[0].0, 1);
+            assert_eq!(draw(&mut board, &camera, None)[0].0, 0);
+
+            let previous = board.items()[0].position();
+            board.move_items(&[(0, previous)], &WorldPoint::from_units(400.0, 0.0));
+            let moved = draw(&mut board, &camera, None);
+            assert_eq!(moved[0].0, 1);
+            assert_eq!(moved.len(), MIN_CACHED_STROKES);
+            assert!(Arc::ptr_eq(&moved, &draw(&mut board, &camera, None)));
+
+            board.items.push(dot(-10.0));
+            let appended = draw(&mut board, &camera, None);
+            assert_eq!(appended.len(), MIN_CACHED_STROKES + 1);
+            let mut panned = camera.clone();
+            panned.pan(Vec2::new(1.0, 0.0));
+            let shifted = draw(&mut board, &panned, None);
+            assert_eq!(shifted[0].1.bounds.min.x, appended[0].1.bounds.min.x + 1.0);
+        });
+    }
 
     #[test]
     fn batching_keeps_stroke_order_geometry_and_highlighter_compositing() {
@@ -203,7 +335,7 @@ mod tests {
                     viewport,
                     Palette::new(false),
                     mode,
-                    |_| false,
+                    None,
                 );
                 if mode == PaintMode::Display {
                     assert!(geometry.is_empty());

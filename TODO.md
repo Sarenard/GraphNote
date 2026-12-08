@@ -1,8 +1,10 @@
 # A faire
 
-OPTIMISE OPTIMISE OPTIMISE. Laisse ce truc dans les TODO, mais ne le run qu'une fois par prompt au max, en optimisant tout ce que tu peux. (fais le EN DERNIER si y a plus rien dans le #a faire). Structures de données smart etc.
+OPTIMISE OPTIMISE OPTIMISE. Laisse ce truc dans les TODO, mais ne le run qu'une fois par prompt au max, en optimisant tout ce que tu peux. (fais le EN DERNIER si y a plus rien dans le #a faire). Structures de données smart etc Hésite pas à te demander ce que ferait un expert en informatique si il devait optimiser ce qu'il se passe (structures de donénes utiles, optimisations pratiques...), demande moi au besoin, puis fait le.
 
 # Fait
+
+Optimiser le rendu sur les grands tableaux en réutilisant les maillages à vue fixe, en filtrant par sous-arbre et en conservant les mises en page pendant la transformation.
 
 Grouper les maillages des traits de stylo au rendu, hors des gestes de sélection.
 

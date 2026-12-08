@@ -15,6 +15,7 @@ use crate::{
 use super::{
     NotesGraph, Tool,
     editor::NoteEditor,
+    eraser::Eraser,
     link_editor::LinkEditor,
     navigation::Navigation,
     ocr::Ocr,
@@ -116,11 +117,7 @@ impl NotesGraph {
             self.viewport,
             palette,
             mode,
-            |index| {
-                self.eraser
-                    .as_ref()
-                    .is_some_and(|eraser| eraser.hides(index))
-            },
+            self.eraser.as_ref().map(Eraser::hidden),
         );
         if let Some(gesture) = &self.drawing
             && !gesture.dismisses_menu

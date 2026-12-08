@@ -168,23 +168,20 @@ impl TransformDrag {
             }
         } else {
             let pivot = camera.to_world(self.handles.pivot, viewport);
-            let change = |index, item: &Item| {
-                item.transformed(&pivot, delta.0, delta.1)
-                    .map(|item| (index, item))
-            };
-            let changes: Option<Vec<_>> = if let Some(originals) = &self.originals {
-                originals
-                    .iter()
-                    .map(|(index, item)| change(*index, item))
-                    .collect()
+            if let Some(originals) = &self.originals {
+                if !board.preview_transform(originals, &pivot, delta.0, delta.1) {
+                    return;
+                }
             } else {
-                indices
-                    .map(|index| change(index, &board.items()[index]))
-                    .collect()
-            };
-            let Some(mut changes) = changes else { return };
-            board.swap_items(&mut changes);
-            if self.originals.is_none() {
+                let changes: Option<Vec<_>> = indices
+                    .map(|index| {
+                        board.items()[index]
+                            .transformed(&pivot, delta.0, delta.1)
+                            .map(|item| (index, item))
+                    })
+                    .collect();
+                let Some(mut changes) = changes else { return };
+                board.swap_items(&mut changes);
                 self.originals = Some(changes);
             }
         }

@@ -160,6 +160,9 @@ impl Document {
                 "Le tableau de destination est introuvable dans ce fichier.",
             ));
         }
+        if self.active != id {
+            self.active_mut().paint_cache = None;
+        }
         self.active = id;
         Ok(())
     }

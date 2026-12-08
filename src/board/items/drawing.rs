@@ -8,7 +8,7 @@ use egui::{Color32, Mesh, Painter, Pos2, Rect, emath::TSTransform};
 
 use super::{ItemGeometry, ItemPosition, brush, geometry::point_segment_distance_sq, stroke_mesh};
 use crate::board::{
-    camera::{Camera, Zoom},
+    camera::{Camera, Projection, Zoom},
     coordinates::{Coordinate, WorldBounds, WorldPoint},
 };
 
@@ -305,7 +305,8 @@ impl Drawing {
             });
         }
         let clip = viewport.expand(screen_width * 0.5 + pixels_per_point.recip());
-        if let Some(mut projection) = self.cached_projection(camera, viewport, pixels_per_point) {
+        let project = camera.projector(viewport);
+        if let Some(mut projection) = self.cached_projection(&project, viewport, pixels_per_point) {
             let geometry = ItemGeometry::path(projection.runs(clip), screen_width);
             if stroke_mesh::suitable(screen_width * pixels_per_point, ink) {
                 if geometry.bounds.size().max_elem() * pixels_per_point >= 1.0 {
@@ -336,18 +337,19 @@ impl Drawing {
 
     pub(crate) fn paint_batched(
         &self,
-        camera: &Camera,
+        project: &Projection<'_>,
         viewport: Rect,
         pixels_per_point: f32,
         ink: Color32,
         batch: &mut Mesh,
         hit_geometry: bool,
     ) -> Option<ItemGeometry> {
+        let camera = project.camera;
         let ink = self.color.unwrap_or(ink);
         let width = self.world_width();
         let screen_width = camera.zoom.screen_length(width);
         let clip = viewport.expand(screen_width * 0.5 + pixels_per_point.recip());
-        if let Some(mut projection) = self.cached_projection(camera, viewport, pixels_per_point) {
+        if let Some(mut projection) = self.cached_projection(project, viewport, pixels_per_point) {
             let geometry = if hit_geometry || !clip.contains_rect(projection.bounds) {
                 Some(ItemGeometry::path(projection.runs(clip), screen_width))
             } else {
@@ -421,7 +423,7 @@ impl Drawing {
 
     fn cached_projection(
         &self,
-        camera: &Camera,
+        projector: &Projection<'_>,
         viewport: Rect,
         pixels_per_point: f32,
     ) -> Option<StrokeProjection<'_>> {
@@ -432,7 +434,7 @@ impl Drawing {
             return None;
         }
         let world = self.world_bounds()?;
-        let projector = camera.projector(viewport);
+        let camera = projector.camera;
         let bounds =
             Rect::from_min_max(projector.project(&world.min), projector.project(&world.max));
         if [bounds.min, bounds.max].iter().any(|&corner| {

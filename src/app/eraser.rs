@@ -14,8 +14,8 @@ pub(super) struct Eraser {
 }
 
 impl Eraser {
-    pub(super) fn hides(&self, index: usize) -> bool {
-        self.hits.contains(&index)
+    pub(super) fn hidden(&self) -> &BTreeSet<usize> {
+        &self.hits
     }
 
     fn sweep(&mut self, end: Pos2, geometry: &[(usize, ItemGeometry)], items: &[Item]) {
