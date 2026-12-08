@@ -1,4 +1,5 @@
 mod brush;
+mod cutout;
 mod drawing;
 mod fill;
 mod geometry;
@@ -10,6 +11,7 @@ mod stroke_mesh;
 mod svg_page;
 mod transform;
 
+pub(crate) use cutout::{ErasePath, screen_cutouts};
 pub use drawing::{Drawing, DrawingPath};
 pub use fill::FilledRegion;
 pub use geometry::ItemGeometry;

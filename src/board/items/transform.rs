@@ -51,7 +51,10 @@ impl TransformedItem {
         self.placement.scale.is_normal()
             && self.placement.scale.is_sign_positive()
             && (-PI..=PI).contains(&self.placement.angle)
-            && !matches!(&*self.item, Item::Grouped { .. } | Item::Transformed(_))
+            && !matches!(
+                &*self.item,
+                Item::Grouped { .. } | Item::Transformed(_) | Item::Erased(_)
+            )
             && self.item.is_valid()
     }
 
@@ -245,13 +248,13 @@ fn unit_rotation(angle: f64) -> (f64, f64) {
     }
 }
 
-struct Linear {
+pub(super) struct Linear {
     a: Coordinate,
     b: Coordinate,
 }
 
 impl Linear {
-    fn new(angle: f64, scale: f64) -> Self {
+    pub(super) fn new(angle: f64, scale: f64) -> Self {
         let (sin, cos) = unit_rotation(angle);
         let scale = Coordinate::from_float(scale);
         Self {
@@ -260,7 +263,7 @@ impl Linear {
         }
     }
 
-    fn apply(&self, point: &WorldPoint) -> WorldPoint {
+    pub(super) fn apply(&self, point: &WorldPoint) -> WorldPoint {
         WorldPoint {
             x: &(&self.a * &point.x) - &(&self.b * &point.y),
             y: &(&self.b * &point.x) + &(&self.a * &point.y),

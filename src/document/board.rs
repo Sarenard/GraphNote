@@ -1,6 +1,10 @@
-use std::{collections::BTreeSet, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ops::RangeInclusive,
+    sync::Arc,
+};
 
-use egui::{Mesh, Painter, Rect, Shape};
+use egui::{Mesh, Painter, Pos2, Rect, Shape};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -8,7 +12,7 @@ use crate::{
     board::{
         camera::{Background, Camera},
         coordinates::{Coordinate, WorldBounds, WorldPoint},
-        items::{Item, ItemPosition, NoteDimensions},
+        items::{Item, ItemPosition, NoteDimensions, screen_cutouts},
     },
 };
 
@@ -26,6 +30,15 @@ pub(crate) enum PaintMode {
     Interactive,
     Batched,
     Display,
+}
+
+pub(crate) enum ErasePreview<'a> {
+    Objects(&'a BTreeSet<usize>),
+    Parts {
+        points: &'a [Pos2],
+        hits: &'a BTreeMap<usize, Vec<RangeInclusive<usize>>>,
+        radius: f32,
+    },
 }
 
 #[derive(Default, Deserialize, Serialize)]
@@ -139,8 +152,8 @@ impl Board {
         let Some(placements) = placements else {
             return false;
         };
-        for ((index, _), placement) in originals.iter().zip(placements) {
-            self.items[*index].update_placement(placement);
+        for ((index, original), placement) in originals.iter().zip(placements) {
+            self.items[*index].update_placement(original, placement, angle, scale);
             self.item_changed(*index);
         }
         true
@@ -153,7 +166,7 @@ impl Board {
         viewport: Rect,
         palette: Palette,
         mode: PaintMode,
-        hidden: Option<&BTreeSet<usize>>,
+        erasing: Option<ErasePreview<'_>>,
     ) -> PaintedItems {
         let pixels_per_point = painter.pixels_per_point();
         let view = PaintView {
@@ -165,7 +178,7 @@ impl Board {
             mode,
             item_count: self.items.len(),
         };
-        let retain = mode != PaintMode::Interactive && hidden.is_none();
+        let retain = mode != PaintMode::Interactive && erasing.is_none();
         if retain
             && let Some(cache) = &self.paint_cache
             && cache.matches(&view)
@@ -194,6 +207,19 @@ impl Board {
         let mut steps = Vec::new();
         let mut stroke_count = 0;
         let mut cached_vertices = 0;
+        let (hidden, targets, cutouts) = match erasing {
+            Some(ErasePreview::Objects(hidden)) => (Some(hidden), None, Vec::new()),
+            Some(ErasePreview::Parts {
+                points,
+                hits,
+                radius,
+            }) => (
+                None,
+                Some(hits),
+                screen_cutouts(points, radius, pixels_per_point, viewport),
+            ),
+            None => (None, None, Vec::new()),
+        };
         let mut flush = |batch: &mut Mesh, steps: &mut Vec<PaintStep>| {
             if !batch.is_empty() {
                 cached_vertices += batch.vertices.len();
@@ -209,7 +235,13 @@ impl Board {
             .filter(|index| hidden.is_none_or(|hidden| !hidden.contains(index)))
         {
             let item = &mut self.items[index];
+            let cutouts = if targets.is_some_and(|hits| hits.contains_key(&index)) {
+                cutouts.as_slice()
+            } else {
+                &[]
+            };
             let bounds = if mode != PaintMode::Interactive
+                && cutouts.is_empty()
                 && let Some(drawing) = item.batch_drawing()
                 && drawing.can_batch(camera.zoom, pixels_per_point, palette.ink)
             {
@@ -225,7 +257,7 @@ impl Board {
             } else {
                 flush(&mut batch, &mut steps);
                 let new_layout = matches!(item.content(), Item::Note(note) if !note.has_layout());
-                let bounds = item.paint(painter, camera, viewport, palette);
+                let bounds = item.paint_with_cutouts(painter, camera, viewport, palette, cutouts);
                 if new_layout {
                     self.visibility.item_changed(index);
                 }
@@ -290,7 +322,10 @@ mod tests {
             let first = draw(&mut board, &camera, None);
             assert!(Arc::ptr_eq(&first, &draw(&mut board, &camera, None)));
             let not_drawn = BTreeSet::from([0]);
-            assert_eq!(draw(&mut board, &camera, Some(&not_drawn))[0].0, 1);
+            assert_eq!(
+                draw(&mut board, &camera, Some(ErasePreview::Objects(&not_drawn)))[0].0,
+                1
+            );
             assert_eq!(draw(&mut board, &camera, None)[0].0, 0);
 
             let previous = board.items()[0].position();

@@ -123,7 +123,7 @@ impl NotesGraph {
             self.viewport,
             palette,
             mode,
-            self.eraser.as_ref().map(Eraser::hidden),
+            self.eraser.as_ref().map(Eraser::preview),
         );
         if let Some(gesture) = &self.drawing
             && !gesture.dismisses_menu
@@ -185,7 +185,7 @@ impl NotesGraph {
             return;
         }
         if self.tool == Tool::Eraser {
-            self.handle_eraser(ui, &response, &painter, &geometry);
+            self.handle_eraser(ui, &response, &painter, &camera, &geometry);
             return;
         }
         if self.tool == Tool::Bucket {

@@ -10,6 +10,7 @@ use crate::{
 use super::{
     NotesGraph, Tool,
     editor::EditorAction,
+    eraser::EraserMode,
     link_editor::show_choices,
     theme::{Palette, chrome},
     waypoints::{self, WaypointAction, WaypointEditor},
@@ -66,6 +67,22 @@ impl NotesGraph {
                                 .suffix(" px"),
                         )
                         .on_hover_text("Épaisseur du prochain trait à l’écran · Ctrl + molette");
+                    }
+                    if self.tool == Tool::Eraser {
+                        ui.add_enabled_ui(available, |ui| {
+                            ui.selectable_value(
+                                &mut self.eraser_mode,
+                                EraserMode::Objects,
+                                "Objet entier",
+                            )
+                            .on_hover_text("Supprimer les objets touchés par la gomme");
+                            ui.selectable_value(
+                                &mut self.eraser_mode,
+                                EraserMode::Parts,
+                                "Par zone",
+                            )
+                            .on_hover_text("Creuser les objets sous la gomme pour révéler le fond");
+                        });
                     }
                     ui.separator();
                     let trail = self.document.ancestry();

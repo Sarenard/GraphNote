@@ -11,6 +11,7 @@ use crate::board::{
 use super::{
     NotesGraph, Tool,
     editing::EditAction,
+    eraser::EraserMode,
     files::FileAction,
     theme::{ACCENT, Palette, chrome},
 };
@@ -187,6 +188,9 @@ impl NotesGraph {
                         0 if self.ocr_job.is_some() => "Reconnaissance du texte…".to_owned(),
                         0 if self.tool == Tool::Bucket => {
                             self.bucket_notice.unwrap_or(self.tool.hint()).to_owned()
+                        }
+                        0 if self.tool == Tool::Eraser && self.eraser_mode == EraserMode::Parts => {
+                            "Glissez pour effacer une partie des objets".into()
                         }
                         0 => self.tool.hint().to_owned(),
                         1 if self.selection.indices().next().is_some_and(|index| {

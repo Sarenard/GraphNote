@@ -2,7 +2,7 @@ use egui::{Painter, Rect, Vec2};
 
 use super::{
     Drawing, FilledRegion, ImageBlock, ItemGeometry, NoteFrame, NoteKind, TextNote,
-    geometry::ShapeHit,
+    cutout::{CutOutline, ErasePath, ErasedItem, paint_cutouts},
     transform::{Placement, TransformedItem},
 };
 use crate::app::theme::Palette;
@@ -21,6 +21,7 @@ pub enum Item {
     Image(ImageBlock),
     Grouped { id: u64, item: Box<Item> },
     Transformed(TransformedItem),
+    Erased(ErasedItem),
 }
 
 impl Item {
@@ -49,6 +50,7 @@ impl Item {
         match self {
             Self::Grouped { item, .. } => item.content(),
             Self::Transformed(item) => item.item.content(),
+            Self::Erased(item) => item.item.content(),
             item => item,
         }
     }
@@ -60,6 +62,7 @@ impl Item {
                 item.clear_bounds();
                 item.item.content_mut()
             }
+            Self::Erased(item) => item.item.content_mut(),
             item => item,
         }
     }
@@ -69,6 +72,7 @@ impl Item {
             Self::Transformed(item) => {
                 Self::Transformed(TransformedItem::new(self, item.placement.clone()))
             }
+            Self::Erased(item) => Self::Erased(item.with_item(self.with_placement_of(&item.item))),
             _ => self,
         };
         placed.with_group(existing.group_id())
@@ -81,6 +85,24 @@ impl Item {
         }
     }
 
+    fn placement_item(&self) -> &Self {
+        match self.ungrouped() {
+            Self::Erased(item) => &item.item,
+            item => item,
+        }
+    }
+
+    pub(crate) fn add_cutouts(self, cuts: Vec<ErasePath>) -> Self {
+        match self {
+            Self::Grouped { id, item } => item.add_cutouts(cuts).with_group(Some(id)),
+            Self::Erased(mut item) => {
+                item.add(cuts);
+                Self::Erased(item)
+            }
+            item => Self::Erased(ErasedItem::new(item, cuts)),
+        }
+    }
+
     pub(crate) fn batch_drawing(&self) -> Option<&Drawing> {
         match self.ungrouped() {
             Self::Drawing(drawing) => Some(drawing),
@@ -90,10 +112,15 @@ impl Item {
 
     pub fn transformed(&self, pivot: &WorldPoint, angle: f64, scale: f64) -> Option<Self> {
         let placement = self.next_placement(pivot, angle, scale)?;
-        Some(
-            Self::Transformed(TransformedItem::new(self.content().clone(), placement))
-                .with_group(self.group_id()),
-        )
+        let placed = Self::Transformed(TransformedItem::new(self.content().clone(), placement));
+        let placed = if let Self::Erased(original) = self.ungrouped() {
+            let mut item = original.with_item(placed);
+            item.transform_cuts(original, angle, scale);
+            Self::Erased(item)
+        } else {
+            placed
+        };
+        Some(placed.with_group(self.group_id()))
     }
 
     pub(crate) fn next_placement(
@@ -102,12 +129,28 @@ impl Item {
         angle: f64,
         scale: f64,
     ) -> Option<Placement> {
-        TransformedItem::next_placement(self.ungrouped(), pivot, angle, scale)
+        TransformedItem::next_placement(self.placement_item(), pivot, angle, scale)
     }
 
-    pub(crate) fn update_placement(&mut self, placement: Placement) {
+    pub(crate) fn update_placement(
+        &mut self,
+        original: &Self,
+        placement: Placement,
+        angle: f64,
+        scale: f64,
+    ) {
         match self {
-            Self::Grouped { item, .. } => item.update_placement(placement),
+            Self::Grouped { item, .. } => {
+                item.update_placement(original.ungrouped(), placement, angle, scale)
+            }
+            Self::Erased(item) => {
+                let Self::Erased(original) = original else {
+                    unreachable!("masque d’origine")
+                };
+                item.item
+                    .update_placement(&original.item, placement, angle, scale);
+                item.transform_cuts(original, angle, scale);
+            }
             Self::Transformed(item) => {
                 item.placement = placement;
                 item.clear_bounds();
@@ -128,6 +171,7 @@ impl Item {
             Self::Image(image) => image.is_valid(),
             Self::Grouped { id, item } => *id != 0 && item.group_id().is_none() && item.is_valid(),
             Self::Transformed(item) => item.is_valid(),
+            Self::Erased(item) => item.is_valid(),
             Self::Link(link) => {
                 !link.label.trim().is_empty()
                     && link
@@ -147,19 +191,36 @@ impl Item {
         palette: Palette,
     ) -> ItemGeometry {
         match self {
-            Self::Note(note) => ItemGeometry {
-                bounds: note.paint(painter, camera, viewport, palette),
-                shape: ShapeHit::Card,
-            },
+            Self::Note(note) => ItemGeometry::card(note.paint(painter, camera, viewport, palette)),
             Self::Drawing(drawing) => drawing.paint(painter, camera, viewport, palette.ink),
             Self::Fill(fill) => fill.paint(painter, camera, viewport),
             Self::Image(image) => image.paint(painter, camera, viewport),
-            Self::Link(link) => ItemGeometry {
-                bounds: link.paint(painter, camera, viewport, palette),
-                shape: ShapeHit::Card,
-            },
+            Self::Link(link) => ItemGeometry::card(link.paint(painter, camera, viewport, palette)),
             Self::Grouped { item, .. } => item.paint(painter, camera, viewport, palette),
             Self::Transformed(item) => item.paint(painter, camera, viewport, palette),
+            Self::Erased(item) => item.paint(painter, camera, viewport, palette, &[]),
+        }
+    }
+
+    pub(crate) fn paint_with_cutouts(
+        &mut self,
+        painter: &Painter,
+        camera: &Camera,
+        viewport: Rect,
+        palette: Palette,
+        cutouts: &[CutOutline],
+    ) -> ItemGeometry {
+        if cutouts.is_empty() {
+            return self.paint(painter, camera, viewport, palette);
+        }
+        match self {
+            Self::Grouped { item, .. } => {
+                item.paint_with_cutouts(painter, camera, viewport, palette, cutouts)
+            }
+            Self::Erased(item) => item.paint(painter, camera, viewport, palette, cutouts),
+            item => paint_cutouts(painter, cutouts.to_vec(), || {
+                item.paint(painter, camera, viewport, palette)
+            }),
         }
     }
 
@@ -168,6 +229,7 @@ impl Item {
             Self::Note(note) => note.clear_preview(),
             Self::Fill(fill) => fill.clear_preview(),
             Self::Grouped { item, .. } => item.clear_preview(),
+            Self::Erased(item) => item.item.clear_preview(),
             Self::Transformed(item) => {
                 item.clear_bounds();
                 item.item.clear_preview();
@@ -189,6 +251,7 @@ impl Item {
             Self::Image(image) => Some(image.world_bounds()),
             Self::Grouped { item, .. } => item.visibility_bounds(),
             Self::Transformed(item) => item.visibility_bounds(),
+            Self::Erased(item) => item.item.visibility_bounds(),
         }
     }
 
@@ -202,6 +265,7 @@ impl Item {
         match self {
             Self::Grouped { item, .. } => item.selection_bounds(geometry, camera, viewport),
             Self::Transformed(item) => item.selection_bounds(geometry, camera, viewport),
+            Self::Erased(item) => item.item.selection_bounds(geometry, camera, viewport),
             Self::Drawing(drawing) => drawing.selection_bounds(camera, viewport).union(bounds),
             _ if bounds.is_negative() || matches!(self, Self::Image(_) | Self::Fill(_)) => {
                 self.visibility_bounds().map_or(Rect::NOTHING, |world| {
@@ -222,6 +286,7 @@ impl Item {
             Self::Drawing(drawing) => drawing.position(),
             Self::Grouped { item, .. } => item.position(),
             Self::Transformed(item) => ItemPosition::Point(item.placement.position.clone()),
+            Self::Erased(item) => item.item.position(),
         }
     }
 
@@ -230,7 +295,7 @@ impl Item {
             return None;
         };
         let size = note.layout_size()?;
-        let transformed = match self.ungrouped() {
+        let transformed = match self.placement_item() {
             Self::Transformed(item) => Some(item),
             _ => None,
         };
@@ -274,6 +339,7 @@ impl Item {
             Self::Drawing(drawing) => drawing.anchor(),
             Self::Grouped { item, .. } => item.anchor(),
             Self::Transformed(item) => &item.placement.position,
+            Self::Erased(item) => item.item.anchor(),
         }
     }
 
@@ -287,6 +353,7 @@ impl Item {
             }
             (Self::Drawing(drawing), position) => drawing.move_from(position, delta),
             (Self::Grouped { item, .. }, position) => item.move_from(position, delta),
+            (Self::Erased(item), position) => item.item.move_from(position, delta),
             (Self::Transformed(item), ItemPosition::Point(point)) => {
                 item.placement.position = point.offset(delta);
             }
@@ -303,6 +370,7 @@ impl Item {
             (Self::Image(image), ItemPosition::Point(point)) => swap(&mut image.position, point),
             (Self::Drawing(drawing), position) => drawing.swap_position(position),
             (Self::Grouped { item, .. }, position) => item.swap_position(position),
+            (Self::Erased(item), position) => item.item.swap_position(position),
             (Self::Transformed(item), ItemPosition::Point(point)) => {
                 swap(&mut item.placement.position, point)
             }

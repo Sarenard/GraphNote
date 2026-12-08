@@ -116,6 +116,14 @@ pub(super) fn paint_projected(painter: &Painter, runs: &[Vec<Pos2>], width: f32,
 }
 
 fn projected_capsule(start: Pos2, end: Pos2, radius: f32, steps: usize, color: Color32) -> Shape {
+    Shape::convex_polygon(
+        capsule_outline(start, end, radius, steps),
+        color,
+        Stroke::NONE,
+    )
+}
+
+pub(super) fn capsule_outline(start: Pos2, end: Pos2, radius: f32, steps: usize) -> Vec<Pos2> {
     let direction = end - start;
     let angle = direction.y.atan2(direction.x) - std::f32::consts::FRAC_PI_2;
     let sweep = std::f32::consts::PI / steps as f32;
@@ -126,10 +134,10 @@ fn projected_capsule(start: Pos2, end: Pos2, radius: f32, steps: usize, color: C
             outline.push(center + normal * radius);
         }
     }
-    Shape::convex_polygon(outline, color, Stroke::NONE)
+    outline
 }
 
-struct Capsule {
+pub(super) struct Capsule {
     start: [Coordinate; 2],
     end: [Coordinate; 2],
     delta: [Coordinate; 2],
@@ -139,7 +147,12 @@ struct Capsule {
 }
 
 impl Capsule {
-    fn new(camera: &Camera, start: &WorldPoint, end: &WorldPoint, radius: &Coordinate) -> Self {
+    pub(super) fn new(
+        camera: &Camera,
+        start: &WorldPoint,
+        end: &WorldPoint,
+        radius: &Coordinate,
+    ) -> Self {
         let project = |point: &WorldPoint| {
             let delta = point.difference(&camera.center);
             [
@@ -178,7 +191,12 @@ impl Capsule {
         }
     }
 
-    fn clip(&self, rect: Rect, pixels_per_point: f32, sample_interior: bool) -> Vec<Pos2> {
+    pub(super) fn clip(
+        &self,
+        rect: Rect,
+        pixels_per_point: f32,
+        sample_interior: bool,
+    ) -> Vec<Pos2> {
         let corners = corners(rect);
         if corners
             .iter()

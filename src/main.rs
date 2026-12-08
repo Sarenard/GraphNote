@@ -27,6 +27,7 @@ fn main() -> std::process::ExitCode {
         }
     };
     let options = eframe::NativeOptions {
+        stencil_buffer: 8,
         viewport: eframe::egui::ViewportBuilder::default()
             .with_inner_size([1180.0, 760.0])
             .with_min_inner_size([790.0, 480.0])

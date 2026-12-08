@@ -1,11 +1,12 @@
 use egui::{Color32, ColorImage, Mesh, Painter, Pos2, Rect, TextureOptions, Vec2};
 use resvg::tiny_skia;
 
-use super::{brush, stroke_mesh};
+use super::{brush, cutout::CutOutline, stroke_mesh};
 
 pub struct ItemGeometry {
     pub bounds: Rect,
     pub(super) shape: ShapeHit,
+    pub(super) cutouts: Vec<CutOutline>,
 }
 
 pub(super) enum ShapeHit {
@@ -16,6 +17,14 @@ pub(super) enum ShapeHit {
 }
 
 impl ItemGeometry {
+    pub(crate) fn card(bounds: Rect) -> Self {
+        Self {
+            bounds,
+            shape: ShapeHit::Card,
+            cutouts: Vec::new(),
+        }
+    }
+
     pub(super) fn append_brush_mesh(&self, mesh: &mut Mesh, ink: Color32, pixels_per_point: f32) {
         if self.bounds.size().max_elem() * pixels_per_point >= 1.0
             && let ShapeHit::Path { runs, width } = &self.shape
@@ -120,10 +129,15 @@ impl ItemGeometry {
                 bounds.expand(width * 0.5)
             },
             shape: ShapeHit::Path { runs, width },
+            cutouts: Vec::new(),
         }
     }
 
     pub fn contains(&self, position: Pos2) -> bool {
+        self.contains_underlying(position) && !self.cutouts.iter().any(|cut| cut.contains(position))
+    }
+
+    fn contains_underlying(&self, position: Pos2) -> bool {
         match &self.shape {
             ShapeHit::Card => self.bounds.contains(position),
             ShapeHit::Path { runs, width } => {
@@ -156,6 +170,14 @@ impl ItemGeometry {
     }
 
     pub fn touches_segment(&self, start: Pos2, end: Pos2, radius: f32) -> bool {
+        self.touches_underlying(start, end, radius)
+            && !self
+                .cutouts
+                .iter()
+                .any(|cut| cut.encloses_sweep(start, end, radius))
+    }
+
+    pub(crate) fn touches_underlying(&self, start: Pos2, end: Pos2, radius: f32) -> bool {
         let hits_rect = |rect: Rect| {
             rect.intersects(Rect::from_two_pos(start, end))
                 && (start == end || rect.intersects_ray(start, (end - start).normalized()))
@@ -174,8 +196,8 @@ impl ItemGeometry {
                 })
             }
             ShapeHit::Footprints(polygons) | ShapeHit::Region(polygons) => {
-                self.contains(start)
-                    || self.contains(end)
+                self.contains_underlying(start)
+                    || self.contains_underlying(end)
                     || polygons
                         .iter()
                         .flat_map(|polygon| edges(polygon))
@@ -191,6 +213,7 @@ impl ItemGeometry {
         Self {
             bounds,
             shape: ShapeHit::Footprints(polygons),
+            cutouts: Vec::new(),
         }
     }
 
@@ -198,6 +221,7 @@ impl ItemGeometry {
         Self {
             bounds,
             shape: ShapeHit::Region(rings),
+            cutouts: Vec::new(),
         }
     }
 
@@ -206,7 +230,44 @@ impl ItemGeometry {
     }
 
     pub fn paint_bucket_mask(&self, mask: &mut tiny_skia::Pixmap, transform: tiny_skia::Transform) {
-        self.paint_mask(mask, transform, false, transform.sx.recip());
+        if self.is_region() {
+            return;
+        }
+        let min_width = transform.sx.recip();
+        if self.cutouts.is_empty() {
+            self.paint_mask(mask, transform, false, min_width);
+            return;
+        }
+        let Some(mut item) = tiny_skia::Pixmap::new(mask.width(), mask.height()) else {
+            return;
+        };
+        self.paint_mask(&mut item, transform, false, min_width);
+        let mut cutouts = tiny_skia::PathBuilder::new();
+        for cut in &self.cutouts {
+            add_polygon(&mut cutouts, &cut.points);
+        }
+        if let Some(cutouts) = cutouts.finish() {
+            let clear = tiny_skia::Paint {
+                anti_alias: false,
+                blend_mode: tiny_skia::BlendMode::Clear,
+                ..Default::default()
+            };
+            item.fill_path(
+                &cutouts,
+                &clear,
+                tiny_skia::FillRule::Winding,
+                transform,
+                None,
+            );
+        }
+        mask.draw_pixmap(
+            0,
+            0,
+            item.as_ref(),
+            &tiny_skia::PixmapPaint::default(),
+            tiny_skia::Transform::identity(),
+            None,
+        );
     }
 
     fn paint_mask(
@@ -357,6 +418,23 @@ fn inside_polygon(polygon: &[Pos2], point: Pos2) -> bool {
 mod tests {
     use super::*;
     use egui::pos2;
+
+    #[test]
+    fn a_cut_opens_a_gap_in_the_bucket_mask_without_clearing_other_items() {
+        let viewport = Rect::from_min_max(pos2(0.0, 0.0), pos2(100.0, 100.0));
+        let mut line = ItemGeometry::path(vec![vec![pos2(10.0, 50.0), pos2(90.0, 50.0)]], 5.0);
+        line.cutouts = crate::board::items::screen_cutouts(&[pos2(50.0, 50.0)], 9.0, 1.0, viewport);
+        let mut mask = tiny_skia::Pixmap::new(100, 100).unwrap();
+        let transform = tiny_skia::Transform::identity();
+        line.paint_bucket_mask(&mut mask, transform);
+        assert!(!line.contains(pos2(50.0, 50.0)));
+        assert_eq!(mask.pixel(50, 50).unwrap().alpha(), 0);
+        assert_eq!(mask.pixel(40, 50).unwrap().alpha(), 255);
+        let other_line = ItemGeometry::path(vec![vec![pos2(50.0, 10.0), pos2(50.0, 90.0)]], 4.0);
+        other_line.paint_bucket_mask(&mut mask, transform);
+        line.paint_bucket_mask(&mut mask, transform);
+        assert_eq!(mask.pixel(50, 50).unwrap().alpha(), 255);
+    }
 
     #[test]
     fn a_fast_eraser_sweep_hits_the_stroke_between_pointer_events() {

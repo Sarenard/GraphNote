@@ -1,43 +1,153 @@
-use std::collections::BTreeSet;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ops::RangeInclusive,
+};
 
-use egui::{CursorIcon, Event, Key, Painter, PointerButton, Pos2, Response, Stroke, Ui};
+use egui::{CursorIcon, Event, Key, Painter, PointerButton, Pos2, Rect, Response, Stroke, Ui};
 
-use crate::board::items::{Item, ItemGeometry};
+use crate::{
+    board::{
+        camera::Camera,
+        items::{ErasePath, ItemGeometry},
+    },
+    document::{Board, ErasePreview},
+};
 
 use super::{NotesGraph, theme::ACCENT};
 
 const RADIUS: f32 = 9.0;
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum EraserMode {
+    #[default]
+    Objects,
+    Parts,
+}
+
 pub(super) struct Eraser {
     last: Pos2,
-    hits: BTreeSet<usize>,
+    marks: Erasure,
+}
+
+enum Erasure {
+    Objects(BTreeSet<usize>),
+    Parts {
+        points: Vec<Pos2>,
+        hits: BTreeMap<usize, Vec<RangeInclusive<usize>>>,
+    },
+}
+
+struct EraseView<'a> {
+    camera: &'a Camera,
+    viewport: Rect,
+    geometry: &'a [(usize, ItemGeometry)],
+    pixels_per_point: f32,
+}
+
+impl EraseView<'_> {
+    fn touched_parts(&self, board: &mut Board, start: Pos2, end: Pos2) -> Vec<usize> {
+        let area = Rect::from_two_pos(start, end)
+            .expand(RADIUS)
+            .intersect(self.viewport);
+        if area.is_negative() {
+            return Vec::new();
+        }
+        let projector = self.camera.projector(self.viewport);
+        board
+            .items_overlapping(area, self.camera, self.viewport)
+            .into_iter()
+            .filter(
+                |&index| match self.geometry.binary_search_by_key(&index, |entry| entry.0) {
+                    Ok(painted) => self.geometry[painted]
+                        .1
+                        .touches_underlying(start, end, RADIUS),
+                    Err(_) => board.items()[index]
+                        .visibility_bounds()
+                        .is_some_and(|world| {
+                            let bounds = Rect::from_min_max(
+                                projector.project(&world.min),
+                                projector.project(&world.max),
+                            );
+                            bounds.size().max_elem() * self.pixels_per_point <= 1.0
+                                && ItemGeometry::card(bounds).touches_underlying(start, end, RADIUS)
+                        }),
+                },
+            )
+            .collect()
+    }
 }
 
 impl Eraser {
-    pub(super) fn hidden(&self) -> &BTreeSet<usize> {
-        &self.hits
+    fn new(mode: EraserMode, at: Pos2) -> Self {
+        Self {
+            last: at,
+            marks: match mode {
+                EraserMode::Objects => Erasure::Objects(BTreeSet::new()),
+                EraserMode::Parts => Erasure::Parts {
+                    points: vec![at],
+                    hits: BTreeMap::new(),
+                },
+            },
+        }
     }
 
-    fn sweep(&mut self, end: Pos2, geometry: &[(usize, ItemGeometry)], items: &[Item]) {
-        let groups: BTreeSet<_> = geometry
-            .iter()
-            .filter(|(_, shape)| shape.touches_segment(self.last, end, RADIUS))
-            .filter_map(|(index, _)| {
-                self.hits
-                    .insert(*index)
-                    .then(|| items[*index].group_id())
-                    .flatten()
-            })
-            .collect();
-        if !groups.is_empty() {
-            self.hits
-                .extend(items.iter().enumerate().filter_map(|(index, item)| {
-                    item.group_id()
-                        .filter(|id| groups.contains(id))
-                        .map(|_| index)
-                }));
+    pub(super) fn preview(&self) -> ErasePreview<'_> {
+        match &self.marks {
+            Erasure::Objects(hits) => ErasePreview::Objects(hits),
+            Erasure::Parts { points, hits } => ErasePreview::Parts {
+                points,
+                hits,
+                radius: RADIUS,
+            },
         }
+    }
+
+    fn sweep(&mut self, end: Pos2, view: &EraseView<'_>, board: &mut Board) -> bool {
+        let changed = match &mut self.marks {
+            Erasure::Objects(hits) => {
+                let count = hits.len();
+                let items = board.items();
+                let groups: BTreeSet<_> = view
+                    .geometry
+                    .iter()
+                    .filter(|(_, shape)| shape.touches_segment(self.last, end, RADIUS))
+                    .filter_map(|(index, _)| {
+                        hits.insert(*index)
+                            .then(|| items[*index].group_id())
+                            .flatten()
+                    })
+                    .collect();
+                if !groups.is_empty() {
+                    hits.extend(items.iter().enumerate().filter_map(|(index, item)| {
+                        item.group_id()
+                            .filter(|id| groups.contains(id))
+                            .map(|_| index)
+                    }));
+                }
+                hits.len() != count
+            }
+            Erasure::Parts { points, hits } => {
+                let start = points.len() - 1;
+                let moved = self.last != end;
+                if moved {
+                    points.push(end);
+                }
+                let stop = points.len() - 1;
+                for index in view.touched_parts(board, self.last, end) {
+                    let ranges = hits.entry(index).or_default();
+                    if let Some(last) = ranges.last_mut()
+                        && *last.end() == start
+                    {
+                        *last = *last.start()..=stop;
+                    } else {
+                        ranges.push(start..=stop);
+                    }
+                }
+                moved && !hits.is_empty()
+            }
+        };
         self.last = end;
+        changed
     }
 }
 
@@ -47,6 +157,7 @@ impl NotesGraph {
         ui: &Ui,
         response: &Response,
         painter: &Painter,
+        camera: &Camera,
         geometry: &[(usize, ItemGeometry)],
     ) {
         if let Some(position) = response.hover_pos() {
@@ -54,8 +165,14 @@ impl NotesGraph {
             response.clone().on_hover_cursor(CursorIcon::Crosshair);
         }
 
-        let mut removed = None;
-        let items = self.document.active().items();
+        let mut finished = None;
+        let view = EraseView {
+            camera,
+            viewport: response.rect,
+            geometry,
+            pixels_per_point: ui.pixels_per_point(),
+        };
+        let board = self.document.active_mut();
         let changed = ui.input(|input| {
             if !input.focused || input.key_pressed(Key::Escape) {
                 return self.eraser.take().is_some();
@@ -69,18 +186,13 @@ impl NotesGraph {
                         pressed: true,
                         ..
                     } if response.contains_pointer() && response.rect.contains(pos) => {
-                        let mut gesture = Eraser {
-                            last: pos,
-                            hits: BTreeSet::new(),
-                        };
-                        gesture.sweep(pos, geometry, items);
+                        let mut gesture = Eraser::new(self.eraser_mode, pos);
+                        gesture.sweep(pos, &view, board);
                         self.eraser = Some(gesture);
                         changed = true;
                     }
                     Event::PointerMoved(pos) if let Some(gesture) = &mut self.eraser => {
-                        let hits = gesture.hits.len();
-                        gesture.sweep(pos, geometry, items);
-                        changed |= hits != gesture.hits.len();
+                        changed |= gesture.sweep(pos, &view, board);
                     }
                     Event::PointerButton {
                         pos,
@@ -88,11 +200,9 @@ impl NotesGraph {
                         pressed: false,
                         ..
                     } if let Some(mut gesture) = self.eraser.take() => {
-                        gesture.sweep(pos, geometry, items);
-                        if !gesture.hits.is_empty() {
-                            removed = Some(gesture.hits.into_iter().collect());
-                            changed = true;
-                        }
+                        gesture.sweep(pos, &view, board);
+                        finished = Some(gesture.marks);
+                        changed = true;
                     }
                     Event::PointerGone => changed |= self.eraser.take().is_some(),
                     _ => {}
@@ -100,13 +210,171 @@ impl NotesGraph {
             }
             changed
         });
-        if let Some(removed) = removed {
-            self.edits.delete_items(&mut self.document, removed);
+        let edited = match finished {
+            Some(Erasure::Objects(hits)) if !hits.is_empty() => {
+                self.edits
+                    .delete_items(&mut self.document, hits.into_iter().collect());
+                true
+            }
+            Some(Erasure::Parts { points, hits }) if !hits.is_empty() => {
+                let items = board.items();
+                let points: Vec<_> = points
+                    .into_iter()
+                    .map(|pos| camera.to_world(pos, response.rect))
+                    .collect();
+                let radius = camera.zoom.world_length(RADIUS);
+                let edits = hits
+                    .into_iter()
+                    .map(|(index, ranges)| {
+                        let item = &items[index];
+                        let cuts = ranges
+                            .into_iter()
+                            .map(|range| ErasePath::new(&points[range], item.anchor(), &radius))
+                            .collect();
+                        (index, item.clone().add_cutouts(cuts))
+                    })
+                    .collect();
+                self.edits.replace_items(&mut self.document, edits)
+            }
+            _ => false,
+        };
+        if edited {
             self.storage.changed();
             self.pen_anchor = None;
         }
         if changed {
             ui.ctx().request_repaint();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{Context, RawInput, Rect, Vec2, pos2};
+
+    use crate::{
+        app::Tool,
+        board::{
+            coordinates::{Coordinate, WorldPoint},
+            items::{Drawing, DrawingPath, Item, NoteKind, TextNote},
+        },
+        document::{Document, storage::Storage},
+    };
+
+    #[test]
+    fn a_local_gesture_cuts_all_overlapping_objects_in_one_undo_step() {
+        let ctx = Context::default();
+        let directory = tempfile::tempdir().unwrap();
+        let document = Document::default();
+        let storage =
+            Storage::save_as(directory.path().join("Test.notesgraph"), &document, false).unwrap();
+        let mut app = NotesGraph::new(&ctx, storage, document);
+        app.tool = Tool::Eraser;
+        app.eraser_mode = EraserMode::Parts;
+        let card = Item::Note(TextNote::new(
+            WorldPoint::from_units(-80.0, -25.0),
+            "Une note".into(),
+            NoteKind::Text,
+        ));
+        let line = |y| {
+            Item::Drawing(Drawing::new(
+                DrawingPath::Freehand(vec![
+                    WorldPoint::from_units(-95.0, y),
+                    WorldPoint::from_units(95.0, y),
+                ]),
+                None,
+            ))
+            .with_group(Some(1))
+        };
+        let mut tiny = Drawing::new(DrawingPath::Freehand(vec![WorldPoint::ZERO]), None);
+        tiny.set_width(Coordinate::from_float(0.1));
+        app.edits.append_items(
+            &mut app.document,
+            vec![
+                card,
+                line(0.0),
+                line(80.0),
+                Item::Drawing(tiny).with_group(Some(1)),
+            ],
+        );
+        let original = serde_json::to_value(app.document.active().items()).unwrap();
+
+        let viewport = Rect::from_min_size(Pos2::ZERO, Vec2::new(500.0, 400.0));
+        let button = |at, pressed| Event::PointerButton {
+            pos: at,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let run = |app: &mut NotesGraph, events| {
+            let _ = ctx.run(
+                RawInput {
+                    screen_rect: Some(viewport),
+                    events,
+                    ..RawInput::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default()
+                        .frame(egui::Frame::NONE)
+                        .show(ctx, |ui| {
+                            app.show_canvas(ui, super::super::theme::Palette::new(true), false);
+                        });
+                },
+            );
+        };
+        let start = pos2(145.0, 200.0);
+        let end = pos2(348.0, 200.0);
+        run(&mut app, vec![]);
+        run(
+            &mut app,
+            vec![Event::PointerMoved(start), button(start, true)],
+        );
+        run(&mut app, vec![Event::PointerMoved(end)]);
+        run(&mut app, vec![button(end, false)]);
+        let cut = serde_json::to_value(app.document.active().items()).unwrap();
+        assert!(cut[0]["Erased"]["item"].get("Note").is_some());
+        assert!(
+            cut[1]["Grouped"]["item"]["Erased"]["item"]
+                .get("Drawing")
+                .is_some()
+        );
+        assert_eq!(cut[2], original[2]);
+        assert!(
+            cut[3]["Grouped"]["item"]["Erased"]["item"]
+                .get("Drawing")
+                .is_some()
+        );
+        let saved = serde_json::to_vec(&app.document).unwrap();
+        let reopened = Document::read(saved.as_slice()).unwrap();
+        assert_eq!(
+            serde_json::to_value(reopened.active().items()).unwrap(),
+            cut
+        );
+        assert!(app.edits.undo(&mut app.document));
+        assert_eq!(
+            serde_json::to_value(app.document.active().items()).unwrap(),
+            original
+        );
+        assert!(app.edits.redo(&mut app.document));
+        assert_eq!(
+            serde_json::to_value(app.document.active().items()).unwrap(),
+            cut
+        );
+
+        app.eraser_mode = EraserMode::Objects;
+        // Object mode still erases an entire group, even after a local cut.
+        let second_line = pos2(250.0, 280.0);
+        run(
+            &mut app,
+            vec![Event::PointerMoved(second_line), button(second_line, true)],
+        );
+        run(&mut app, vec![button(second_line, false)]);
+        assert_eq!(app.document.active().items().len(), 1);
+        assert!(app.edits.undo(&mut app.document));
+        assert_eq!(
+            serde_json::to_value(app.document.active().items()).unwrap(),
+            cut
+        );
     }
 }
