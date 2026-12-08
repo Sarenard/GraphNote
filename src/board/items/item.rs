@@ -259,6 +259,7 @@ impl Item {
             edge_points,
             size,
             dimensions: note.dimensions(),
+            min_side: note.style.min_side(),
             screen_unit,
             angle,
         })

@@ -3,7 +3,7 @@ use std::f64::consts::{FRAC_PI_2, FRAC_PI_4};
 use egui::{Color32, CursorIcon, Painter, Pos2, Rect, Stroke, StrokeKind, Vec2};
 
 use crate::{
-    board::items::{NoteDimensions, NoteFrame, NoteStyle},
+    board::items::{NoteDimensions, NoteFrame},
     document::Board,
 };
 
@@ -110,7 +110,7 @@ impl NoteResize {
         let dy = cos * f64::from(delta.y) - sin * f64::from(delta.x);
         let resize = |side: usize, movement: f64| {
             (self.frame.size[side] + movement / self.frame.screen_unit)
-                .clamp(f64::from(NoteStyle::MIN_SIDE), f64::from(f32::MAX)) as f32
+                .clamp(f64::from(self.frame.min_side), f64::from(f32::MAX)) as f32
         };
         let mut next = self.original;
         if !matches!(self.handle, ResizeHandle::Height) && dx.abs() >= 0.5 {

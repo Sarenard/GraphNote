@@ -75,6 +75,8 @@ pub struct NoteStyle {
     pub vertical: Alignment,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub wrap_to_width: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub without_box: bool,
     pub color: Option<NoteColor>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background: Option<NoteColor>,
@@ -91,7 +93,26 @@ impl Default for NoteStyle {
 }
 
 impl NoteStyle {
-    pub(crate) const MIN_SIDE: f32 = 32.0;
+    pub(crate) fn for_insertion(without_box: bool) -> Self {
+        if without_box {
+            Self {
+                without_box,
+                min_width: 0.0,
+                min_height: 0.0,
+                ..Self::default()
+            }
+        } else {
+            Self::default()
+        }
+    }
+
+    pub(crate) fn padding(self) -> f32 {
+        if self.without_box { 0.0 } else { 14.0 }
+    }
+
+    pub(crate) fn min_side(self) -> f32 {
+        if self.without_box { 0.0 } else { 32.0 }
+    }
 
     fn legacy() -> Self {
         Self {
@@ -101,6 +122,7 @@ impl NoteStyle {
             horizontal: Alignment::Start,
             vertical: Alignment::Start,
             wrap_to_width: false,
+            without_box: false,
             color: None,
             background: None,
         }
@@ -112,7 +134,7 @@ impl NoteStyle {
     pub(super) fn is_valid(self) -> bool {
         [self.font_size, self.min_width, self.min_height]
             .into_iter()
-            .zip([8.0, Self::MIN_SIDE, Self::MIN_SIDE])
+            .zip([8.0, self.min_side(), self.min_side()])
             .all(|(value, minimum)| value.is_finite() && value >= minimum)
     }
 }
@@ -128,6 +150,7 @@ pub(crate) struct NoteFrame {
     pub edge_points: [Pos2; 3],
     pub size: [f64; 2],
     pub dimensions: NoteDimensions,
+    pub min_side: f32,
     pub screen_unit: f64,
     pub angle: f64,
 }
@@ -195,9 +218,16 @@ impl TextNote {
 
     pub(super) fn visibility_bounds(&self) -> WorldBounds {
         let font = f64::from(self.style.font_size);
-        let size = if let Some(preview) = &self.preview {
-            self.content_size(preview.size)
-        } else if self.kind == NoteKind::Latex
+        if let Some(preview) = &self.preview {
+            let content = self.content_size(preview.size);
+            let size = self.card_size(content);
+            if !self.style.without_box {
+                return self.bounds_from_size(size);
+            }
+            let origin = self.content_origin(content, size);
+            return self.visual_bounds(size, &origin, &preview.art);
+        }
+        let size = if self.kind == NoteKind::Latex
             && (self.source.contains(r"\hspace") || self.source.contains(r"\rule"))
         {
             // Explicit dimensions can be much larger than the text. Refine
@@ -255,19 +285,53 @@ impl TextNote {
     }
 
     fn wrap_width(&self) -> f64 {
-        let width = f64::from(self.style.min_width) - 28.0;
+        let width = f64::from(self.style.min_width) - 2.0 * f64::from(self.style.padding());
         if self.style.wrap_to_width {
-            width
+            width.max(1.0)
         } else {
             width.max(512.0)
         }
     }
 
     fn card_size(&self, [width, height]: [f64; 2]) -> [f64; 2] {
+        let padding = 2.0 * f64::from(self.style.padding());
         [
-            (width + 28.0).max(f64::from(self.style.min_width)),
-            (height + 28.0).max(f64::from(self.style.min_height)),
+            (width + padding).max(f64::from(self.style.min_width)),
+            (height + padding).max(f64::from(self.style.min_height)),
         ]
+    }
+
+    fn content_origin(&self, content: [f64; 2], size: [f64; 2]) -> WorldPoint {
+        let padding = f64::from(self.style.padding());
+        let inset = |axis: usize, alignment: Alignment| {
+            padding
+                + (size[axis] - content[axis] - 2.0 * padding).max(0.0)
+                    * f64::from(alignment.fraction())
+        };
+        self.position.offset(&self.scale.world_delta_units([
+            inset(0, self.style.horizontal),
+            inset(1, self.style.vertical),
+        ]))
+    }
+
+    fn visual_bounds(&self, size: [f64; 2], origin: &WorldPoint, art: &VectorArt) -> WorldBounds {
+        let mut world = self.bounds_from_size(size);
+        let ink = art.bounds();
+        if self.style.without_box && ink.is_positive() {
+            let point =
+                |corner: Pos2| {
+                    let unit = self.font_scale();
+                    origin.offset(&self.scale.world_delta_units([
+                        f64::from(corner.x) * unit,
+                        f64::from(corner.y) * unit,
+                    ]))
+                };
+            world.include(&WorldBounds {
+                min: point(ink.min),
+                max: point(ink.max),
+            });
+        }
+        world
     }
 
     fn bounds_from_size(&self, size: [f64; 2]) -> WorldBounds {
@@ -345,7 +409,8 @@ impl TextNote {
         let preview = self.preview.as_ref().expect("note mise en page");
         let content = self.content_size(preview.size);
         let size = self.card_size(content);
-        let world = self.bounds_from_size(size);
+        let origin = self.content_origin(content, size);
+        let world = self.visual_bounds(size, &origin, &preview.art);
         let bounds = Rect::from_min_max(
             camera.to_screen(&world.min, viewport),
             camera.to_screen(&world.max, viewport),
@@ -353,17 +418,13 @@ impl TextNote {
         if viewport.intersects(bounds)
             && bounds.size().max_elem() * painter.pixels_per_point() >= 1.0
         {
-            let background = self
-                .style
-                .background
-                .map_or(palette.chrome, NoteColor::color);
-            paint_card(painter, bounds, background, palette.border);
-            let origin = self.position.offset(&self.scale.world_delta_units([
-                14.0 + (size[0] - content[0] - 28.0).max(0.0)
-                    * f64::from(self.style.horizontal.fraction()),
-                14.0 + (size[1] - content[1] - 28.0).max(0.0)
-                    * f64::from(self.style.vertical.fraction()),
-            ]));
+            if !self.style.without_box {
+                let background = self
+                    .style
+                    .background
+                    .map_or(palette.chrome, NoteColor::color);
+                paint_card(painter, bounds, background, palette.border);
+            }
             let placement = Placement {
                 camera,
                 viewport,
@@ -409,10 +470,39 @@ mod tests {
         let restored: TextNote = serde_json::from_value(legacy.clone()).unwrap();
         assert!(restored.style.horizontal == Alignment::Start);
         assert!(restored.style.vertical == Alignment::Start);
+        assert!(!restored.style.without_box);
         legacy["style"] = serde_json::json!({ "horizontal": "End" });
         let restored: TextNote = serde_json::from_value(legacy).unwrap();
         assert!(restored.style.horizontal == Alignment::End);
         assert!(restored.style.vertical == Alignment::Start);
+    }
+
+    #[test]
+    fn a_boxless_note_keeps_its_vector_glyphs_and_tight_bounds_after_reload() {
+        let viewport = Rect::from_min_size(Pos2::ZERO, Vec2::splat(500.0));
+        let mut note = TextNote::new(WorldPoint::ZERO, "A".into(), NoteKind::Text);
+        note.style = NoteStyle::for_insertion(true);
+        let saved = serde_json::to_string(&note).unwrap();
+        let mut note: TextNote = serde_json::from_str(&saved).unwrap();
+        assert!(note.style.without_box && note.style.is_valid());
+        let context = egui::Context::default();
+        let output = context.run(egui::RawInput::default(), |ctx| {
+            let painter = Painter::new(ctx.clone(), egui::LayerId::background(), viewport);
+            let bounds = note.paint(&painter, &Camera::default(), viewport, Palette::new(false));
+            assert!(bounds.is_positive());
+            assert!(bounds.width() < 32.0 && bounds.height() < 32.0);
+        });
+        assert!(!output.shapes.is_empty());
+        assert!(
+            output
+                .shapes
+                .iter()
+                .all(|entry| !matches!(entry.shape, egui::Shape::Rect(_)))
+        );
+        assert!(output.textures_delta.set.iter().any(|(_, delta)| {
+            let egui::ImageData::Color(image) = &delta.image;
+            image.pixels.iter().any(|pixel| pixel.a() != 0)
+        }));
     }
 
     #[test]

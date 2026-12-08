@@ -1,7 +1,7 @@
 use eframe::egui::{self, Event, Key, Modifiers};
 
 use crate::{
-    board::items::{ImageBlock, Item, NoteKind, TextNote},
+    board::items::{ImageBlock, Item, NoteColor, NoteKind, NoteStyle, TextNote},
     document::{clipboard, history::EditHistory},
 };
 
@@ -57,6 +57,13 @@ impl EditAction {
 }
 
 impl NotesGraph {
+    pub(super) fn insertion_note_style(&self) -> NoteStyle {
+        NoteStyle {
+            color: self.ink.map(NoteColor::Legacy),
+            ..NoteStyle::for_insertion(self.new_notes_without_box)
+        }
+    }
+
     pub(super) fn show_link_editor(&mut self, ctx: &egui::Context) {
         let Some(editor) = &mut self.link_editor else {
             return;
@@ -255,6 +262,7 @@ impl NotesGraph {
             Ok(None) if !text.trim().is_empty() => {
                 let mut note = TextNote::new(location.position, text, NoteKind::Text);
                 note.scale = location.scale;
+                note.style = NoteStyle::for_insertion(self.new_notes_without_box);
                 vec![Item::Note(note)]
             }
             Ok(None) => return,

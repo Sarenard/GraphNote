@@ -7,7 +7,7 @@ use crate::{
     board::{
         camera::{Background, Camera, Zoom},
         coordinates::WorldPoint,
-        items::{Drawing, DrawingPath, Item, NoteColor, NoteKind},
+        items::{Drawing, DrawingPath, Item, NoteKind},
     },
     document::{PaintMode, storage::Storage},
 };
@@ -248,7 +248,7 @@ impl NotesGraph {
                 _ => {
                     if let Some(kind) = kind {
                         let mut editor = NoteEditor::new(None, world, String::new(), kind);
-                        editor.style.color = self.ink.map(NoteColor::Legacy);
+                        editor.style = self.insertion_note_style();
                         editor.scale = camera.zoom;
                         self.editor = Some(editor);
                     }
@@ -486,8 +486,8 @@ impl NotesGraph {
             match result {
                 Ok(text) => {
                     let mut editor = NoteEditor::new(None, position.clone(), text, NoteKind::Text);
-                    editor.style.color = self.ink.map(NoteColor::Legacy);
                     editor.scale = *scale;
+                    editor.style = self.insertion_note_style();
                     self.editor = Some(editor);
                 }
                 Err(error) => self.file_error = Some(error),

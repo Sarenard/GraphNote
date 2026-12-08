@@ -88,6 +88,11 @@ impl NotesGraph {
                             self.tool = tool;
                         }
                     }
+                    ui.add_enabled(
+                        available,
+                        egui::Checkbox::new(&mut self.new_notes_without_box, "Texte sans boîte"),
+                    )
+                    .on_hover_text("Insérer les nouvelles notes en texte vectoriel directement sur le tableau.");
                     if ui.available_width() < 260.0 {
                         ui.end_row();
                     }

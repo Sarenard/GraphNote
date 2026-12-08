@@ -6,7 +6,7 @@ use egui::{
 use crate::board::{
     camera::{Camera, Zoom},
     coordinates::WorldPoint,
-    items::{Item, NoteColor, NoteKind, NoteStyle, TextNote},
+    items::{Item, NoteKind, NoteStyle, TextNote},
 };
 
 use super::{
@@ -24,6 +24,10 @@ pub(super) struct InlineNote {
 
 fn field_id() -> Id {
     Id::new("canvas_inline_note")
+}
+
+fn editor_size(style: NoteStyle) -> Vec2 {
+    Vec2::new(style.min_width, style.min_height).max(Vec2::new(32.0, 24.0))
 }
 
 impl NotesGraph {
@@ -52,12 +56,9 @@ impl NotesGraph {
             return;
         }
 
-        let style = NoteStyle {
-            color: self.ink.map(NoteColor::Legacy),
-            ..NoteStyle::default()
-        };
+        let style = self.insertion_note_style();
         let room = canvas.rect.shrink(8.0);
-        let min_size = Vec2::new(style.min_width, style.min_height);
+        let min_size = editor_size(style);
         if room.width() < min_size.x || room.height() < min_size.y {
             return;
         }
@@ -93,7 +94,7 @@ impl NotesGraph {
         }
         let confirm = consume_note_confirmation(ui.ctx());
         let room = self.viewport.shrink(8.0);
-        let min_size = Vec2::new(draft.style.min_width, draft.style.min_height);
+        let min_size = editor_size(draft.style);
         let at = camera.to_screen(&draft.position, self.viewport);
         let at = Rect::from_min_max(room.min, (room.max - min_size).max(room.min)).clamp(at);
         let area = Rect::from_min_max(at, room.max);
@@ -112,7 +113,8 @@ impl NotesGraph {
             let [r, g, b, a] = color.rgba();
             egui::Color32::from_rgba_unmultiplied(r, g, b, a)
         });
-        let wrap = 512.0_f32.min(area.width() - 28.0).max(24.0);
+        let padding = draft.style.padding();
+        let wrap = 512.0_f32.min(area.width() - 2.0 * padding).max(24.0);
         let mut layout = |ui: &Ui, buffer: &dyn TextBuffer, _: f32| {
             let job = LayoutJob::simple(buffer.as_str().to_owned(), font.clone(), ink, wrap);
             ui.fonts_mut(|fonts| fonts.layout_job(job))
@@ -126,9 +128,10 @@ impl NotesGraph {
                         .id(field_id())
                         .return_key(NOTE_NEWLINE)
                         .desired_rows(1)
-                        .desired_width(min_size.x - 28.0)
+                        .desired_width(min_size.x - 2.0 * padding)
                         .min_size(min_size)
-                        .margin(Margin::same(14))
+                        .margin(Margin::same(padding as i8))
+                        .frame(!draft.style.without_box)
                         .background_color(palette.chrome)
                         .layouter(&mut layout)
                         .font(font.clone())
@@ -164,7 +167,7 @@ impl NotesGraph {
         self.edits
             .put_item(&mut self.document, None, Item::Note(note));
         self.storage.changed();
-        if self.tool == Tool::Select {
+        if self.tool == Tool::Select && !draft.style.without_box {
             self.selection.select(index..index + 1);
         }
     }
@@ -232,6 +235,7 @@ mod tests {
         );
         let draft = app.inline_note.as_ref().unwrap();
         assert_eq!(draft.source, "Écrire");
+        assert!(draft.style.without_box);
         assert_eq!(
             draft.position,
             app.document.active().camera.to_world(at, app.viewport)
@@ -254,6 +258,7 @@ mod tests {
             panic!("note attendue")
         };
         assert_eq!(note.source, "Écrire\nici");
+        assert!(note.style.without_box);
         assert!(app.edits.undo(&mut app.document));
         app.selection.clear();
         assert!(app.document.active().items().is_empty());
@@ -269,6 +274,7 @@ mod tests {
             Modifiers::NONE,
         );
         assert!(app.inline_note.is_none() && app.document.active().items().is_empty());
+        app.new_notes_without_box = false;
         run(
             &mut app,
             vec![Event::Ime(ImeEvent::Commit("été".into()))],
@@ -285,5 +291,6 @@ mod tests {
             panic!("note attendue")
         };
         assert_eq!(note.source, "été");
+        assert!(!note.style.without_box);
     }
 }

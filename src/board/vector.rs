@@ -64,6 +64,10 @@ impl Default for VectorArt {
 }
 
 impl VectorArt {
+    pub(super) fn bounds(&self) -> Rect {
+        self.bounds
+    }
+
     pub fn filled(path: tiny_skia::Path, fill: tiny_skia::FillRule, color: Color32) -> Self {
         let [r, g, b, _] = color.to_srgba_unmultiplied();
         let mut paint = tiny_skia::Paint::default();

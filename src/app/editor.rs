@@ -133,16 +133,17 @@ impl NoteEditor {
             ui.add(egui::DragValue::new(&mut self.style.font_size).range(8.0..=f32::MAX));
             ui.end_row();
             ui.label("Dimensions minimales");
+            let min_side = self.style.min_side();
             ui.horizontal(|ui| {
                 ui.add(
                     egui::DragValue::new(&mut self.style.min_width)
                         .prefix("L ")
-                        .range(NoteStyle::MIN_SIDE..=f32::MAX),
+                        .range(min_side..=f32::MAX),
                 );
                 ui.add(
                     egui::DragValue::new(&mut self.style.min_height)
                         .prefix("H ")
-                        .range(NoteStyle::MIN_SIDE..=f32::MAX),
+                        .range(min_side..=f32::MAX),
                 );
             });
             ui.end_row();
@@ -168,9 +169,11 @@ impl NoteEditor {
             ui.label("Couleur du texte");
             color_picker(ui, &mut self.style.color, ui.visuals().text_color());
             ui.end_row();
-            ui.label("Couleur du fond");
-            color_picker(ui, &mut self.style.background, ui.visuals().panel_fill);
-            ui.end_row();
+            if !self.style.without_box {
+                ui.label("Couleur du fond");
+                color_picker(ui, &mut self.style.background, ui.visuals().panel_fill);
+                ui.end_row();
+            }
         });
     }
 }
