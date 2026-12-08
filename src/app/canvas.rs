@@ -75,11 +75,16 @@ impl NotesGraph {
         let selecting = !navigating && !modal_open && self.tool == Tool::Select;
         let selection_count = self.selection.len();
         if selecting
-            && let Some(edit) = self.selection.edit(ui, &camera, self.document.active_mut())
+            && let Some(edit) =
+                self.selection
+                    .edit(ui, &camera, self.viewport, self.document.active_mut())
         {
             match edit {
                 SelectionEdit::Move(origins) => {
                     self.edits.moved(self.document.active_id(), origins)
+                }
+                SelectionEdit::Transform(originals) => {
+                    self.edits.transformed(self.document.active_id(), originals);
                 }
                 SelectionEdit::Delete(indices) => {
                     self.edits.delete_items(&mut self.document, indices)

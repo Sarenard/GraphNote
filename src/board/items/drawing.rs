@@ -147,6 +147,32 @@ impl Drawing {
         })
     }
 
+    pub(super) fn anchor(&self) -> &WorldPoint {
+        match self.path.as_ref() {
+            DrawingPath::Freehand(points) => &points[0],
+            DrawingPath::Arrow { start, .. } => start,
+        }
+    }
+
+    pub(super) fn transformed_bounds(
+        &self,
+        map: impl Fn(&WorldPoint) -> WorldPoint,
+        scale: f64,
+    ) -> Option<WorldBounds> {
+        let mut bounds = match self.path.as_ref() {
+            DrawingPath::Freehand(points) => WorldBounds::enclosing(points.iter().map(map)),
+            DrawingPath::Arrow { start, end } => {
+                WorldBounds::enclosing([start, end].into_iter().map(map))
+            }
+        }?;
+        bounds.expand(&(self.world_width() * &Coordinate::from_float(scale * 0.5)));
+        Some(bounds)
+    }
+
+    pub(super) fn is_arrow(&self) -> bool {
+        matches!(self.path.as_ref(), DrawingPath::Arrow { .. })
+    }
+
     pub(super) fn visibility_bounds(&self) -> Option<WorldBounds> {
         let mut bounds = self.world_bounds()?.clone();
         if matches!(self.path.as_ref(), DrawingPath::Arrow { .. }) {

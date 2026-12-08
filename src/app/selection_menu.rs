@@ -11,6 +11,7 @@ use super::{
 enum Action {
     Group,
     Ungroup,
+    Transform,
 }
 
 impl NotesGraph {
@@ -77,6 +78,15 @@ impl NotesGraph {
                     Action::Group,
                 ),
                 (has_group, "Dégrouper", Action::Ungroup),
+                (
+                    true,
+                    if self.selection.transform_mode {
+                        "Fermer les poignées"
+                    } else {
+                        "Transformer…"
+                    },
+                    Action::Transform,
+                ),
             ] {
                 if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
                     action = Some(choice);
@@ -87,6 +97,11 @@ impl NotesGraph {
         if let Some(action) = action {
             let board = self.document.active();
             let id = match action {
+                Action::Transform => {
+                    self.selection.transform_mode = !self.selection.transform_mode;
+                    ui.ctx().request_repaint();
+                    return;
+                }
                 Action::Group => {
                     let Some(id) = board.last_group_id().checked_add(1) else {
                         self.file_error =

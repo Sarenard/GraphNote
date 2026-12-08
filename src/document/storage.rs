@@ -296,16 +296,12 @@ mod tests {
         let result = storage.saving.take().unwrap().recv().unwrap();
         storage.finish_save(result);
         assert_eq!(
-            Storage::read_file(&path).unwrap().active().items[0]
-                .position()
-                .anchor(),
+            Storage::read_file(&path).unwrap().active().items[0].anchor(),
             &WorldPoint::ZERO,
         );
         assert!(storage.flush(&document));
         assert_eq!(
-            Storage::read_file(&path).unwrap().active().items[0]
-                .position()
-                .anchor(),
+            Storage::read_file(&path).unwrap().active().items[0].anchor(),
             &next,
         );
     }

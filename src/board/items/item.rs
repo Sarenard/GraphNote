@@ -2,6 +2,7 @@ use egui::{Painter, Rect, Vec2};
 
 use super::{
     Drawing, FilledRegion, ImageBlock, ItemGeometry, NoteKind, TextNote, geometry::ShapeHit,
+    transform::TransformedItem,
 };
 use crate::app::theme::Palette;
 use crate::board::{
@@ -18,6 +19,7 @@ pub enum Item {
     Link(LinkBlock),
     Image(ImageBlock),
     Grouped { id: u64, item: Box<Item> },
+    Transformed(TransformedItem),
 }
 
 impl Item {
@@ -44,20 +46,50 @@ impl Item {
 
     pub fn content(&self) -> &Self {
         match self {
-            Self::Grouped { item, .. } => item,
+            Self::Grouped { item, .. } => item.content(),
+            Self::Transformed(item) => item.item.content(),
             item => item,
         }
     }
 
     pub fn content_mut(&mut self) -> &mut Self {
         match self {
-            Self::Grouped { item, .. } => item,
+            Self::Grouped { item, .. } => item.content_mut(),
+            Self::Transformed(item) => {
+                item.clear_bounds();
+                item.item.content_mut()
+            }
             item => item,
         }
     }
 
     pub fn with_placement_of(self, existing: &Self) -> Self {
-        self.with_group(existing.group_id())
+        let placed = match existing.ungrouped() {
+            Self::Transformed(item) => {
+                Self::Transformed(TransformedItem::new(self, item.placement.clone()))
+            }
+            _ => self,
+        };
+        placed.with_group(existing.group_id())
+    }
+
+    fn ungrouped(&self) -> &Self {
+        match self {
+            Self::Grouped { item, .. } => item,
+            item => item,
+        }
+    }
+
+    pub fn transformed(&self, pivot: &WorldPoint, angle: f64, scale: f64) -> Option<Self> {
+        Some(
+            Self::Transformed(TransformedItem::transformed(
+                self.ungrouped(),
+                pivot,
+                angle,
+                scale,
+            )?)
+            .with_group(self.group_id()),
+        )
     }
 
     pub fn is_valid(&self) -> bool {
@@ -71,6 +103,7 @@ impl Item {
             Self::Fill(fill) => fill.is_valid(),
             Self::Image(image) => image.is_valid(),
             Self::Grouped { id, item } => *id != 0 && item.group_id().is_none() && item.is_valid(),
+            Self::Transformed(item) => item.is_valid(),
             Self::Link(link) => {
                 !link.label.trim().is_empty()
                     && link
@@ -102,6 +135,7 @@ impl Item {
                 shape: ShapeHit::Card,
             },
             Self::Grouped { item, .. } => item.paint(painter, camera, viewport, palette),
+            Self::Transformed(item) => item.paint(painter, camera, viewport, palette),
         }
     }
 
@@ -110,6 +144,10 @@ impl Item {
             Self::Note(note) => note.clear_preview(),
             Self::Fill(fill) => fill.clear_preview(),
             Self::Grouped { item, .. } => item.clear_preview(),
+            Self::Transformed(item) => {
+                item.clear_bounds();
+                item.item.clear_preview();
+            }
             Self::Drawing(_) | Self::Image(_) | Self::Link(_) => {}
         }
     }
@@ -126,6 +164,7 @@ impl Item {
             Self::Link(link) => Some(card(&link.position, link.scale, link.size_upper_bound())),
             Self::Image(image) => Some(image.world_bounds()),
             Self::Grouped { item, .. } => item.visibility_bounds(),
+            Self::Transformed(item) => item.visibility_bounds(),
         }
     }
 
@@ -135,27 +174,16 @@ impl Item {
         camera: &Camera,
         viewport: Rect,
     ) -> Rect {
-        let anchor =
-            |point: &WorldPoint| Rect::from_min_size(camera.to_screen(point, viewport), Vec2::ZERO);
         let bounds = geometry.map_or(Rect::NOTHING, |geometry| geometry.bounds);
         match self {
             Self::Grouped { item, .. } => item.selection_bounds(geometry, camera, viewport),
+            Self::Transformed(item) => item.selection_bounds(geometry, camera, viewport),
             Self::Drawing(drawing) => drawing.selection_bounds(camera, viewport).union(bounds),
-            Self::Note(note) if bounds.is_negative() => anchor(&note.position),
-            Self::Link(link) if bounds.is_negative() => anchor(&link.position),
-            Self::Image(image) => {
-                let world = image.world_bounds();
-                Rect::from_min_max(
-                    camera.to_screen(&world.min, viewport),
-                    camera.to_screen(&world.max, viewport),
-                )
-            }
-            Self::Fill(fill) => {
-                let world = fill.world_bounds();
-                Rect::from_min_max(
-                    camera.to_screen(&world.min, viewport),
-                    camera.to_screen(&world.max, viewport),
-                )
+            _ if bounds.is_negative() || matches!(self, Self::Image(_) | Self::Fill(_)) => {
+                self.visibility_bounds().map_or(Rect::NOTHING, |world| {
+                    let projector = camera.projector(viewport);
+                    Rect::from_min_max(projector.project(&world.min), projector.project(&world.max))
+                })
             }
             _ => bounds,
         }
@@ -169,6 +197,19 @@ impl Item {
             Self::Fill(fill) => ItemPosition::Point(fill.position.clone()),
             Self::Drawing(drawing) => drawing.position(),
             Self::Grouped { item, .. } => item.position(),
+            Self::Transformed(item) => ItemPosition::Point(item.placement.position.clone()),
+        }
+    }
+
+    pub fn anchor(&self) -> &WorldPoint {
+        match self {
+            Self::Note(note) => &note.position,
+            Self::Link(link) => &link.position,
+            Self::Image(image) => &image.position,
+            Self::Fill(fill) => &fill.position,
+            Self::Drawing(drawing) => drawing.anchor(),
+            Self::Grouped { item, .. } => item.anchor(),
+            Self::Transformed(item) => &item.placement.position,
         }
     }
 
@@ -182,6 +223,9 @@ impl Item {
             }
             (Self::Drawing(drawing), position) => drawing.move_from(position, delta),
             (Self::Grouped { item, .. }, position) => item.move_from(position, delta),
+            (Self::Transformed(item), ItemPosition::Point(point)) => {
+                item.placement.position = point.offset(delta);
+            }
             _ => unreachable!("position d’un autre type d’objet"),
         }
     }
@@ -195,6 +239,9 @@ impl Item {
             (Self::Image(image), ItemPosition::Point(point)) => swap(&mut image.position, point),
             (Self::Drawing(drawing), position) => drawing.swap_position(position),
             (Self::Grouped { item, .. }, position) => item.swap_position(position),
+            (Self::Transformed(item), ItemPosition::Point(point)) => {
+                swap(&mut item.placement.position, point)
+            }
             _ => unreachable!("position d’un autre type d’objet"),
         }
     }
@@ -204,13 +251,4 @@ pub enum ItemPosition {
     Point(WorldPoint),
     Stroke(Vec<WorldPoint>),
     Arrow(WorldPoint, WorldPoint),
-}
-
-impl ItemPosition {
-    pub fn anchor(&self) -> &WorldPoint {
-        match self {
-            Self::Point(point) | Self::Arrow(point, _) => point,
-            Self::Stroke(points) => &points[0],
-        }
-    }
 }

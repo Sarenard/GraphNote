@@ -170,6 +170,18 @@ impl Zoom {
     pub fn is_default(&self) -> bool {
         *self == Self::default()
     }
+
+    pub(super) fn scaled_by(self, factor: f64) -> Self {
+        let other = Self::from_float(factor);
+        Self::normalized(
+            self.fraction * other.fraction,
+            self.exponent + other.exponent,
+        )
+    }
+
+    pub(super) fn subpixel_exponent(self) -> i32 {
+        -self.exponent - 16
+    }
 }
 
 impl Serialize for Zoom {

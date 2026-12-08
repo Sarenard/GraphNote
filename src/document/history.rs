@@ -222,6 +222,10 @@ impl EditHistory {
         self.record(canvas, Change::Move(origins));
     }
 
+    pub fn transformed(&mut self, canvas: CanvasId, originals: Vec<(usize, Item)>) {
+        self.record(canvas, Change::ReplaceItems(originals));
+    }
+
     pub fn put_waypoint(
         &mut self,
         document: &mut Document,

@@ -8,6 +8,7 @@ mod item;
 mod note;
 mod stroke_mesh;
 mod svg_page;
+mod transform;
 
 pub use drawing::{Drawing, DrawingPath};
 pub use fill::FilledRegion;

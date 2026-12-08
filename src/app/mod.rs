@@ -21,6 +21,7 @@ mod pdf_layout;
 mod pdf_source;
 mod selection;
 mod selection_menu;
+mod selection_transform;
 pub(crate) mod theme;
 mod tool;
 mod toolbar;

@@ -170,6 +170,9 @@ impl NotesGraph {
             .show(ctx, |ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let hint = match self.selection.len() {
+                        1.. if self.selection.transform_mode => {
+                            "Cercle pour tourner (Maj pour cranter) · Carré pour redimensionner".into()
+                        }
                         0 if self.ocr_job.is_some() => "Reconnaissance du texte…".to_owned(),
                         0 if self.tool == Tool::Bucket => {
                             self.bucket_notice.unwrap_or(self.tool.hint()).to_owned()

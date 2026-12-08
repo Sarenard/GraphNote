@@ -16,6 +16,37 @@ pub(super) enum ShapeHit {
 }
 
 impl ItemGeometry {
+    pub(super) fn rotated(self, rotate: impl Fn(Pos2) -> Pos2 + Copy) -> Self {
+        let rotate_paths = |mut paths: Vec<Vec<Pos2>>| {
+            for point in paths.iter_mut().flatten() {
+                *point = rotate(*point);
+            }
+            paths
+        };
+        match self.shape {
+            ShapeHit::Card if self.bounds.is_negative() => self,
+            ShapeHit::Card => Self::footprints(vec![
+                [
+                    self.bounds.left_top(),
+                    self.bounds.right_top(),
+                    self.bounds.right_bottom(),
+                    self.bounds.left_bottom(),
+                ]
+                .map(rotate)
+                .to_vec(),
+            ]),
+            ShapeHit::Path { runs, width } => Self::path(rotate_paths(runs), width),
+            ShapeHit::Footprints(polygons) => Self::footprints(rotate_paths(polygons)),
+            ShapeHit::Region(rings) => {
+                let rings = rotate_paths(rings);
+                let bounds = rings.iter().fold(Rect::NOTHING, |bounds, ring| {
+                    bounds.union(Rect::from_points(ring))
+                });
+                Self::region(bounds, rings)
+            }
+        }
+    }
+
     pub(super) fn paint_brush(&self, painter: &Painter, ink: Color32) {
         if self.bounds.size().max_elem() * painter.pixels_per_point() >= 1.0
             && let ShapeHit::Path { runs, width } = &self.shape

@@ -118,6 +118,16 @@ impl Coordinate {
         self.significand.sign() == Sign::Plus
     }
 
+    pub(super) fn divided_at(&self, divisor: &Self, exponent: i32) -> Self {
+        let shift = self.exponent - divisor.exponent - exponent;
+        let quotient = if shift >= 0 {
+            (&self.significand << shift) / &divisor.significand
+        } else {
+            &self.significand / (&divisor.significand << -shift)
+        };
+        Self::normalized(quotient, exponent)
+    }
+
     fn combine(&self, other: &Self, subtract: bool) -> Self {
         if other.significand == BigInt::ZERO {
             return self.clone();
@@ -258,6 +268,42 @@ pub struct WorldBounds {
 }
 
 impl WorldBounds {
+    pub(super) fn corners(&self) -> [WorldPoint; 4] {
+        [
+            self.min.clone(),
+            WorldPoint {
+                x: self.max.x.clone(),
+                y: self.min.y.clone(),
+            },
+            self.max.clone(),
+            WorldPoint {
+                x: self.min.x.clone(),
+                y: self.max.y.clone(),
+            },
+        ]
+    }
+
+    pub(super) fn enclosing(mut points: impl Iterator<Item = WorldPoint>) -> Option<Self> {
+        let first = points.next()?;
+        let mut bounds = Self {
+            min: first.clone(),
+            max: first,
+        };
+        for point in points {
+            if point.x < bounds.min.x {
+                bounds.min.x = point.x;
+            } else if point.x > bounds.max.x {
+                bounds.max.x = point.x;
+            }
+            if point.y < bounds.min.y {
+                bounds.min.y = point.y;
+            } else if point.y > bounds.max.y {
+                bounds.max.y = point.y;
+            }
+        }
+        Some(bounds)
+    }
+
     pub fn from_points<'a>(mut points: impl Iterator<Item = &'a WorldPoint>) -> Option<Self> {
         let first = points.next()?;
         let bounds = points.fold(WorldBoundsRef::point(first), |bounds, point| {

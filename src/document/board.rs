@@ -58,7 +58,7 @@ impl Board {
             .unwrap_or_default()
     }
 
-    pub(super) fn swap_items(&mut self, entries: &mut [(usize, Item)]) {
+    pub(crate) fn swap_items(&mut self, entries: &mut [(usize, Item)]) {
         for (index, item) in entries {
             std::mem::swap(&mut self.items[*index], item);
             self.visibility.item_changed(*index);

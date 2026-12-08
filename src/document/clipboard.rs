@@ -48,7 +48,7 @@ pub fn paste(
     let Some(first) = items.first() else {
         return Ok(Some(items));
     };
-    let delta = at.difference(first.position().anchor());
+    let delta = at.difference(first.anchor());
     let mut groups = BTreeMap::new();
     let mut next = None;
     for item in &mut items {

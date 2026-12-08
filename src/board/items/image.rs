@@ -358,7 +358,7 @@ impl ImageBlock {
             && (-180.0..=180.0).contains(&self.rotation)
     }
 
-    fn corners(&self) -> [WorldPoint; 4] {
+    pub(super) fn corners(&self) -> [WorldPoint; 4] {
         let half = self.size * 0.5;
         let turn = Rot2::from_angle(self.rotation.to_radians());
         [

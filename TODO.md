@@ -4,6 +4,8 @@ OPTIMISE OPTIMISE OPTIMISE. Laisse ce truc dans les TODO, mais ne le run qu'une 
 
 # Fait
 
+Rajoute une façon de pouvoir "tourner" une sélection/image etc. Dans le sens ou y a une ptite option qui ressemble à celle dans gimp ou quoi ou on peut faire tourner l'image/la selec. Pareil pour scale up/down
+
 Ajouter les commandes clic droit « Grouper » et « Dégrouper » pour les objets sélectionnés.
 
 Si on sélectionne juste un bout de qq chose, il faut pas que ça soit sélectionné (du coup quand on sélectionne du texte par dessus une image ça sélectionne pas l'image), il faut que tout l'objet soit dans la sélection pour que ça le sélectionne.

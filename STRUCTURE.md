@@ -11,7 +11,7 @@ Les fichiers `mod.rs` déclarent les modules et leurs réexports. `src/main.rs` 
 | `frame_stats.rs` | Fréquence d’affichage et temps CPU par image dans la barre d’état. |
 | `canvas.rs` | Surface de travail, gestes du stylo et de la flèche, déplacement et zoom de la vue. |
 | `selection.rs`, `eraser.rs`, `bucket.rs` | Sélection, déplacements d’objets, gommage et remplissage des contours fermés. |
-| `selection_menu.rs` | Menu contextuel de sélection, groupement et dégroupement. |
+| `selection_menu.rs`, `selection_transform.rs` | Menu contextuel de sélection, commandes de groupement et poignées de rotation et de mise à l’échelle. |
 | `navigation.rs`, `waypoints.rs` | Navigation entre tableaux, liste et éditeur des repères. |
 | `editor.rs`, `image_editor.rs`, `link_editor.rs` | Dialogues d’édition des notes, images et liens. |
 | `ocr.rs` | Capture d’une zone du tableau et reconnaissance par Tesseract. |
@@ -29,6 +29,7 @@ Les fichiers `mod.rs` déclarent les modules et leurs réexports. `src/main.rs` 
 | `formula.rs`, `vector.rs`, `vector_clip.rs` | Mise en forme LaTeX, rendu des contours et découpage aux zooms extrêmes. |
 | `link.rs` | Bloc de lien et référence à un tableau local ou externe. |
 | `items/item.rs`, `items/geometry.rs` | Types d’objets, appartenance à un groupe et géométries pour la sélection, la gomme et le seau. |
+| `items/transform.rs` | Placement des objets tournés ou redimensionnés et projection de leur géométrie. |
 | `items/drawing.rs`, `items/brush.rs`, `items/stroke_mesh.rs` | Données des traits, projection, caps et maillages. |
 | `items/note.rs`, `items/image.rs`, `items/fill.rs` | Données et rendu des notes, images PNG et régions remplies. `image.rs` gère aussi le cache des textures d’image. |
 | `items/svg_page.rs` | Pages PDF en SVG, liaison avec les aperçus PNG et rendu par zone au zoom. |

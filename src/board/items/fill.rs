@@ -87,6 +87,13 @@ impl FilledRegion {
         }
     }
 
+    pub(super) fn world_points(&self) -> impl Iterator<Item = WorldPoint> + '_ {
+        self.rings.iter().flatten().map(|point| {
+            self.position
+                .offset(&self.scale.world_delta(point.to_vec2()))
+        })
+    }
+
     pub(super) fn paint(
         &mut self,
         painter: &Painter,

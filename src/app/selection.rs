@@ -14,12 +14,15 @@ use crate::{
     document::Board,
 };
 
+use super::selection_transform::{Handles, TransformDrag};
+
 const DRAG_THRESHOLD: f32 = 3.0;
 
 #[derive(Default)]
 pub struct Selection {
     indices: BTreeSet<usize>,
     drag: Option<Drag>,
+    pub(super) transform_mode: bool,
 }
 
 enum Drag {
@@ -34,10 +37,12 @@ enum Drag {
         additive: bool,
         hit: Option<usize>,
     },
+    Transform(TransformDrag),
 }
 
 pub enum SelectionEdit {
     Move(Vec<(usize, ItemPosition)>),
+    Transform(Vec<(usize, Item)>),
     Delete(Vec<usize>),
 }
 
@@ -63,6 +68,7 @@ impl Selection {
     pub fn clear(&mut self) {
         self.indices.clear();
         self.drag = None;
+        self.transform_mode = false;
     }
 
     pub fn len(&self) -> usize {
@@ -75,6 +81,7 @@ impl Selection {
 
     pub fn select(&mut self, indices: std::ops::Range<usize>) {
         self.indices = indices.collect();
+        self.transform_mode = false;
     }
 
     pub(super) fn contains(&self, index: usize) -> bool {
@@ -111,32 +118,70 @@ impl Selection {
     pub fn is_moving(&self) -> bool {
         matches!(
             self.drag,
-            Some(Drag::Move {
-                origins: Some(_),
-                ..
-            })
+            Some(
+                Drag::Move {
+                    origins: Some(_),
+                    ..
+                } | Drag::Transform(TransformDrag {
+                    originals: Some(_),
+                    ..
+                })
+            )
         )
     }
 
     pub fn cancel_move(&mut self, board: &mut Board) {
-        if let Some(Drag::Move {
-            origins: Some(mut origins),
-            ..
-        }) = self.drag.take()
-        {
-            board.swap_item_positions(&mut origins);
+        match self.drag.take() {
+            Some(Drag::Move {
+                origins: Some(mut origins),
+                ..
+            }) => board.swap_item_positions(&mut origins),
+            Some(Drag::Transform(TransformDrag {
+                originals: Some(mut originals),
+                ..
+            })) => board.swap_items(&mut originals),
+            _ => {}
         }
     }
 
-    pub fn edit(&mut self, ui: &Ui, camera: &Camera, board: &mut Board) -> Option<SelectionEdit> {
+    pub fn edit(
+        &mut self,
+        ui: &Ui,
+        camera: &Camera,
+        viewport: Rect,
+        board: &mut Board,
+    ) -> Option<SelectionEdit> {
         ui.input(|input| {
             if input.key_pressed(Key::Escape) {
                 self.cancel_move(board);
-                self.clear();
+                if self.transform_mode {
+                    self.transform_mode = false;
+                } else {
+                    self.clear();
+                }
                 return None;
             }
             if !input.focused {
                 self.cancel_move(board);
+                return None;
+            }
+
+            if let Some(Drag::Transform(drag)) = &mut self.drag {
+                if let Some(pointer) = input.pointer.interact_pos() {
+                    drag.update(
+                        pointer,
+                        input.modifiers.shift,
+                        camera,
+                        viewport,
+                        board,
+                        self.indices.iter().copied(),
+                    );
+                }
+                if !input.pointer.button_down(PointerButton::Primary)
+                    && let Some(Drag::Transform(drag)) = self.drag.take()
+                {
+                    return drag.originals.map(SelectionEdit::Transform);
+                }
                 return None;
             }
 
@@ -177,6 +222,7 @@ impl Selection {
                 && !self.indices.is_empty()
                 && (input.key_pressed(Key::Delete) || input.key_pressed(Key::Backspace))
             {
+                self.transform_mode = false;
                 return Some(SelectionEdit::Delete(
                     std::mem::take(&mut self.indices).into_iter().collect(),
                 ));
@@ -236,6 +282,7 @@ impl Selection {
             }
 
             if !pointer.button_down(PointerButton::Primary)
+                && matches!(self.drag, Some(Drag::Area { .. }))
                 && let Some(Drag::Area {
                     start,
                     end,
@@ -253,11 +300,28 @@ impl Selection {
                 } else if let Some(index) = hit {
                     self.select_hit(board.items(), index, additive);
                 }
+                if self.indices.is_empty() {
+                    self.transform_mode = false;
+                }
             }
         });
 
-        if matches!(self.drag, Some(Drag::Move { .. })) {
+        if matches!(self.drag, Some(Drag::Move { .. } | Drag::Transform(_))) {
             ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+        } else if self.transform_mode
+            && let Some(position) = response.hover_pos()
+        {
+            let view = SelectionView {
+                items: board.items(),
+                geometry,
+                camera,
+                viewport,
+            };
+            if let Some(handle) =
+                Handles::new(self.bounds(&view), viewport).and_then(|handles| handles.hit(position))
+            {
+                ui.ctx().set_cursor_icon(handle.cursor());
+            }
         }
     }
 
@@ -269,6 +333,15 @@ impl Selection {
         pixels_per_point: f32,
         hit: Option<usize>,
     ) {
+        if self.transform_mode
+            && let Some(handles) = Handles::new(self.bounds(view), view.viewport)
+            && let Some(handle) = handles.hit(position)
+        {
+            self.drag = Some(Drag::Transform(TransformDrag::new(
+                handles, handle, position,
+            )));
+            return;
+        }
         if !additive
             && (hit.is_some_and(|index| self.indices.contains(&index))
                 || (hit.is_none()
@@ -302,6 +375,37 @@ impl Selection {
         let pixel = pixels_per_point.recip();
         let stroke = Stroke::new(pixel, ACCENT);
         let clip = view.viewport.expand(8.0 * pixel);
+        if let Some(Drag::Transform(drag)) = &self.drag {
+            drag.handles.paint(painter, drag.delta);
+        } else if self.transform_mode {
+            if let Some(handles) = Handles::new(self.bounds(view), view.viewport) {
+                handles.paint(painter, (0.0, 1.0));
+            }
+        } else {
+            self.paint_outlines(painter, view, pixel, stroke, clip);
+        }
+        if let Some(Drag::Area { start, end, .. }) = self.drag
+            && start.distance(end) >= DRAG_THRESHOLD
+        {
+            painter.rect(
+                Rect::from_two_pos(start, end),
+                2.0,
+                Color32::from_rgba_unmultiplied(79, 156, 133, 34),
+                stroke,
+                StrokeKind::Inside,
+            );
+        }
+    }
+
+    fn paint_outlines(
+        &self,
+        painter: &Painter,
+        view: &SelectionView<'_>,
+        pixel: f32,
+        stroke: Stroke,
+        clip: Rect,
+    ) {
+        let pixels_per_point = painter.pixels_per_point();
         for &index in &self.indices {
             let frame = selection_frame(view.outline(index), 3.0, pixels_per_point);
             if frame.intersects(view.viewport) {
@@ -324,17 +428,6 @@ impl Selection {
                     StrokeKind::Outside,
                 );
             }
-        }
-        if let Some(Drag::Area { start, end, .. }) = self.drag
-            && start.distance(end) >= DRAG_THRESHOLD
-        {
-            painter.rect(
-                Rect::from_two_pos(start, end),
-                2.0,
-                Color32::from_rgba_unmultiplied(79, 156, 133, 34),
-                stroke,
-                StrokeKind::Inside,
-            );
         }
     }
 }
@@ -572,7 +665,7 @@ mod tests {
                                 Palette::new(false),
                                 |_| false,
                             );
-                            selection.edit(ui, &camera, board);
+                            selection.edit(ui, &camera, viewport, board);
                             selection.update(ui, &response, board, &geometry, &camera);
                         });
                 },
