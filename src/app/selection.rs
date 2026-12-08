@@ -32,6 +32,7 @@ enum Drag {
         start: Pos2,
         end: Pos2,
         additive: bool,
+        hit: Option<usize>,
     },
 }
 
@@ -221,6 +222,7 @@ impl Selection {
                     start,
                     end,
                     additive,
+                    hit,
                 }) = self.drag.take()
             {
                 if !additive {
@@ -228,16 +230,12 @@ impl Selection {
                 }
                 if start.distance(end) >= DRAG_THRESHOLD {
                     let area = Rect::from_two_pos(start, end).intersect(viewport);
-                    self.indices.extend(
-                        geometry
-                            .iter()
-                            .filter(|(_, item)| item.intersects(area))
-                            .map(|&(index, _)| index),
-                    );
-                    self.indices.extend(
-                        unrendered_items(board, geometry, camera, viewport, area, pixel)
-                            .map(|(index, _)| index),
-                    );
+                    self.indices
+                        .extend(contained_items(board, geometry, camera, viewport, area));
+                } else if let Some(index) = hit
+                    && !(additive && self.indices.remove(&index))
+                {
+                    self.indices.insert(index);
                 }
             }
         });
@@ -255,22 +253,12 @@ impl Selection {
         pixels_per_point: f32,
         hit: Option<usize>,
     ) {
-        if let Some(index) = hit {
-            if additive && self.indices.remove(&index) {
-                return;
-            }
-            if !additive && !self.indices.contains(&index) {
-                self.indices.clear();
-            }
-            self.indices.insert(index);
-            self.drag = Some(Drag::Move {
-                start: position,
-                last: position,
-                origins: None,
-            });
-        } else if !additive
-            && self.indices.len() > 1
-            && selection_frame(self.bounds(view), 7.0, pixels_per_point).contains(position)
+        if !additive
+            && (hit.is_some_and(|index| self.indices.contains(&index))
+                || (hit.is_none()
+                    && self.indices.len() > 1
+                    && selection_frame(self.bounds(view), 7.0, pixels_per_point)
+                        .contains(position)))
         {
             self.drag = Some(Drag::Move {
                 start: position,
@@ -282,6 +270,7 @@ impl Selection {
                 start: position,
                 end: position,
                 additive,
+                hit,
             });
         }
     }
@@ -332,6 +321,32 @@ impl Selection {
             );
         }
     }
+}
+
+fn contained_items(
+    board: &mut Board,
+    geometry: &[(usize, ItemGeometry)],
+    camera: &Camera,
+    viewport: Rect,
+    area: Rect,
+) -> Vec<usize> {
+    let candidates = board.items_overlapping(area, camera, viewport);
+    let projector = camera.projector(viewport);
+    candidates
+        .into_iter()
+        .filter(|&index| {
+            let item = &board.items()[index];
+            let bounds = if let Ok(painted) = geometry.binary_search_by_key(&index, |entry| entry.0)
+            {
+                item.selection_bounds(Some(&geometry[painted].1), camera, viewport)
+            } else if let Some(world) = item.visibility_bounds() {
+                Rect::from_min_max(projector.project(&world.min), projector.project(&world.max))
+            } else {
+                return false;
+            };
+            area.contains_rect(bounds)
+        })
+        .collect()
 }
 
 fn unrendered_items<'a>(
@@ -393,7 +408,7 @@ mod tests {
         app::theme::Palette,
         board::{
             coordinates::WorldPoint,
-            items::{Drawing, DrawingPath},
+            items::{Drawing, DrawingPath, ImageBlock, RasterImage},
         },
         document::{Document, history::EditHistory},
     };
@@ -424,7 +439,85 @@ mod tests {
                 .map(|(index, _)| index)
                 .collect();
             assert_eq!(selected, [0]);
+            assert_eq!(
+                contained_items(board, &geometry, &camera, viewport, area),
+                [0]
+            );
         });
+    }
+
+    #[test]
+    fn marquee_on_an_unselected_image_selects_only_the_enclosed_stroke() {
+        let viewport = Rect::from_min_size(Pos2::ZERO, Vec2::splat(200.0));
+        let camera = Camera::default();
+        let mut document = Document::default();
+        let mut edits = EditHistory::default();
+        edits.append_items(
+            &mut document,
+            vec![
+                Item::Image(ImageBlock::new(
+                    WorldPoint::from_units(-80.0, -80.0),
+                    camera.zoom,
+                    Vec2::splat(160.0),
+                    RasterImage::from_rgba(1, 1, &[255; 4]).unwrap(),
+                )),
+                Item::Drawing(Drawing::new(
+                    DrawingPath::Freehand(vec![WorldPoint::ZERO]),
+                    None,
+                )),
+                Item::Drawing(Drawing::new(
+                    DrawingPath::Freehand(vec![
+                        WorldPoint::ZERO,
+                        WorldPoint::from_units(150.0, 0.0),
+                    ]),
+                    None,
+                )),
+            ],
+        );
+        let ctx = Context::default();
+        let start = pos2(85.0, 85.0);
+        let end = pos2(115.0, 115.0);
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let mut selection = Selection::default();
+        for events in [
+            vec![],
+            vec![egui::Event::PointerMoved(start), button(start, true)],
+            vec![egui::Event::PointerMoved(end), button(end, false)],
+        ] {
+            let _ = ctx.run(
+                RawInput {
+                    screen_rect: Some(viewport),
+                    events,
+                    ..RawInput::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default()
+                        .frame(egui::Frame::NONE)
+                        .show(ctx, |ui| {
+                            let (response, painter) = ui.allocate_painter(
+                                ui.available_size(),
+                                egui::Sense::click_and_drag(),
+                            );
+                            let board = document.active_mut();
+                            let geometry = board.paint_items(
+                                &painter,
+                                &camera,
+                                viewport,
+                                Palette::new(false),
+                                |_| false,
+                            );
+                            selection.edit(ui, &camera, board);
+                            selection.update(ui, &response, board, &geometry, &camera);
+                        });
+                },
+            );
+        }
+        assert_eq!(selection.indices().collect::<Vec<_>>(), [1]);
     }
 
     #[test]

@@ -110,46 +110,6 @@ impl ItemGeometry {
         }
     }
 
-    pub fn intersects(&self, area: Rect) -> bool {
-        if !self.bounds.intersects(area) {
-            return false;
-        }
-        match &self.shape {
-            ShapeHit::Card => true,
-            ShapeHit::Path { runs, width } => {
-                let area = area.expand(width * 0.5);
-                runs.iter().any(|run| match run.as_slice() {
-                    [single] => area.contains(*single),
-                    points => points.windows(2).any(|segment| {
-                        let [start, end] = [segment[0], segment[1]];
-                        area.intersects(Rect::from_two_pos(start, end))
-                            && (start == end
-                                || area.intersects_ray(start, (end - start).normalized()))
-                    }),
-                })
-            }
-            ShapeHit::Footprints(polygons) | ShapeHit::Region(polygons) => {
-                let area_inside = [
-                    area.left_top(),
-                    area.right_top(),
-                    area.right_bottom(),
-                    area.left_bottom(),
-                ]
-                .into_iter()
-                .any(|point| self.contains(point));
-                area_inside
-                    || polygons
-                        .iter()
-                        .flat_map(|polygon| edges(polygon))
-                        .any(|(start, end)| {
-                            area.intersects(Rect::from_two_pos(start, end))
-                                && (start == end
-                                    || area.intersects_ray(start, (end - start).normalized()))
-                        })
-            }
-        }
-    }
-
     pub fn touches_segment(&self, start: Pos2, end: Pos2, radius: f32) -> bool {
         let hits_rect = |rect: Rect| {
             rect.intersects(Rect::from_two_pos(start, end))
