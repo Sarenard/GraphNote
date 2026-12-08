@@ -127,6 +127,8 @@ impl NotesGraph {
                         .background_color(palette.chrome)
                         .layouter(&mut layout)
                         .font(font.clone())
+                        .horizontal_align(draft.style.horizontal.egui())
+                        .vertical_align(draft.style.vertical.egui())
                         .text_color(ink),
                 )
             });

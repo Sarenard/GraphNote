@@ -8,7 +8,7 @@ use crate::{
     board::{
         camera::{Background, Camera},
         coordinates::{Coordinate, WorldBounds, WorldPoint},
-        items::{Item, ItemPosition},
+        items::{Item, ItemPosition, NoteDimensions},
     },
 };
 
@@ -115,6 +115,14 @@ impl Board {
             self.items[*index].swap_position(position);
             self.item_changed(*index);
         }
+    }
+
+    pub(crate) fn swap_note_dimensions(&mut self, index: usize, dimensions: &mut NoteDimensions) {
+        let Item::Note(note) = self.items[index].content_mut() else {
+            unreachable!("dimensions d'une note");
+        };
+        note.swap_dimensions(dimensions);
+        self.item_changed(index);
     }
 
     pub(crate) fn preview_transform(

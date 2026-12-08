@@ -20,8 +20,8 @@ use crate::{
 pub(crate) struct Placement {
     anchor: WorldPoint,
     pub(super) position: WorldPoint,
-    angle: f64,
-    scale: f64,
+    pub(super) angle: f64,
+    pub(super) scale: f64,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -57,6 +57,14 @@ impl TransformedItem {
 
     pub(super) fn clear_bounds(&mut self) {
         self.bounds.take();
+    }
+
+    pub(super) fn to_world(&self, local: &WorldPoint) -> WorldPoint {
+        let placement = &self.placement;
+        let linear = Linear::new(placement.angle, placement.scale);
+        placement
+            .position
+            .offset(&linear.apply(&local.difference(&placement.anchor)))
     }
 
     pub(super) fn next_placement(

@@ -116,14 +116,17 @@ impl NoteEditor {
                 ui.add(
                     egui::DragValue::new(&mut self.style.min_width)
                         .prefix("L ")
-                        .range(32.0..=f32::MAX),
+                        .range(NoteStyle::MIN_SIDE..=f32::MAX),
                 );
                 ui.add(
                     egui::DragValue::new(&mut self.style.min_height)
                         .prefix("H ")
-                        .range(32.0..=f32::MAX),
+                        .range(NoteStyle::MIN_SIDE..=f32::MAX),
                 );
             });
+            ui.end_row();
+            ui.label("Retour à la ligne");
+            ui.checkbox(&mut self.style.wrap_to_width, "À la largeur choisie");
             ui.end_row();
             ui.label("Alignement");
             ui.horizontal(|ui| {

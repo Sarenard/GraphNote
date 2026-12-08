@@ -1,4 +1,4 @@
-use egui::{self, Color32, FontId, Painter, Rect, Stroke, StrokeKind, Vec2};
+use egui::{self, Color32, FontId, Painter, Pos2, Rect, Stroke, StrokeKind, Vec2};
 
 use crate::app::theme::Palette;
 use crate::board::{
@@ -31,7 +31,7 @@ impl Alignment {
         }
     }
 
-    fn horizontal(self) -> egui::Align {
+    pub(crate) fn egui(self) -> egui::Align {
         match self {
             Self::Start => egui::Align::LEFT,
             Self::Center => egui::Align::Center,
@@ -66,13 +66,15 @@ impl NoteColor {
 }
 
 #[derive(Clone, Copy, PartialEq, serde::Deserialize, serde::Serialize)]
-#[serde(default)]
+#[serde(default = "NoteStyle::legacy")]
 pub struct NoteStyle {
     pub font_size: f32,
     pub min_width: f32,
     pub min_height: f32,
     pub horizontal: Alignment,
     pub vertical: Alignment,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub wrap_to_width: bool,
     pub color: Option<NoteColor>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background: Option<NoteColor>,
@@ -81,28 +83,53 @@ pub struct NoteStyle {
 impl Default for NoteStyle {
     fn default() -> Self {
         Self {
-            font_size: 17.0,
-            min_width: 64.0,
-            min_height: 56.0,
-            horizontal: Alignment::Start,
-            vertical: Alignment::Start,
-            color: None,
-            background: None,
+            horizontal: Alignment::Center,
+            vertical: Alignment::Center,
+            ..Self::legacy()
         }
     }
 }
 
 impl NoteStyle {
-    fn is_default(&self) -> bool {
-        *self == Self::default()
+    pub(crate) const MIN_SIDE: f32 = 32.0;
+
+    fn legacy() -> Self {
+        Self {
+            font_size: 17.0,
+            min_width: 64.0,
+            min_height: 56.0,
+            horizontal: Alignment::Start,
+            vertical: Alignment::Start,
+            wrap_to_width: false,
+            color: None,
+            background: None,
+        }
+    }
+    fn is_legacy(&self) -> bool {
+        *self == Self::legacy()
     }
 
     pub(super) fn is_valid(self) -> bool {
         [self.font_size, self.min_width, self.min_height]
             .into_iter()
-            .zip([8.0, 32.0, 32.0])
+            .zip([8.0, Self::MIN_SIDE, Self::MIN_SIDE])
             .all(|(value, minimum)| value.is_finite() && value >= minimum)
     }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct NoteDimensions {
+    pub width: f32,
+    pub height: f32,
+    pub wrap_to_width: bool,
+}
+
+pub(crate) struct NoteFrame {
+    pub edge_points: [Pos2; 3],
+    pub size: [f64; 2],
+    pub dimensions: NoteDimensions,
+    pub screen_unit: f64,
+    pub angle: f64,
 }
 
 #[derive(serde::Deserialize, serde::Serialize)]
@@ -110,7 +137,10 @@ pub struct TextNote {
     pub position: WorldPoint,
     pub source: String,
     pub kind: NoteKind,
-    #[serde(default, skip_serializing_if = "NoteStyle::is_default")]
+    #[serde(
+        default = "NoteStyle::legacy",
+        skip_serializing_if = "NoteStyle::is_legacy"
+    )]
     pub style: NoteStyle,
     #[serde(default, skip_serializing_if = "Zoom::is_default")]
     pub scale: Zoom,
@@ -188,6 +218,33 @@ impl TextNote {
         self.preview.is_some()
     }
 
+    pub(crate) fn dimensions(&self) -> NoteDimensions {
+        NoteDimensions {
+            width: self.style.min_width,
+            height: self.style.min_height,
+            wrap_to_width: self.style.wrap_to_width,
+        }
+    }
+
+    pub(crate) fn swap_dimensions(&mut self, dimensions: &mut NoteDimensions) {
+        let previous = self.dimensions();
+        self.style.min_width = dimensions.width;
+        self.style.min_height = dimensions.height;
+        self.style.wrap_to_width = dimensions.wrap_to_width;
+        if self.style.wrap_to_width != previous.wrap_to_width
+            || self.style.min_width != previous.width
+        {
+            self.clear_preview();
+        }
+        *dimensions = previous;
+    }
+
+    pub(super) fn layout_size(&self) -> Option<[f64; 2]> {
+        self.preview
+            .as_ref()
+            .map(|preview| self.card_size(self.content_size(preview.size)))
+    }
+
     fn font_scale(&self) -> f64 {
         f64::from(self.style.font_size) / 17.0
     }
@@ -198,7 +255,12 @@ impl TextNote {
     }
 
     fn wrap_width(&self) -> f64 {
-        512.0_f64.max(f64::from(self.style.min_width) - 28.0)
+        let width = f64::from(self.style.min_width) - 28.0;
+        if self.style.wrap_to_width {
+            width
+        } else {
+            width.max(512.0)
+        }
     }
 
     fn card_size(&self, [width, height]: [f64; 2]) -> [f64; 2] {
@@ -250,7 +312,7 @@ impl TextNote {
                     Color32::WHITE,
                     wrap,
                 );
-                job.halign = self.style.horizontal.horizontal();
+                job.halign = self.style.horizontal.egui();
                 let text = fonts.layout_job(job);
                 let mut art = VectorArt::default();
                 art.add_text(&text, -text.rect.min.to_vec2(), font.size, ink, outlines);
@@ -332,6 +394,26 @@ fn paint_card(painter: &Painter, bounds: Rect, background: Color32, border: Colo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_notes_are_centered_and_old_notes_keep_their_saved_alignment() {
+        let fresh = TextNote::new(WorldPoint::ZERO, "Nouvelle note".to_owned(), NoteKind::Text);
+        assert!(fresh.style.horizontal == Alignment::Center);
+        assert!(fresh.style.vertical == Alignment::Center);
+        let value = serde_json::to_value(&fresh).unwrap();
+        let restored: TextNote = serde_json::from_value(value.clone()).unwrap();
+        assert!(fresh == restored);
+
+        let mut legacy = value;
+        legacy.as_object_mut().unwrap().remove("style");
+        let restored: TextNote = serde_json::from_value(legacy.clone()).unwrap();
+        assert!(restored.style.horizontal == Alignment::Start);
+        assert!(restored.style.vertical == Alignment::Start);
+        legacy["style"] = serde_json::json!({ "horizontal": "End" });
+        let restored: TextNote = serde_json::from_value(legacy).unwrap();
+        assert!(restored.style.horizontal == Alignment::End);
+        assert!(restored.style.vertical == Alignment::Start);
+    }
 
     #[test]
     fn text_and_latex_keep_ink_when_reduced_to_a_few_pixels() {

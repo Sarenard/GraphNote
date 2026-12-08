@@ -3,7 +3,10 @@ use eframe::egui::{
     RichText, Sense, Stroke, Theme, Ui, Vec2,
 };
 
-use crate::board::camera::{Background, Camera};
+use crate::board::{
+    camera::{Background, Camera},
+    items::Item,
+};
 
 use super::{
     NotesGraph, Tool,
@@ -181,6 +184,9 @@ impl NotesGraph {
                             self.bucket_notice.unwrap_or(self.tool.hint()).to_owned()
                         }
                         0 => self.tool.hint().to_owned(),
+                        1 if self.selection.indices().next().is_some_and(|index| {
+                            matches!(self.document.active().items()[index].content(), Item::Note(_))
+                        }) => "Glissez une poignée pour redimensionner · Suppr pour effacer".into(),
                         1 => "1 objet sélectionné  ·  Suppr pour effacer".to_owned(),
                         count => format!("{count} objets sélectionnés  ·  Suppr pour effacer"),
                     };
@@ -219,13 +225,12 @@ impl NotesGraph {
                     }
                     ui.label(RichText::new(self.frame_stats.label()).monospace().color(palette.muted))
                         .on_hover_text("Images affichées par seconde et temps CPU de la dernière image, rendu compris.");
-                    ui.add(
-                        egui::Label::new(
-                            RichText::new(format!("{hint}  ·  Espace + glisser  ·  Molette"))
-                                .color(palette.muted),
-                        )
-                        .truncate(),
-                    );
+                    let hint = if self.inline_note.is_some() {
+                        hint
+                    } else {
+                        format!("{hint}  ·  Espace + glisser  ·  Molette")
+                    };
+                    ui.add(egui::Label::new(RichText::new(hint).color(palette.muted)).truncate());
                 });
             });
     }

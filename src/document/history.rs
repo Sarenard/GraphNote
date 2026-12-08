@@ -3,7 +3,7 @@ use std::io;
 use crate::board::{
     camera::Zoom,
     coordinates::WorldPoint,
-    items::{Item, ItemPosition},
+    items::{Item, ItemPosition, NoteDimensions},
     link::{CanvasTarget, LinkBlock},
 };
 
@@ -29,6 +29,7 @@ enum Change {
     Items(ListEdit<Item>),
     ReplaceItems(Vec<(usize, Item)>),
     Move(Vec<(usize, ItemPosition)>),
+    ResizeNote(usize, NoteDimensions),
     Waypoint(ListEdit<Waypoint>),
     ChildLink {
         link: ListEdit<Item>,
@@ -138,6 +139,12 @@ impl Change {
                 document.active_mut().swap_item_positions(&mut positions);
                 Self::Move(positions)
             }
+            Self::ResizeNote(index, mut dimensions) => {
+                document
+                    .active_mut()
+                    .swap_note_dimensions(index, &mut dimensions);
+                Self::ResizeNote(index, dimensions)
+            }
             Self::Waypoint(waypoint) => {
                 Self::Waypoint(waypoint.apply(&mut document.active_mut().waypoints))
             }
@@ -220,6 +227,15 @@ impl EditHistory {
 
     pub fn moved(&mut self, canvas: CanvasId, origins: Vec<(usize, ItemPosition)>) {
         self.record(canvas, Change::Move(origins));
+    }
+
+    pub(crate) fn resized_note(
+        &mut self,
+        canvas: CanvasId,
+        index: usize,
+        original: NoteDimensions,
+    ) {
+        self.record(canvas, Change::ResizeNote(index, original));
     }
 
     pub fn transformed(&mut self, canvas: CanvasId, originals: Vec<(usize, Item)>) {

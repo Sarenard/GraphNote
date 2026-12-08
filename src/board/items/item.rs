@@ -1,7 +1,7 @@
 use egui::{Painter, Rect, Vec2};
 
 use super::{
-    Drawing, FilledRegion, ImageBlock, ItemGeometry, NoteKind, TextNote,
+    Drawing, FilledRegion, ImageBlock, ItemGeometry, NoteFrame, NoteKind, TextNote,
     geometry::ShapeHit,
     transform::{Placement, TransformedItem},
 };
@@ -223,6 +223,45 @@ impl Item {
             Self::Grouped { item, .. } => item.position(),
             Self::Transformed(item) => ItemPosition::Point(item.placement.position.clone()),
         }
+    }
+
+    pub(crate) fn note_frame(&self, camera: &Camera, viewport: Rect) -> Option<NoteFrame> {
+        let Self::Note(note) = self.content() else {
+            return None;
+        };
+        let size = note.layout_size()?;
+        let transformed = match self.ungrouped() {
+            Self::Transformed(item) => Some(item),
+            _ => None,
+        };
+        let (angle, scale) = transformed.map_or((0.0, 1.0), |item| {
+            (item.placement.angle, item.placement.scale)
+        });
+        let screen_unit = camera.zoom.units_on_screen(note.scale, scale);
+        if !screen_unit.is_finite() || screen_unit <= 0.0 {
+            return None;
+        }
+        let projector = camera.projector(viewport);
+        let [width, height] = size;
+        let edge_points = [
+            [width, height],
+            [width, height * 0.5],
+            [width * 0.5, height],
+        ]
+        .map(|offset| {
+            let point = note.position.offset(&note.scale.world_delta_units(offset));
+            match transformed {
+                Some(item) => projector.project(&item.to_world(&point)),
+                None => projector.project(&point),
+            }
+        });
+        Some(NoteFrame {
+            edge_points,
+            size,
+            dimensions: note.dimensions(),
+            screen_unit,
+            angle,
+        })
     }
 
     pub fn anchor(&self) -> &WorldPoint {

@@ -12,6 +12,7 @@ Les fichiers `mod.rs` déclarent les modules et leurs réexports. `src/main.rs` 
 | `canvas.rs` | Surface de travail, gestes du stylo et de la flèche, déplacement et zoom de la vue. |
 | `selection.rs`, `eraser.rs`, `bucket.rs` | Sélection, déplacements d’objets, gommage et remplissage des contours fermés. |
 | `selection_menu.rs`, `selection_transform.rs` | Menu contextuel de sélection, commandes de groupement et poignées de rotation et de mise à l’échelle. |
+| `note_resize.rs` | Poignées des notes sélectionnées et redimensionnement de leur boîte. |
 | `navigation.rs`, `waypoints.rs` | Navigation entre tableaux, liste et éditeur des repères. |
 | `editor.rs`, `image_editor.rs`, `link_editor.rs` | Dialogues d’édition des notes, images et liens. |
 | `inline_note.rs` | Saisie clavier et création de notes directement sur le tableau. |
