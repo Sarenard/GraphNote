@@ -80,6 +80,13 @@ impl Item {
         }
     }
 
+    pub(crate) fn batch_drawing(&self) -> Option<&Drawing> {
+        match self.ungrouped() {
+            Self::Drawing(drawing) => Some(drawing),
+            _ => None,
+        }
+    }
+
     pub fn transformed(&self, pivot: &WorldPoint, angle: f64, scale: f64) -> Option<Self> {
         Some(
             Self::Transformed(TransformedItem::transformed(

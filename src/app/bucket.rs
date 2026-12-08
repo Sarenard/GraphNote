@@ -425,6 +425,7 @@ mod tests {
                 &camera,
                 viewport,
                 Palette::new(false),
+                crate::document::PaintMode::Batched,
                 |_| false,
             );
             assert!(geometry[0].1.contains(pos2(20.0, 20.0)));

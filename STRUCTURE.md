@@ -39,7 +39,7 @@ Les fichiers `mod.rs` déclarent les modules et leurs réexports. `src/main.rs` 
 
 | Fichiers dans `src/document/` | Rôle |
 | --- | --- |
-| `model.rs`, `board.rs` | Format versionné, hiérarchie des tableaux, contenu et rendu du tableau actif. |
+| `model.rs`, `board.rs` | Format versionné, hiérarchie des tableaux, contenu et rendu du tableau actif avec regroupement des maillages de stylo. |
 | `storage.rs` | Verrouillage des fichiers, compression, sauvegarde automatique en arrière-plan et écriture atomique. |
 | `history.rs`, `clipboard.rs` | Modifications réversibles et format des objets copiés. |
 | `visibility.rs` | Index spatial et filtrage des objets hors champ ou sous le seuil d’un pixel. |

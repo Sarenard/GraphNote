@@ -4,6 +4,8 @@ OPTIMISE OPTIMISE OPTIMISE. Laisse ce truc dans les TODO, mais ne le run qu'une 
 
 # Fait
 
+Grouper les maillages des traits de stylo au rendu, hors des gestes de sélection.
+
 Rajoute une façon de pouvoir "tourner" une sélection/image etc. Dans le sens ou y a une ptite option qui ressemble à celle dans gimp ou quoi ou on peut faire tourner l'image/la selec. Pareil pour scale up/down
 
 Ajouter les commandes clic droit « Grouper » et « Dégrouper » pour les objets sélectionnés.

@@ -6,4 +6,5 @@ pub mod storage;
 mod visibility;
 
 pub use board::Board;
+pub(crate) use board::PaintMode;
 pub use model::{CanvasChoice, CanvasId, Document, ROOT, Waypoint};

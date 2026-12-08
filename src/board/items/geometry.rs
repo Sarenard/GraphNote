@@ -1,7 +1,7 @@
-use egui::{Color32, ColorImage, Painter, Pos2, Rect, TextureOptions, Vec2};
+use egui::{Color32, ColorImage, Mesh, Painter, Pos2, Rect, TextureOptions, Vec2};
 use resvg::tiny_skia;
 
-use super::brush;
+use super::{brush, stroke_mesh};
 
 pub struct ItemGeometry {
     pub bounds: Rect,
@@ -16,6 +16,20 @@ pub(super) enum ShapeHit {
 }
 
 impl ItemGeometry {
+    pub(super) fn append_brush_mesh(&self, mesh: &mut Mesh, ink: Color32, pixels_per_point: f32) {
+        if self.bounds.size().max_elem() * pixels_per_point >= 1.0
+            && let ShapeHit::Path { runs, width } = &self.shape
+        {
+            stroke_mesh::append(
+                mesh,
+                runs.iter().map(Vec::as_slice),
+                *width,
+                pixels_per_point,
+                ink,
+            );
+        }
+    }
+
     pub(super) fn rotated(self, rotate: impl Fn(Pos2) -> Pos2 + Copy) -> Self {
         let rotate_paths = |mut paths: Vec<Vec<Pos2>>| {
             for point in paths.iter_mut().flatten() {

@@ -564,7 +564,7 @@ mod tests {
             coordinates::WorldPoint,
             items::{Drawing, DrawingPath, ImageBlock, RasterImage},
         },
-        document::{Document, history::EditHistory},
+        document::{Document, PaintMode, history::EditHistory},
     };
 
     #[test]
@@ -585,8 +585,14 @@ mod tests {
         let _ = ctx.run(RawInput::default(), |ctx| {
             let painter = Painter::new(ctx.clone(), LayerId::background(), viewport);
             let board = document.active_mut();
-            let geometry =
-                board.paint_items(&painter, &camera, viewport, Palette::new(false), |_| false);
+            let geometry = board.paint_items(
+                &painter,
+                &camera,
+                viewport,
+                Palette::new(false),
+                PaintMode::Batched,
+                |_| false,
+            );
             assert!(geometry.is_empty());
             let area = Rect::from_center_size(viewport.center(), Vec2::splat(10.0));
             let selected: Vec<_> = unrendered_items(board, &geometry, &camera, viewport, area, 1.0)
@@ -663,6 +669,7 @@ mod tests {
                                 &camera,
                                 viewport,
                                 Palette::new(false),
+                                PaintMode::Batched,
                                 |_| false,
                             );
                             selection.edit(ui, &camera, viewport, board);

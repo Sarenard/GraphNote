@@ -12,11 +12,23 @@ pub(super) fn build<'a>(
     pixels_per_point: f32,
     ink: Color32,
 ) -> Mesh {
+    let mut mesh = Mesh::default();
+    append(&mut mesh, runs, width, pixels_per_point, ink);
+    mesh
+}
+
+pub(super) fn append<'a>(
+    mesh: &mut Mesh,
+    runs: impl IntoIterator<Item = &'a [Pos2]>,
+    width: f32,
+    pixels_per_point: f32,
+    ink: Color32,
+) {
     let pixel = pixels_per_point.recip();
     let radius = width * 0.5;
     let outer = radius + pixel * 0.5;
     let mut stroke = StrokeMesh {
-        mesh: Mesh::default(),
+        mesh,
         inner: (radius - pixel * 0.5).max(0.0),
         outer,
         color: ink.gamma_multiply((width / outer).min(1.0)),
@@ -26,11 +38,10 @@ pub(super) fn build<'a>(
     for run in runs {
         stroke.run(run);
     }
-    stroke.mesh
 }
 
-struct StrokeMesh {
-    mesh: Mesh,
+struct StrokeMesh<'a> {
+    mesh: &'a mut Mesh,
     inner: f32,
     outer: f32,
     color: Color32,
@@ -38,7 +49,7 @@ struct StrokeMesh {
     arc_density: f32,
 }
 
-impl StrokeMesh {
+impl StrokeMesh<'_> {
     fn run(&mut self, run: &[Pos2]) {
         let Some(&first) = run.first() else {
             return;

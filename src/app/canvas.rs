@@ -9,7 +9,7 @@ use crate::{
         coordinates::WorldPoint,
         items::{Drawing, DrawingPath, Item, NoteColor, NoteKind},
     },
-    document::storage::Storage,
+    document::{PaintMode, storage::Storage},
 };
 
 use super::{
@@ -105,11 +105,17 @@ impl NotesGraph {
             }
         }
 
+        let mode = match self.tool {
+            Tool::Select if self.selection.is_dragging() => PaintMode::Interactive,
+            Tool::Pen | Tool::Arrow | Tool::Ocr => PaintMode::Display,
+            _ => PaintMode::Batched,
+        };
         let geometry = self.document.active_mut().paint_items(
             &painter,
             &camera,
             self.viewport,
             palette,
+            mode,
             |index| {
                 self.eraser
                     .as_ref()
