@@ -1,14 +1,11 @@
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    ops::RangeInclusive,
-};
+use std::collections::{BTreeMap, BTreeSet};
 
 use egui::{CursorIcon, Event, Key, Painter, PointerButton, Pos2, Rect, Response, Stroke, Ui};
 
 use crate::{
     board::{
         camera::Camera,
-        items::{ErasePath, ItemGeometry},
+        items::{CutPreview, ErasePath, ItemGeometry},
     },
     document::{Board, ErasePreview},
 };
@@ -33,7 +30,7 @@ enum Erasure {
     Objects(BTreeSet<usize>),
     Parts {
         points: Vec<Pos2>,
-        hits: BTreeMap<usize, Vec<RangeInclusive<usize>>>,
+        hits: BTreeMap<usize, CutPreview>,
     },
 }
 
@@ -45,7 +42,7 @@ struct EraseView<'a> {
 }
 
 impl EraseView<'_> {
-    fn touched_parts(&self, board: &mut Board, start: Pos2, end: Pos2) -> Vec<usize> {
+    fn touched(&self, board: &mut Board, start: Pos2, end: Pos2, mode: EraserMode) -> Vec<usize> {
         let area = Rect::from_two_pos(start, end)
             .expand(RADIUS)
             .intersect(self.viewport);
@@ -58,10 +55,14 @@ impl EraseView<'_> {
             .into_iter()
             .filter(
                 |&index| match self.geometry.binary_search_by_key(&index, |entry| entry.0) {
-                    Ok(painted) => self.geometry[painted]
-                        .1
-                        .touches_underlying(start, end, RADIUS),
-                    Err(_) => board.items()[index]
+                    Ok(painted) => {
+                        let shape = &self.geometry[painted].1;
+                        match mode {
+                            EraserMode::Objects => shape.touches_segment(start, end, RADIUS),
+                            EraserMode::Parts => shape.touches_underlying(start, end, RADIUS),
+                        }
+                    }
+                    Err(_) if mode == EraserMode::Parts => board.items()[index]
                         .visibility_bounds()
                         .is_some_and(|world| {
                             let bounds = Rect::from_min_max(
@@ -71,6 +72,7 @@ impl EraseView<'_> {
                             bounds.size().max_elem() * self.pixels_per_point <= 1.0
                                 && ItemGeometry::card(bounds).touches_underlying(start, end, RADIUS)
                         }),
+                    Err(_) => false,
                 },
             )
             .collect()
@@ -94,11 +96,15 @@ impl Eraser {
     pub(super) fn preview(&self) -> ErasePreview<'_> {
         match &self.marks {
             Erasure::Objects(hits) => ErasePreview::Objects(hits),
-            Erasure::Parts { points, hits } => ErasePreview::Parts {
-                points,
-                hits,
-                radius: RADIUS,
-            },
+            Erasure::Parts { hits, .. } => ErasePreview::Parts(hits),
+        }
+    }
+
+    fn refresh_preview(&mut self, pixels_per_point: f32) {
+        if let Erasure::Parts { points, hits } = &mut self.marks {
+            for preview in hits.values_mut() {
+                preview.refresh_tail(points, RADIUS, pixels_per_point);
+            }
         }
     }
 
@@ -106,14 +112,13 @@ impl Eraser {
         let changed = match &mut self.marks {
             Erasure::Objects(hits) => {
                 let count = hits.len();
+                let touched = view.touched(board, self.last, end, EraserMode::Objects);
                 let items = board.items();
-                let groups: BTreeSet<_> = view
-                    .geometry
-                    .iter()
-                    .filter(|(_, shape)| shape.touches_segment(self.last, end, RADIUS))
-                    .filter_map(|(index, _)| {
-                        hits.insert(*index)
-                            .then(|| items[*index].group_id())
+                let groups: BTreeSet<_> = touched
+                    .into_iter()
+                    .filter_map(|index| {
+                        hits.insert(index)
+                            .then(|| items[index].group_id())
                             .flatten()
                     })
                     .collect();
@@ -133,15 +138,14 @@ impl Eraser {
                     points.push(end);
                 }
                 let stop = points.len() - 1;
-                for index in view.touched_parts(board, self.last, end) {
-                    let ranges = hits.entry(index).or_default();
-                    if let Some(last) = ranges.last_mut()
-                        && *last.end() == start
-                    {
-                        *last = *last.start()..=stop;
-                    } else {
-                        ranges.push(start..=stop);
-                    }
+                for index in view.touched(board, self.last, end, EraserMode::Parts) {
+                    hits.entry(index).or_default().record(
+                        points,
+                        start,
+                        stop,
+                        RADIUS,
+                        view.pixels_per_point,
+                    );
                 }
                 moved && !hits.is_empty()
             }
@@ -210,6 +214,9 @@ impl NotesGraph {
             }
             changed
         });
+        if let Some(gesture) = &mut self.eraser {
+            gesture.refresh_preview(view.pixels_per_point);
+        }
         let edited = match finished {
             Some(Erasure::Objects(hits)) if !hits.is_empty() => {
                 self.edits
@@ -225,9 +232,10 @@ impl NotesGraph {
                 let radius = camera.zoom.world_length(RADIUS);
                 let edits = hits
                     .into_iter()
-                    .map(|(index, ranges)| {
+                    .map(|(index, preview)| {
                         let item = &items[index];
-                        let cuts = ranges
+                        let cuts = preview
+                            .into_ranges()
                             .into_iter()
                             .map(|range| ErasePath::new(&points[range], item.anchor(), &radius))
                             .collect();

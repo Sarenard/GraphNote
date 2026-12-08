@@ -1,8 +1,14 @@
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+};
 
 use egui::{
     Color32, ColorImage, FontFamily, Galley, Painter, Pos2, Rect, TextureHandle, TextureOptions,
-    Vec2, pos2,
+    Vec2, cache::FramePublisher, pos2,
 };
 use resvg::{tiny_skia, usvg};
 
@@ -45,6 +51,7 @@ pub struct VectorArt {
     bounds: Rect,
     outlines: Vec<Outline>,
     raster: Option<Raster>,
+    tile_id: u64,
 }
 
 struct Raster {
@@ -53,12 +60,33 @@ struct Raster {
     texture: TextureHandle,
 }
 
+#[derive(PartialEq)]
+struct TileView {
+    center: WorldPoint,
+    zoom: Zoom,
+    scale: Zoom,
+    unit: f64,
+    viewport: Rect,
+    clip: Rect,
+    pixels_per_point: f32,
+    texture_limit: usize,
+}
+
+struct TileSet {
+    view: TileView,
+    textures: Vec<(Rect, TextureHandle)>,
+}
+
+type VectorTiles = FramePublisher<u64, Arc<TileSet>>;
+
 impl Default for VectorArt {
     fn default() -> Self {
+        static NEXT_TILE_ID: AtomicU64 = AtomicU64::new(0);
         Self {
             bounds: Rect::NOTHING,
             outlines: Vec::new(),
             raster: None,
+            tile_id: NEXT_TILE_ID.fetch_add(1, Ordering::Relaxed),
         }
     }
 }
@@ -259,7 +287,37 @@ impl VectorArt {
         }
         self.raster = None;
         let clip = round_out(Rect::from_min_max(visible.min * ppp, visible.max * ppp));
+        if !clip.is_positive() {
+            return;
+        }
+        let view = TileView {
+            center: placement.camera.center.difference(placement.origin),
+            zoom: placement.camera.zoom,
+            scale: placement.scale,
+            unit: placement.unit,
+            viewport: placement.viewport,
+            clip,
+            pixels_per_point: ppp,
+            texture_limit,
+        };
+        let ctx = painter.ctx();
+        let cached = ctx.memory_mut(|memory| {
+            let cache = memory.caches.cache::<VectorTiles>();
+            let tiles = cache
+                .get(&self.tile_id)
+                .filter(|tiles| tiles.view == view)?
+                .clone();
+            cache.set(self.tile_id, Arc::clone(&tiles));
+            Some(tiles)
+        });
+        if let Some(tiles) = cached {
+            for (bounds, texture) in &tiles.textures {
+                painter.image(texture.id(), *bounds, UV, tint);
+            }
+            return;
+        }
         let side = texture_limit as i32;
+        let mut textures = Vec::new();
         for y in (clip.top() as i32..clip.bottom() as i32).step_by(texture_limit) {
             for x in (clip.left() as i32..clip.right() as i32).step_by(texture_limit) {
                 let min = pos2(x as f32, y as f32);
@@ -270,24 +328,36 @@ impl VectorArt {
                         (y + side).min(clip.bottom() as i32) as f32,
                     ),
                 );
-                self.paint_tile(painter, placement, tile, ppp, physical_scale, tint);
+                if let Some((bounds, texture)) =
+                    self.render_tile(painter, placement, tile, ppp, physical_scale)
+                {
+                    painter.image(texture.id(), bounds, UV, tint);
+                    textures.push((bounds, texture));
+                }
             }
+        }
+        // Release offscreen tiles through egui's frame cache. Very large
+        // viewports still render, with bounded persistent texture storage.
+        if clip.area() <= 4_000_000.0 {
+            ctx.memory_mut(|memory| {
+                memory
+                    .caches
+                    .cache::<VectorTiles>()
+                    .set(self.tile_id, Arc::new(TileSet { view, textures }));
+            });
         }
     }
 
-    fn paint_tile(
+    fn render_tile(
         &self,
         painter: &Painter,
         placement: &Placement<'_>,
         tile: Rect,
         ppp: f32,
         physical_scale: f64,
-        tint: Color32,
-    ) {
+    ) -> Option<(Rect, TextureHandle)> {
         let size = tile.size();
-        let Some(mut pixels) = tiny_skia::Pixmap::new(size.x as u32, size.y as u32) else {
-            return;
-        };
+        let mut pixels = tiny_skia::Pixmap::new(size.x as u32, size.y as u32)?;
         let origin = placement
             .camera
             .to_screen(placement.origin, placement.viewport)
@@ -324,7 +394,7 @@ impl VectorArt {
             sampled_image(&pixels, 1),
             TextureOptions::LINEAR,
         );
-        painter.image(texture.id(), visible, UV, tint);
+        Some((visible, texture))
     }
 }
 
@@ -459,4 +529,58 @@ pub fn with_fonts<T>(
             &mut fonts.outlines,
         )
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{Context, LayerId, RawInput, TextureId};
+
+    #[test]
+    fn large_vector_tiles_reuse_the_texture_until_the_view_changes() {
+        let ctx = Context::default();
+        let viewport = Rect::from_min_size(Pos2::ZERO, Vec2::splat(400.0));
+        let path = tiny_skia::PathBuilder::from_rect(
+            tiny_skia::Rect::from_xywh(-500.0, -500.0, 1_000.0, 1_000.0).unwrap(),
+        );
+        let mut art = VectorArt::filled(path, tiny_skia::FillRule::Winding, Color32::BLUE);
+        let mut draw = |camera: &Camera| {
+            ctx.run(
+                RawInput {
+                    screen_rect: Some(viewport),
+                    ..Default::default()
+                },
+                |ctx| {
+                    let painter = Painter::new(ctx.clone(), LayerId::background(), viewport);
+                    art.paint(
+                        &painter,
+                        &Placement {
+                            camera,
+                            viewport,
+                            origin: &WorldPoint::ZERO,
+                            scale: Zoom::default(),
+                            unit: 1.0,
+                        },
+                        255,
+                    );
+                },
+            )
+        };
+        let mut camera = Camera::default();
+        let first = draw(&camera);
+        let texture = first
+            .textures_delta
+            .set
+            .iter()
+            .find(|(id, _)| *id != TextureId::default())
+            .unwrap()
+            .0;
+        let same = draw(&camera);
+        assert!(same.textures_delta.set.is_empty());
+        assert!(same.shapes.iter().any(
+            |entry| matches!(&entry.shape, egui::Shape::Mesh(mesh) if mesh.texture_id == texture)
+        ));
+        camera.pan(Vec2::new(1.0, 0.0));
+        assert!(!draw(&camera).textures_delta.set.is_empty());
+    }
 }

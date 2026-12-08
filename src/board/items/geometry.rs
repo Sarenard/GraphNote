@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use egui::{Color32, ColorImage, Mesh, Painter, Pos2, Rect, TextureOptions, Vec2};
 use resvg::tiny_skia;
 
@@ -6,14 +8,14 @@ use super::{brush, cutout::CutOutline, stroke_mesh};
 pub struct ItemGeometry {
     pub bounds: Rect,
     pub(super) shape: ShapeHit,
-    pub(super) cutouts: Vec<CutOutline>,
+    pub(super) cutouts: Option<Arc<[CutOutline]>>,
 }
 
 pub(super) enum ShapeHit {
     Card,
     Path { runs: Vec<Vec<Pos2>>, width: f32 },
     Footprints(Vec<Vec<Pos2>>),
-    Region(Vec<Vec<Pos2>>),
+    Region(Arc<[Vec<Pos2>]>),
 }
 
 impl ItemGeometry {
@@ -21,7 +23,7 @@ impl ItemGeometry {
         Self {
             bounds,
             shape: ShapeHit::Card,
-            cutouts: Vec::new(),
+            cutouts: None,
         }
     }
 
@@ -61,11 +63,11 @@ impl ItemGeometry {
             ShapeHit::Path { runs, width } => Self::path(rotate_paths(runs), width),
             ShapeHit::Footprints(polygons) => Self::footprints(rotate_paths(polygons)),
             ShapeHit::Region(rings) => {
-                let rings = rotate_paths(rings);
+                let rings = rotate_paths(rings.to_vec());
                 let bounds = rings.iter().fold(Rect::NOTHING, |bounds, ring| {
                     bounds.union(Rect::from_points(ring))
                 });
-                Self::region(bounds, rings)
+                Self::region(bounds, rings.into())
             }
         }
     }
@@ -129,12 +131,18 @@ impl ItemGeometry {
                 bounds.expand(width * 0.5)
             },
             shape: ShapeHit::Path { runs, width },
-            cutouts: Vec::new(),
+            cutouts: None,
         }
     }
 
     pub fn contains(&self, position: Pos2) -> bool {
-        self.contains_underlying(position) && !self.cutouts.iter().any(|cut| cut.contains(position))
+        self.contains_underlying(position)
+            && !self
+                .cutouts
+                .as_deref()
+                .unwrap_or_default()
+                .iter()
+                .any(|cut| cut.contains(position))
     }
 
     fn contains_underlying(&self, position: Pos2) -> bool {
@@ -173,6 +181,8 @@ impl ItemGeometry {
         self.touches_underlying(start, end, radius)
             && !self
                 .cutouts
+                .as_deref()
+                .unwrap_or_default()
                 .iter()
                 .any(|cut| cut.encloses_sweep(start, end, radius))
     }
@@ -185,6 +195,14 @@ impl ItemGeometry {
         if !hits_rect(self.bounds.expand(radius)) {
             return false;
         }
+        let hits_polygon = |polygons: &[Vec<Pos2>]| {
+            self.contains_underlying(start)
+                || self.contains_underlying(end)
+                || polygons
+                    .iter()
+                    .flat_map(|polygon| edges(polygon))
+                    .any(|(from, to)| segments_touch(start, end, from, to, radius))
+        };
         match &self.shape {
             ShapeHit::Card => true,
             ShapeHit::Path { runs, width } => {
@@ -195,14 +213,8 @@ impl ItemGeometry {
                         .any(|(from, to)| segments_touch(start, end, from, to, radius)),
                 })
             }
-            ShapeHit::Footprints(polygons) | ShapeHit::Region(polygons) => {
-                self.contains_underlying(start)
-                    || self.contains_underlying(end)
-                    || polygons
-                        .iter()
-                        .flat_map(|polygon| edges(polygon))
-                        .any(|(from, to)| segments_touch(start, end, from, to, radius))
-            }
+            ShapeHit::Footprints(polygons) => hits_polygon(polygons),
+            ShapeHit::Region(rings) => hits_polygon(rings),
         }
     }
 
@@ -213,15 +225,15 @@ impl ItemGeometry {
         Self {
             bounds,
             shape: ShapeHit::Footprints(polygons),
-            cutouts: Vec::new(),
+            cutouts: None,
         }
     }
 
-    pub(super) fn region(bounds: Rect, rings: Vec<Vec<Pos2>>) -> Self {
+    pub(super) fn region(bounds: Rect, rings: Arc<[Vec<Pos2>]>) -> Self {
         Self {
             bounds,
             shape: ShapeHit::Region(rings),
-            cutouts: Vec::new(),
+            cutouts: None,
         }
     }
 
@@ -234,16 +246,16 @@ impl ItemGeometry {
             return;
         }
         let min_width = transform.sx.recip();
-        if self.cutouts.is_empty() {
+        let Some(outlines) = &self.cutouts else {
             self.paint_mask(mask, transform, false, min_width);
             return;
-        }
+        };
         let Some(mut item) = tiny_skia::Pixmap::new(mask.width(), mask.height()) else {
             return;
         };
         self.paint_mask(&mut item, transform, false, min_width);
         let mut cutouts = tiny_skia::PathBuilder::new();
-        for cut in &self.cutouts {
+        for cut in outlines.iter() {
             add_polygon(&mut cutouts, &cut.points);
         }
         if let Some(cutouts) = cutouts.finish() {
@@ -423,7 +435,9 @@ mod tests {
     fn a_cut_opens_a_gap_in_the_bucket_mask_without_clearing_other_items() {
         let viewport = Rect::from_min_max(pos2(0.0, 0.0), pos2(100.0, 100.0));
         let mut line = ItemGeometry::path(vec![vec![pos2(10.0, 50.0), pos2(90.0, 50.0)]], 5.0);
-        line.cutouts = crate::board::items::screen_cutouts(&[pos2(50.0, 50.0)], 9.0, 1.0, viewport);
+        line.cutouts = Some(
+            super::super::cutout::screen_cutouts(&[pos2(50.0, 50.0)], 9.0, 1.0, viewport).into(),
+        );
         let mut mask = tiny_skia::Pixmap::new(100, 100).unwrap();
         let transform = tiny_skia::Transform::identity();
         line.paint_bucket_mask(&mut mask, transform);

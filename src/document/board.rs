@@ -1,10 +1,9 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
-    ops::RangeInclusive,
     sync::Arc,
 };
 
-use egui::{Mesh, Painter, Pos2, Rect, Shape};
+use egui::{Mesh, Painter, Rect, Shape};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -12,7 +11,7 @@ use crate::{
     board::{
         camera::{Background, Camera},
         coordinates::{Coordinate, WorldBounds, WorldPoint},
-        items::{Item, ItemPosition, NoteDimensions, screen_cutouts},
+        items::{CutPreview, Item, ItemPosition, NoteDimensions},
     },
 };
 
@@ -34,11 +33,7 @@ pub(crate) enum PaintMode {
 
 pub(crate) enum ErasePreview<'a> {
     Objects(&'a BTreeSet<usize>),
-    Parts {
-        points: &'a [Pos2],
-        hits: &'a BTreeMap<usize, Vec<RangeInclusive<usize>>>,
-        radius: f32,
-    },
+    Parts(&'a BTreeMap<usize, CutPreview>),
 }
 
 #[derive(Default, Deserialize, Serialize)]
@@ -207,18 +202,10 @@ impl Board {
         let mut steps = Vec::new();
         let mut stroke_count = 0;
         let mut cached_vertices = 0;
-        let (hidden, targets, cutouts) = match erasing {
-            Some(ErasePreview::Objects(hidden)) => (Some(hidden), None, Vec::new()),
-            Some(ErasePreview::Parts {
-                points,
-                hits,
-                radius,
-            }) => (
-                None,
-                Some(hits),
-                screen_cutouts(points, radius, pixels_per_point, viewport),
-            ),
-            None => (None, None, Vec::new()),
+        let (hidden, targets) = match erasing {
+            Some(ErasePreview::Objects(hidden)) => (Some(hidden), None),
+            Some(ErasePreview::Parts(hits)) => (None, Some(hits)),
+            None => (None, None),
         };
         let mut flush = |batch: &mut Mesh, steps: &mut Vec<PaintStep>| {
             if !batch.is_empty() {
@@ -235,13 +222,9 @@ impl Board {
             .filter(|index| hidden.is_none_or(|hidden| !hidden.contains(index)))
         {
             let item = &mut self.items[index];
-            let cutouts = if targets.is_some_and(|hits| hits.contains_key(&index)) {
-                cutouts.as_slice()
-            } else {
-                &[]
-            };
+            let cutouts = targets.and_then(|hits| hits.get(&index));
             let bounds = if mode != PaintMode::Interactive
-                && cutouts.is_empty()
+                && cutouts.is_none()
                 && let Some(drawing) = item.batch_drawing()
                 && drawing.can_batch(camera.zoom, pixels_per_point, palette.ink)
             {

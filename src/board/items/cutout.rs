@@ -1,10 +1,13 @@
-use std::sync::Arc;
+use std::{
+    ops::RangeInclusive,
+    sync::{Arc, OnceLock},
+};
 
 use eframe::{
     egui_glow::CallbackFn,
     glow::{self, HasContext},
 };
-use egui::{Color32, Mesh, PaintCallback, Painter, Pos2, Rect, Shape};
+use egui::{Color32, Mesh, PaintCallback, Painter, Pos2, Rect, Shape, Vec2};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -15,12 +18,24 @@ use crate::{
     },
 };
 
-use super::{Item, ItemGeometry, brush, transform::Linear};
+use super::{
+    Item, ItemGeometry, brush,
+    drawing::{screen_runs, simplify_screen_run},
+    transform::Linear,
+};
 
-#[derive(Clone, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 pub(crate) struct ErasePath {
-    points: Vec<WorldPoint>,
+    points: Arc<[WorldPoint]>,
     radius: Coordinate,
+    #[serde(skip)]
+    bounds: OnceLock<Option<WorldBounds>>,
+}
+
+impl PartialEq for ErasePath {
+    fn eq(&self, other: &Self) -> bool {
+        self.radius == other.radius && self.points == other.points
+    }
 }
 
 impl ErasePath {
@@ -31,6 +46,7 @@ impl ErasePath {
                 .map(|point| point.difference(anchor))
                 .collect(),
             radius: radius.clone(),
+            bounds: OnceLock::new(),
         }
     }
 
@@ -42,22 +58,43 @@ impl ErasePath {
                 .map(|point| linear.apply(point))
                 .collect(),
             radius: &self.radius * scale,
+            bounds: OnceLock::new(),
         }
     }
 
     fn project(
         &self,
-        anchor: &WorldPoint,
         camera: &Camera,
         viewport: Rect,
         pixels_per_point: f32,
         visible: &WorldBounds,
         outlines: &mut Vec<CutOutline>,
-    ) {
+    ) -> bool {
         let radius = camera.zoom.screen_length(&self.radius);
+        if radius * pixels_per_point < 0.25 {
+            return false;
+        }
+        let bounds = self.bounds.get_or_init(|| {
+            let mut bounds = WorldBounds::from_points(self.points.iter())?;
+            bounds.expand(&self.radius);
+            Some(bounds)
+        });
+        if bounds
+            .as_ref()
+            .is_none_or(|bounds| !bounds.intersects(visible))
+        {
+            return false;
+        }
         let big = radius > (2.0 * viewport.size().max_elem()).max(2048.0);
-        let clip = viewport.expand(radius);
-        let projector = camera.projector(viewport);
+        if !big {
+            let clip = viewport.expand(radius);
+            let kernel = CapsuleKernel::new(radius, pixels_per_point);
+            for run in screen_runs(&self.points, camera, viewport, clip) {
+                let run = simplify_screen_run(run, 0.125 / pixels_per_point);
+                kernel.outlines(&run, viewport, outlines);
+            }
+            return false;
+        }
         let local_viewport = viewport.translate(-viewport.center().to_vec2());
         let extent = viewport.size().length();
         let draw = |first: &WorldPoint, last: &WorldPoint| {
@@ -69,42 +106,93 @@ impl ErasePath {
             {
                 return None;
             }
-            if big {
-                let capsule = brush::Capsule::new(camera, first, last, &self.radius);
-                let points = capsule.clip(
-                    local_viewport,
-                    pixels_per_point,
-                    radius < extent * extent * pixels_per_point,
-                );
-                return CutOutline::new(
-                    points
-                        .into_iter()
-                        .map(|p| p + viewport.center().to_vec2())
-                        .collect(),
-                );
-            }
-            let projected = [projector.project(first), projector.project(last)];
-            let [from, to] = camera.clip_segment(first, last, projected, viewport, clip)?;
-            outline(from, to, radius, pixels_per_point, viewport)
+            let capsule = brush::Capsule::new(camera, first, last, &self.radius);
+            let points = capsule.clip(
+                local_viewport,
+                pixels_per_point,
+                radius < extent * extent * pixels_per_point,
+            );
+            CutOutline::new(
+                points
+                    .into_iter()
+                    .map(|p| p + viewport.center().to_vec2())
+                    .collect(),
+            )
         };
-        let mut points = self.points.iter().map(|point| anchor.offset(point));
-        if let Some(mut first) = points.next() {
-            if points.len() == 0 {
-                outlines.extend(draw(&first, &first));
+        let mut append = |first, last| {
+            if let Some(cut) = draw(first, last) {
+                let covers_view = cut.covers(viewport);
+                outlines.push(cut);
+                covers_view
             } else {
-                for last in points {
-                    outlines.extend(draw(&first, &last));
-                    first = last;
-                }
+                false
             }
+        };
+        match self.points.as_ref() {
+            [point] => append(point, point),
+            points => points.windows(2).any(|pair| append(&pair[0], &pair[1])),
         }
     }
 }
 
-#[derive(Clone, PartialEq, Deserialize, Serialize)]
+#[derive(Deserialize, Serialize)]
 pub struct ErasedItem {
     pub(super) item: Box<Item>,
     cuts: Arc<Vec<ErasePath>>,
+    #[serde(skip)]
+    projection: Option<CutoutProjection>,
+}
+
+impl Clone for ErasedItem {
+    fn clone(&self) -> Self {
+        self.with_item((*self.item).clone())
+    }
+}
+
+impl PartialEq for ErasedItem {
+    fn eq(&self, other: &Self) -> bool {
+        self.item == other.item && self.cuts == other.cuts
+    }
+}
+
+struct CutoutProjection {
+    view: CutoutView,
+    outlines: Arc<[CutOutline]>,
+    mask: Option<Shape>,
+    covers_view: bool,
+}
+
+#[derive(PartialEq)]
+struct CutoutView {
+    camera: Camera,
+    viewport: Rect,
+    pixels_per_point: f32,
+}
+
+impl CutoutProjection {
+    fn new(view: CutoutView, cuts: &[ErasePath]) -> Self {
+        let mut outlines = Vec::new();
+        let visible = WorldBounds {
+            min: view.camera.to_world(view.viewport.min, view.viewport),
+            max: view.camera.to_world(view.viewport.max, view.viewport),
+        };
+        let covers_view = cuts.iter().any(|cut| {
+            cut.project(
+                &view.camera,
+                view.viewport,
+                view.pixels_per_point,
+                &visible,
+                &mut outlines,
+            )
+        });
+        let mask = (!covers_view).then(|| mask_mesh(&outlines)).flatten();
+        Self {
+            view,
+            outlines: outlines.into(),
+            mask,
+            covers_view,
+        }
+    }
 }
 
 impl ErasedItem {
@@ -112,18 +200,26 @@ impl ErasedItem {
         Self {
             item: Box::new(item),
             cuts: Arc::new(cuts),
+            projection: None,
         }
     }
 
     pub(super) fn add(&mut self, cuts: Vec<ErasePath>) {
         Arc::make_mut(&mut self.cuts).extend(cuts);
+        self.projection = None;
     }
 
     pub(super) fn with_item(&self, item: Item) -> Self {
         Self {
             item: Box::new(item),
             cuts: Arc::clone(&self.cuts),
+            projection: None,
         }
+    }
+
+    pub(super) fn clear_preview(&mut self) {
+        self.projection = None;
+        self.item.clear_preview();
     }
 
     pub(super) fn transform_cuts(&mut self, original: &Self, angle: f64, scale: f64) {
@@ -136,6 +232,7 @@ impl ErasedItem {
                 .map(|cut| cut.transformed(&linear, &scale))
                 .collect(),
         );
+        self.projection = None;
     }
 
     pub(super) fn is_valid(&self) -> bool {
@@ -154,28 +251,36 @@ impl ErasedItem {
         camera: &Camera,
         viewport: Rect,
         palette: Palette,
-        additional: &[CutOutline],
+        additional: Option<&CutPreview>,
     ) -> ItemGeometry {
-        let pixels_per_point = painter.pixels_per_point();
-        let visible = WorldBounds {
-            min: camera.to_world(viewport.min, viewport),
-            max: camera.to_world(viewport.max, viewport),
+        // Cuts are stored relative to the object. Project with a relative
+        // camera instead of adding the anchor to every sample.
+        let view = CutoutView {
+            camera: Camera {
+                center: camera.center.difference(self.item.anchor()),
+                zoom: camera.zoom,
+            },
+            viewport,
+            pixels_per_point: painter.pixels_per_point(),
         };
-        let anchor = self.item.anchor();
-        let mut outlines = additional.to_vec();
-        for cut in self.cuts.iter() {
-            cut.project(
-                anchor,
-                camera,
-                viewport,
-                pixels_per_point,
-                &visible,
-                &mut outlines,
-            );
+        if self
+            .projection
+            .as_ref()
+            .is_none_or(|projection| projection.view != view)
+        {
+            self.projection = Some(CutoutProjection::new(view, &self.cuts));
         }
-        paint_cutouts(painter, outlines, || {
+        let projection = self.projection.as_ref().expect("masque projeté");
+        if projection.covers_view {
+            return ItemGeometry::card(Rect::NOTHING);
+        }
+        let mut geometry = paint_cutouts(painter, projection.mask.as_ref(), additional, || {
             self.item.paint(painter, camera, viewport, palette)
-        })
+        });
+        if !projection.outlines.is_empty() {
+            geometry.cutouts = Some(Arc::clone(&projection.outlines));
+        }
+        geometry
     }
 }
 
@@ -197,6 +302,17 @@ impl CutOutline {
         self.bounds.contains(point) && self.encloses_sweep(point, point, 0.0)
     }
 
+    fn covers(&self, rect: Rect) -> bool {
+        [
+            rect.left_top(),
+            rect.right_top(),
+            rect.right_bottom(),
+            rect.left_bottom(),
+        ]
+        .into_iter()
+        .all(|corner| self.contains(corner))
+    }
+
     pub(super) fn encloses_sweep(&self, start: Pos2, end: Pos2, radius: f32) -> bool {
         self.bounds.contains(start)
             && self.bounds.contains(end)
@@ -216,53 +332,78 @@ impl CutOutline {
     }
 }
 
-fn outline(
-    start: Pos2,
-    end: Pos2,
+struct CapsuleKernel {
     radius: f32,
-    pixels_per_point: f32,
-    viewport: Rect,
-) -> Option<CutOutline> {
-    if radius * pixels_per_point < 0.25
-        || !Rect::from_two_pos(start, end)
-            .expand(radius)
-            .intersects(viewport)
-    {
-        return None;
-    }
-    let steps = (std::f32::consts::PI * (radius * pixels_per_point).sqrt())
-        .ceil()
-        .clamp(4.0, 192.0) as usize;
-    CutOutline::new(brush::capsule_outline(start, end, radius, steps))
+    arc: Vec<Vec2>,
 }
 
-pub(crate) fn screen_cutouts(
+impl CapsuleKernel {
+    fn new(radius: f32, pixels_per_point: f32) -> Self {
+        let steps = (std::f32::consts::PI * (radius * pixels_per_point).sqrt())
+            .ceil()
+            .clamp(4.0, 192.0) as usize;
+        let sweep = std::f32::consts::PI / steps as f32;
+        let arc = (0..=steps)
+            .map(|i| Vec2::angled(-std::f32::consts::FRAC_PI_2 + i as f32 * sweep) * radius)
+            .collect();
+        Self { radius, arc }
+    }
+
+    fn outline(&self, start: Pos2, end: Pos2, viewport: Rect) -> Option<CutOutline> {
+        let bounds = Rect::from_two_pos(start, end).expand(self.radius);
+        if !bounds.intersects(viewport) {
+            return None;
+        }
+        let tangent = if start == end {
+            Vec2::X
+        } else {
+            (end - start).normalized()
+        };
+        let normal = Vec2::new(-tangent.y, tangent.x);
+        let offsets = || {
+            self.arc
+                .iter()
+                .map(|point| tangent * point.x + normal * point.y)
+        };
+        let points = offsets()
+            .map(|offset| end + offset)
+            .chain(offsets().map(|offset| start - offset))
+            .collect();
+        Some(CutOutline { points, bounds })
+    }
+
+    fn outlines(&self, points: &[Pos2], viewport: Rect, outlines: &mut Vec<CutOutline>) {
+        match points {
+            [point] => outlines.extend(self.outline(*point, *point, viewport)),
+            points => outlines.extend(
+                points
+                    .windows(2)
+                    .filter_map(|pair| self.outline(pair[0], pair[1], viewport)),
+            ),
+        }
+    }
+}
+
+pub(super) fn screen_cutouts(
     points: &[Pos2],
     radius: f32,
     pixels_per_point: f32,
     viewport: Rect,
 ) -> Vec<CutOutline> {
-    match points {
-        [point] => outline(*point, *point, radius, pixels_per_point, viewport)
-            .into_iter()
-            .collect(),
-        points => points
-            .windows(2)
-            .filter_map(|pair| outline(pair[0], pair[1], radius, pixels_per_point, viewport))
-            .collect(),
+    let mut outlines = Vec::new();
+    if radius * pixels_per_point >= 0.25 {
+        let points = simplify_screen_run(points.to_vec(), 0.125 / pixels_per_point);
+        CapsuleKernel::new(radius, pixels_per_point).outlines(&points, viewport, &mut outlines);
     }
+    outlines
 }
 
-pub(super) fn paint_cutouts(
-    painter: &Painter,
-    outlines: Vec<CutOutline>,
-    paint: impl FnOnce() -> ItemGeometry,
-) -> ItemGeometry {
+fn mask_mesh(outlines: &[CutOutline]) -> Option<Shape> {
     if outlines.is_empty() {
-        return paint();
+        return None;
     }
     let mut mask = Mesh::default();
-    for outline in &outlines {
+    for outline in outlines {
         let first = mask.vertices.len() as u32;
         for &point in &outline.points {
             mask.colored_vertex(point, Color32::WHITE);
@@ -270,6 +411,110 @@ pub(super) fn paint_cutouts(
         for i in 1..outline.points.len() as u32 - 1 {
             mask.add_triangle(first, first + i, first + i + 1);
         }
+    }
+    Some(Shape::mesh(mask))
+}
+
+fn screen_cutout_mask(points: &[Pos2], radius: f32, pixels_per_point: f32) -> Option<Shape> {
+    mask_mesh(&screen_cutouts(
+        points,
+        radius,
+        pixels_per_point,
+        Rect::EVERYTHING,
+    ))
+}
+
+/// Keep finished mesh chunks for the gesture and rebuild only its short tail.
+#[derive(Default)]
+pub(crate) struct CutPreview {
+    ranges: Vec<RangeInclusive<usize>>,
+    finished: Vec<Shape>,
+    tail: Option<Shape>,
+    tail_start: usize,
+    dirty: bool,
+}
+
+impl CutPreview {
+    const CHUNK_SEGMENTS: usize = 32;
+
+    pub(crate) fn record(
+        &mut self,
+        points: &[Pos2],
+        start: usize,
+        end: usize,
+        radius: f32,
+        pixels_per_point: f32,
+    ) {
+        let last = self
+            .ranges
+            .last()
+            .map(|range| (*range.start(), *range.end()));
+        match last {
+            Some((_, previous_end)) if previous_end == end => return,
+            Some((begin, previous_end)) if previous_end == start => {
+                *self.ranges.last_mut().expect("passage en cours") = begin..=end;
+            }
+            _ => {
+                if let Some((begin, previous_end)) = last {
+                    if self.tail_start < previous_end || begin == previous_end {
+                        self.finished.extend(screen_cutout_mask(
+                            &points[self.tail_start..=previous_end],
+                            radius,
+                            pixels_per_point,
+                        ));
+                    }
+                    self.tail = None;
+                }
+                self.ranges.push(start..=end);
+                self.tail_start = start;
+            }
+        }
+        if end - self.tail_start >= Self::CHUNK_SEGMENTS {
+            self.finished.extend(screen_cutout_mask(
+                &points[self.tail_start..=end],
+                radius,
+                pixels_per_point,
+            ));
+            self.tail = None;
+            self.tail_start = end;
+        }
+        self.dirty = true;
+    }
+
+    pub(crate) fn refresh_tail(&mut self, points: &[Pos2], radius: f32, pixels_per_point: f32) {
+        if !std::mem::take(&mut self.dirty) {
+            return;
+        }
+        let last = self.ranges.last().expect("passage en cours");
+        let end = *last.end();
+        self.tail = if self.tail_start < end || last.start() == last.end() {
+            screen_cutout_mask(&points[self.tail_start..=end], radius, pixels_per_point)
+        } else {
+            None
+        };
+    }
+
+    pub(crate) fn into_ranges(self) -> Vec<RangeInclusive<usize>> {
+        self.ranges
+    }
+
+    fn is_empty(&self) -> bool {
+        self.finished.is_empty() && self.tail.is_none()
+    }
+
+    fn shapes(&self) -> impl Iterator<Item = &Shape> {
+        self.finished.iter().chain(self.tail.iter())
+    }
+}
+
+pub(super) fn paint_cutouts(
+    painter: &Painter,
+    saved: Option<&Shape>,
+    additional: Option<&CutPreview>,
+    paint: impl FnOnce() -> ItemGeometry,
+) -> ItemGeometry {
+    if saved.is_none() && additional.is_none_or(CutPreview::is_empty) {
+        return paint();
     }
     let command = |callback: fn(&glow::Context)| {
         painter.add(Shape::Callback(PaintCallback {
@@ -287,18 +532,22 @@ pub(super) fn paint_cutouts(
         gl.stencil_func(glow::NEVER, 1, 0xff);
         gl.stencil_op(glow::REPLACE, glow::KEEP, glow::KEEP);
     });
-    painter.add(Shape::mesh(mask));
+    painter.extend(
+        saved
+            .into_iter()
+            .chain(additional.into_iter().flat_map(CutPreview::shapes))
+            .cloned(),
+    );
     command(|gl| unsafe {
         gl.stencil_mask(0);
         gl.stencil_func(glow::EQUAL, 0, 0xff);
         gl.stencil_op(glow::KEEP, glow::KEEP, glow::KEEP);
     });
-    let mut geometry = paint();
+    let geometry = paint();
     command(|gl| unsafe {
         gl.disable(glow::STENCIL_TEST);
         gl.stencil_mask(0xff);
     });
-    geometry.cutouts = outlines;
     geometry
 }
 
@@ -308,6 +557,35 @@ mod tests {
     use egui::{Context, LayerId, RawInput, Vec2, vec2};
 
     use crate::board::items::{ImageBlock, RasterImage};
+
+    #[test]
+    fn a_long_preview_keeps_completed_meshes_and_separate_passages() {
+        let points: Vec<_> = (0..100).map(|i| Pos2::new(i as f32, 30.0)).collect();
+        let mut preview = CutPreview::default();
+        for end in 1..=35 {
+            preview.record(&points, end - 1, end, 9.0, 1.0);
+        }
+        preview.refresh_tail(&points, 9.0, 1.0);
+        let Shape::Mesh(first) = &preview.finished[0] else {
+            panic!("maillage attendu")
+        };
+        let first = Arc::clone(first);
+        for end in 71..=90 {
+            preview.record(&points, end - 1, end, 9.0, 1.0);
+        }
+        preview.refresh_tail(&points, 9.0, 1.0);
+        let Shape::Mesh(cached) = &preview.finished[0] else {
+            panic!("maillage attendu")
+        };
+        assert!(Arc::ptr_eq(&first, cached));
+        let bounds: Vec<_> = preview.shapes().map(Shape::visual_bounding_rect).collect();
+        assert!(
+            bounds
+                .iter()
+                .all(|rect| !rect.contains(Pos2::new(52.0, 30.0)))
+        );
+        assert_eq!(preview.into_ranges(), [0..=35, 70..=90]);
+    }
 
     #[test]
     fn cutouts_follow_an_image_through_movement_rotation_scaling_and_reload() {
@@ -374,14 +652,7 @@ mod tests {
             max: camera.to_world(viewport.max, viewport),
         };
         let mut outlines = Vec::new();
-        cut.project(
-            &WorldPoint::ZERO,
-            &camera,
-            viewport,
-            1.0,
-            &visible,
-            &mut outlines,
-        );
+        cut.project(&camera, viewport, 1.0, &visible, &mut outlines);
         assert_eq!(outlines.len(), 1);
         assert!(outlines[0].contains(viewport.center() - Vec2::X * 5.0));
         assert!(!outlines[0].contains(viewport.center() + Vec2::X * 5.0));

@@ -2,7 +2,7 @@ use egui::{Painter, Rect, Vec2};
 
 use super::{
     Drawing, FilledRegion, ImageBlock, ItemGeometry, NoteFrame, NoteKind, TextNote,
-    cutout::{CutOutline, ErasePath, ErasedItem, paint_cutouts},
+    cutout::{CutPreview, ErasePath, ErasedItem, paint_cutouts},
     transform::{Placement, TransformedItem},
 };
 use crate::app::theme::Palette;
@@ -198,7 +198,7 @@ impl Item {
             Self::Link(link) => ItemGeometry::card(link.paint(painter, camera, viewport, palette)),
             Self::Grouped { item, .. } => item.paint(painter, camera, viewport, palette),
             Self::Transformed(item) => item.paint(painter, camera, viewport, palette),
-            Self::Erased(item) => item.paint(painter, camera, viewport, palette, &[]),
+            Self::Erased(item) => item.paint(painter, camera, viewport, palette, None),
         }
     }
 
@@ -208,9 +208,9 @@ impl Item {
         camera: &Camera,
         viewport: Rect,
         palette: Palette,
-        cutouts: &[CutOutline],
+        cutouts: Option<&CutPreview>,
     ) -> ItemGeometry {
-        if cutouts.is_empty() {
+        if cutouts.is_none() {
             return self.paint(painter, camera, viewport, palette);
         }
         match self {
@@ -218,7 +218,7 @@ impl Item {
                 item.paint_with_cutouts(painter, camera, viewport, palette, cutouts)
             }
             Self::Erased(item) => item.paint(painter, camera, viewport, palette, cutouts),
-            item => paint_cutouts(painter, cutouts.to_vec(), || {
+            item => paint_cutouts(painter, None, cutouts, || {
                 item.paint(painter, camera, viewport, palette)
             }),
         }
@@ -229,7 +229,7 @@ impl Item {
             Self::Note(note) => note.clear_preview(),
             Self::Fill(fill) => fill.clear_preview(),
             Self::Grouped { item, .. } => item.clear_preview(),
-            Self::Erased(item) => item.item.clear_preview(),
+            Self::Erased(item) => item.clear_preview(),
             Self::Transformed(item) => {
                 item.clear_bounds();
                 item.item.clear_preview();

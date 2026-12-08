@@ -4,6 +4,8 @@ OPTIMISE OPTIMISE OPTIMISE. Laisse ce truc dans les TODO, mais ne le run qu'une 
 
 # Fait
 
+Fluidifier la gomme sur le tableau Test en réutilisant les masques et les tuiles, et en calculant l’aperçu au fil du geste.
+
 Je veux que quand je sélectionne une zone de texte, pouvoir la resize directement. De plus, le texte centré et au milieu par défaut.
 
 Est-ce possible de faire en sorte que dès que j'écris sur le clavier ça ouvre une zone de texte et ça écrit directement sans UI supplémentaire? vu que j'ai pas de commande de texte actuellement.

@@ -488,7 +488,7 @@ impl Drawing {
     }
 }
 
-fn simplify_screen_run(run: Vec<Pos2>, tolerance: f32) -> Vec<Pos2> {
+pub(super) fn simplify_screen_run(run: Vec<Pos2>, tolerance: f32) -> Vec<Pos2> {
     if run.len() < 3 {
         return run;
     }
@@ -524,7 +524,7 @@ fn simplify_screen_run(run: Vec<Pos2>, tolerance: f32) -> Vec<Pos2> {
         .collect()
 }
 
-fn screen_runs(
+pub(super) fn screen_runs(
     points: &[WorldPoint],
     camera: &Camera,
     viewport: Rect,

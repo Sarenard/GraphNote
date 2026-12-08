@@ -20,7 +20,19 @@ pub struct FilledRegion {
     #[serde(skip)]
     bounds: OnceCell<Rect>,
     #[serde(skip)]
-    preview: Option<(Path, VectorArt)>,
+    preview: Option<FillPreview>,
+}
+
+struct FillPreview {
+    path: Path,
+    art: VectorArt,
+    geometry: Option<ProjectedRegion>,
+}
+
+struct ProjectedRegion {
+    camera: Camera,
+    viewport: Rect,
+    rings: Arc<[Vec<Pos2>]>,
 }
 
 impl PartialEq for FilledRegion {
@@ -113,7 +125,7 @@ impl FilledRegion {
             unit: 1.0,
         };
         if !bounds.intersects(viewport) {
-            return ItemGeometry::region(Rect::NOTHING, Vec::new());
+            return ItemGeometry::region(Rect::NOTHING, Arc::default());
         }
         if self.preview.is_none() {
             let mut path = PathBuilder::new();
@@ -121,20 +133,63 @@ impl FilledRegion {
                 add_polygon(&mut path, ring);
             }
             let Some(path) = path.finish() else {
-                return ItemGeometry::region(Rect::NOTHING, Vec::new());
+                return ItemGeometry::region(Rect::NOTHING, Arc::default());
             };
             let art = VectorArt::filled(path.clone(), FillRule::EvenOdd, self.color);
-            self.preview = Some((path, art));
+            self.preview = Some(FillPreview {
+                path,
+                art,
+                geometry: None,
+            });
         }
         let preview = self.preview.as_mut().expect("contours du remplissage");
-        preview.1.paint(painter, &placement, self.color.a());
-        let rings = if bounds.size().max_elem() > 65_536.0 {
-            vector_clip::clip(&preview.0, &placement, viewport, 1.0).map_or_else(Vec::new, |path| {
+        preview.art.paint(painter, &placement, self.color.a());
+        let relative = Camera {
+            center: camera.center.difference(&self.position),
+            zoom: camera.zoom,
+        };
+        if preview
+            .geometry
+            .as_ref()
+            .is_none_or(|current| current.camera != relative || current.viewport != viewport)
+        {
+            let rings = project_rings(
+                &self.rings,
+                &preview.path,
+                &placement,
+                &relative,
+                bounds,
+                *self.bounds.get().expect("bornes du remplissage"),
+            );
+            preview.geometry = Some(ProjectedRegion {
+                camera: relative,
+                viewport,
+                rings,
+            });
+        }
+        let geometry = preview.geometry.as_ref().expect("contours projetés");
+        ItemGeometry::region(bounds, Arc::clone(&geometry.rings))
+    }
+}
+
+fn project_rings(
+    rings: &[Vec<Pos2>],
+    path: &Path,
+    placement: &Placement<'_>,
+    relative: &Camera,
+    bounds: Rect,
+    local: Rect,
+) -> Arc<[Vec<Pos2>]> {
+    let viewport = placement.viewport;
+    if bounds.size().max_elem() > 65_536.0 {
+        return vector_clip::clip(path, placement, viewport, 1.0).map_or_else(
+            Arc::default,
+            |path| {
                 let mut rings = Vec::new();
                 for segment in path.segments() {
                     match segment {
                         PathSegment::MoveTo(point) => {
-                            rings.push(vec![viewport.min + pos2(point.x, point.y).to_vec2()])
+                            rings.push(vec![viewport.min + pos2(point.x, point.y).to_vec2()]);
                         }
                         PathSegment::LineTo(point) => {
                             if let Some(ring) = rings.last_mut() {
@@ -144,14 +199,33 @@ impl FilledRegion {
                         _ => {}
                     }
                 }
-                rings
-            })
-        } else {
-            self.rings
-                .iter()
-                .map(|ring| ring.iter().map(|&point| placement.project(point)).collect())
-                .collect()
-        };
-        ItemGeometry::region(bounds, rings)
+                rings.into()
+            },
+        );
     }
+    let projector = relative.projector(viewport);
+    let origin = projector.project(&WorldPoint::ZERO);
+    let scale = relative.zoom.units_on_screen(placement.scale, 1.0);
+    let local_extent = local
+        .min
+        .to_vec2()
+        .abs()
+        .max(local.max.to_vec2().abs())
+        .max_elem();
+    let fast = (origin - viewport.center()).abs().max_elem() < 65_536.0
+        && f64::from(local_extent) * scale < 65_536.0;
+    let project = |point: Pos2| {
+        if fast {
+            pos2(
+                (f64::from(origin.x) + f64::from(point.x) * scale) as f32,
+                (f64::from(origin.y) + f64::from(point.y) * scale) as f32,
+            )
+        } else {
+            projector.project(&placement.scale.world_delta(point.to_vec2()))
+        }
+    };
+    rings
+        .iter()
+        .map(|ring| ring.iter().copied().map(project).collect())
+        .collect()
 }
