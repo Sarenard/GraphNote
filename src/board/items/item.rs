@@ -17,9 +17,49 @@ pub enum Item {
     Fill(FilledRegion),
     Link(LinkBlock),
     Image(ImageBlock),
+    Grouped { id: u64, item: Box<Item> },
 }
 
 impl Item {
+    pub fn group_id(&self) -> Option<u64> {
+        match self {
+            Self::Grouped { id, .. } => Some(*id),
+            _ => None,
+        }
+    }
+
+    pub fn with_group(self, id: Option<u64>) -> Self {
+        let item = match self {
+            Self::Grouped { item, .. } => *item,
+            item => item,
+        };
+        match id {
+            Some(id) => Self::Grouped {
+                id,
+                item: Box::new(item),
+            },
+            None => item,
+        }
+    }
+
+    pub fn content(&self) -> &Self {
+        match self {
+            Self::Grouped { item, .. } => item,
+            item => item,
+        }
+    }
+
+    pub fn content_mut(&mut self) -> &mut Self {
+        match self {
+            Self::Grouped { item, .. } => item,
+            item => item,
+        }
+    }
+
+    pub fn with_placement_of(self, existing: &Self) -> Self {
+        self.with_group(existing.group_id())
+    }
+
     pub fn is_valid(&self) -> bool {
         match self {
             Self::Note(note) => {
@@ -30,6 +70,7 @@ impl Item {
             Self::Drawing(drawing) => drawing.is_valid(),
             Self::Fill(fill) => fill.is_valid(),
             Self::Image(image) => image.is_valid(),
+            Self::Grouped { id, item } => *id != 0 && item.group_id().is_none() && item.is_valid(),
             Self::Link(link) => {
                 !link.label.trim().is_empty()
                     && link
@@ -60,6 +101,7 @@ impl Item {
                 bounds: link.paint(painter, camera, viewport, palette),
                 shape: ShapeHit::Card,
             },
+            Self::Grouped { item, .. } => item.paint(painter, camera, viewport, palette),
         }
     }
 
@@ -67,6 +109,7 @@ impl Item {
         match self {
             Self::Note(note) => note.clear_preview(),
             Self::Fill(fill) => fill.clear_preview(),
+            Self::Grouped { item, .. } => item.clear_preview(),
             Self::Drawing(_) | Self::Image(_) | Self::Link(_) => {}
         }
     }
@@ -82,6 +125,7 @@ impl Item {
             Self::Note(note) => Some(note.visibility_bounds()),
             Self::Link(link) => Some(card(&link.position, link.scale, link.size_upper_bound())),
             Self::Image(image) => Some(image.world_bounds()),
+            Self::Grouped { item, .. } => item.visibility_bounds(),
         }
     }
 
@@ -95,6 +139,7 @@ impl Item {
             |point: &WorldPoint| Rect::from_min_size(camera.to_screen(point, viewport), Vec2::ZERO);
         let bounds = geometry.map_or(Rect::NOTHING, |geometry| geometry.bounds);
         match self {
+            Self::Grouped { item, .. } => item.selection_bounds(geometry, camera, viewport),
             Self::Drawing(drawing) => drawing.selection_bounds(camera, viewport).union(bounds),
             Self::Note(note) if bounds.is_negative() => anchor(&note.position),
             Self::Link(link) if bounds.is_negative() => anchor(&link.position),
@@ -123,6 +168,7 @@ impl Item {
             Self::Image(image) => ItemPosition::Point(image.position.clone()),
             Self::Fill(fill) => ItemPosition::Point(fill.position.clone()),
             Self::Drawing(drawing) => drawing.position(),
+            Self::Grouped { item, .. } => item.position(),
         }
     }
 
@@ -135,6 +181,7 @@ impl Item {
                 image.position = point.offset(delta)
             }
             (Self::Drawing(drawing), position) => drawing.move_from(position, delta),
+            (Self::Grouped { item, .. }, position) => item.move_from(position, delta),
             _ => unreachable!("position d’un autre type d’objet"),
         }
     }
@@ -147,6 +194,7 @@ impl Item {
             (Self::Fill(fill), ItemPosition::Point(point)) => swap(&mut fill.position, point),
             (Self::Image(image), ItemPosition::Point(point)) => swap(&mut image.position, point),
             (Self::Drawing(drawing), position) => drawing.swap_position(position),
+            (Self::Grouped { item, .. }, position) => item.swap_position(position),
             _ => unreachable!("position d’un autre type d’objet"),
         }
     }

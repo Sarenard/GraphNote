@@ -4,6 +4,8 @@ OPTIMISE OPTIMISE OPTIMISE. Laisse ce truc dans les TODO, mais ne le run qu'une 
 
 # Fait
 
+Ajouter les commandes clic droit « Grouper » et « Dégrouper » pour les objets sélectionnés.
+
 Si on sélectionne juste un bout de qq chose, il faut pas que ça soit sélectionné (du coup quand on sélectionne du texte par dessus une image ça sélectionne pas l'image), il faut que tout l'objet soit dans la sélection pour que ça le sélectionne.
 
 Rajoute le nombre de FPS et le temps que prends une frame à render.

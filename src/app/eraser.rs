@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use egui::{CursorIcon, Event, Key, Painter, PointerButton, Pos2, Response, Stroke, Ui};
 
-use crate::board::items::ItemGeometry;
+use crate::board::items::{Item, ItemGeometry};
 
 use super::{NotesGraph, theme::ACCENT};
 
@@ -18,13 +18,25 @@ impl Eraser {
         self.hits.contains(&index)
     }
 
-    fn sweep(&mut self, end: Pos2, geometry: &[(usize, ItemGeometry)]) {
-        self.hits.extend(
-            geometry
-                .iter()
-                .filter(|(_, shape)| shape.touches_segment(self.last, end, RADIUS))
-                .map(|(index, _)| *index),
-        );
+    fn sweep(&mut self, end: Pos2, geometry: &[(usize, ItemGeometry)], items: &[Item]) {
+        let groups: BTreeSet<_> = geometry
+            .iter()
+            .filter(|(_, shape)| shape.touches_segment(self.last, end, RADIUS))
+            .filter_map(|(index, _)| {
+                self.hits
+                    .insert(*index)
+                    .then(|| items[*index].group_id())
+                    .flatten()
+            })
+            .collect();
+        if !groups.is_empty() {
+            self.hits
+                .extend(items.iter().enumerate().filter_map(|(index, item)| {
+                    item.group_id()
+                        .filter(|id| groups.contains(id))
+                        .map(|_| index)
+                }));
+        }
         self.last = end;
     }
 }
@@ -43,6 +55,7 @@ impl NotesGraph {
         }
 
         let mut removed = None;
+        let items = self.document.active().items();
         let changed = ui.input(|input| {
             if !input.focused || input.key_pressed(Key::Escape) {
                 return self.eraser.take().is_some();
@@ -60,13 +73,13 @@ impl NotesGraph {
                             last: pos,
                             hits: BTreeSet::new(),
                         };
-                        gesture.sweep(pos, geometry);
+                        gesture.sweep(pos, geometry, items);
                         self.eraser = Some(gesture);
                         changed = true;
                     }
                     Event::PointerMoved(pos) if let Some(gesture) = &mut self.eraser => {
                         let hits = gesture.hits.len();
-                        gesture.sweep(pos, geometry);
+                        gesture.sweep(pos, geometry, items);
                         changed |= hits != gesture.hits.len();
                     }
                     Event::PointerButton {
@@ -75,7 +88,7 @@ impl NotesGraph {
                         pressed: false,
                         ..
                     } if let Some(mut gesture) = self.eraser.take() => {
-                        gesture.sweep(pos, geometry);
+                        gesture.sweep(pos, geometry, items);
                         if !gesture.hits.is_empty() {
                             removed = Some(gesture.hits.into_iter().collect());
                             changed = true;

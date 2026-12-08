@@ -20,6 +20,7 @@ mod pdf_custom;
 mod pdf_layout;
 mod pdf_source;
 mod selection;
+mod selection_menu;
 pub(crate) mod theme;
 mod tool;
 mod toolbar;

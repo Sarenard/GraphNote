@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 use eframe::egui::{
     Color32, CursorIcon, Key, Painter, PointerButton, Pos2, Rect, Response, Stroke, StrokeKind, Ui,
@@ -75,6 +75,33 @@ impl Selection {
 
     pub fn select(&mut self, indices: std::ops::Range<usize>) {
         self.indices = indices.collect();
+    }
+
+    pub(super) fn contains(&self, index: usize) -> bool {
+        self.indices.contains(&index)
+    }
+
+    pub(super) fn select_hit(&mut self, items: &[Item], index: usize, additive: bool) {
+        let remove = additive && self.indices.contains(&index);
+        if !additive {
+            self.indices.clear();
+        }
+        let mut select = |index| {
+            if remove {
+                self.indices.remove(&index);
+            } else {
+                self.indices.insert(index);
+            }
+        };
+        if let Some(group) = items[index].group_id() {
+            for (index, item) in items.iter().enumerate() {
+                if item.group_id() == Some(group) {
+                    select(index);
+                }
+            }
+        } else {
+            select(index);
+        }
     }
 
     pub fn is_dragging(&self) -> bool {
@@ -168,7 +195,6 @@ impl Selection {
     ) {
         let pixels_per_point = ui.pixels_per_point();
         let viewport = response.rect;
-        let pixel = pixels_per_point.recip();
         ui.input(|input| {
             if !input.focused || input.key_pressed(Key::Escape) {
                 return;
@@ -180,22 +206,14 @@ impl Selection {
                 && let Some(position) = pointer.press_origin().or_else(|| pointer.interact_pos())
                 && response.rect.contains(position)
             {
-                let painted = hit_test(geometry, position);
-                let hit = if painted
-                    .is_some_and(|index| !matches!(board.items()[index], Item::Fill(_)))
-                {
-                    painted
-                } else {
-                    let area = Rect::from_center_size(position, Vec2::splat(6.0 * pixel));
-                    unrendered_items(board, geometry, camera, viewport, area, pixel)
-                        .min_by(|(_, a), (_, b)| {
-                            a.center()
-                                .distance_sq(position)
-                                .total_cmp(&b.center().distance_sq(position))
-                        })
-                        .map(|(index, _)| index)
-                        .or(painted)
-                };
+                let hit = pick_item(
+                    board,
+                    geometry,
+                    camera,
+                    viewport,
+                    position,
+                    pixels_per_point,
+                );
                 let view = SelectionView {
                     items: board.items(),
                     geometry,
@@ -232,10 +250,8 @@ impl Selection {
                     let area = Rect::from_two_pos(start, end).intersect(viewport);
                     self.indices
                         .extend(contained_items(board, geometry, camera, viewport, area));
-                } else if let Some(index) = hit
-                    && !(additive && self.indices.remove(&index))
-                {
-                    self.indices.insert(index);
+                } else if let Some(index) = hit {
+                    self.select_hit(board.items(), index, additive);
                 }
             }
         });
@@ -275,7 +291,7 @@ impl Selection {
         }
     }
 
-    fn bounds(&self, view: &SelectionView<'_>) -> Rect {
+    pub(super) fn bounds(&self, view: &SelectionView<'_>) -> Rect {
         self.indices.iter().fold(Rect::NOTHING, |bounds, &index| {
             bounds.union(view.outline(index))
         })
@@ -332,7 +348,7 @@ fn contained_items(
 ) -> Vec<usize> {
     let candidates = board.items_overlapping(area, camera, viewport);
     let projector = camera.projector(viewport);
-    candidates
+    let mut contained: Vec<_> = candidates
         .into_iter()
         .filter(|&index| {
             let item = &board.items()[index];
@@ -346,7 +362,52 @@ fn contained_items(
             };
             area.contains_rect(bounds)
         })
-        .collect()
+        .collect();
+    let items = board.items();
+    let groups: HashSet<_> = contained
+        .iter()
+        .filter_map(|&index| items[index].group_id())
+        .collect();
+    if !groups.is_empty() {
+        let incomplete: HashSet<_> = items
+            .iter()
+            .enumerate()
+            .filter_map(|(index, item)| {
+                item.group_id()
+                    .filter(|id| groups.contains(id) && contained.binary_search(&index).is_err())
+            })
+            .collect();
+        contained.retain(|&index| {
+            items[index]
+                .group_id()
+                .is_none_or(|id| !incomplete.contains(&id))
+        });
+    }
+    contained
+}
+
+pub(super) fn pick_item(
+    board: &mut Board,
+    geometry: &[(usize, ItemGeometry)],
+    camera: &Camera,
+    viewport: Rect,
+    position: Pos2,
+    pixels_per_point: f32,
+) -> Option<usize> {
+    let painted = hit_test(geometry, position);
+    if painted.is_some_and(|index| !matches!(board.items()[index].content(), Item::Fill(_))) {
+        return painted;
+    }
+    let pixel = pixels_per_point.recip();
+    let area = Rect::from_center_size(position, Vec2::splat(6.0 * pixel));
+    unrendered_items(board, geometry, camera, viewport, area, pixel)
+        .min_by(|(_, a), (_, b)| {
+            a.center()
+                .distance_sq(position)
+                .total_cmp(&b.center().distance_sq(position))
+        })
+        .map(|(index, _)| index)
+        .or(painted)
 }
 
 fn unrendered_items<'a>(

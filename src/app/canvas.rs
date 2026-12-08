@@ -127,6 +127,9 @@ impl NotesGraph {
                 &camera,
             );
         }
+        if !modal_open && self.tool == Tool::Select && !self.selection.is_dragging() {
+            self.show_selection_menu(ui, &response, &geometry, &camera);
+        }
         let selection_view = SelectionView {
             items: self.document.active().items(),
             geometry: &geometry,
@@ -181,7 +184,10 @@ impl NotesGraph {
         if self.tool == Tool::Select
             && let Some(position) = response.hover_pos()
             && hit_test(&geometry, position).is_some_and(|index| {
-                matches!(&self.document.active().items()[index], Item::Link(_))
+                matches!(
+                    self.document.active().items()[index].content(),
+                    Item::Link(_)
+                )
             })
         {
             response
@@ -197,7 +203,7 @@ impl NotesGraph {
         {
             let hit = hit_test(&geometry, position);
             let world = camera.to_world(position, self.viewport);
-            match hit.map(|index| (index, &self.document.active().items()[index])) {
+            match hit.map(|index| (index, self.document.active().items()[index].content())) {
                 Some((index, Item::Link(link))) if self.tool == Tool::Link => {
                     let mut editor = LinkEditor::edit(index, link);
                     if let Some(path) = &link.target.file {

@@ -14,7 +14,7 @@ use crate::board::{
 use super::Board;
 
 const FORMAT: &str = "notesgraph";
-const VERSION: u32 = 4;
+const VERSION: u32 = 5;
 
 pub type CanvasId = u64;
 pub const ROOT: CanvasId = 0;
@@ -79,7 +79,7 @@ impl Document {
                         .filter_map(|(&id, board)| (id != self.active).then_some(board)),
                 )
                 .flat_map(Board::items)
-                .filter_map(|item| match item {
+                .filter_map(|item| match item.content() {
                     Item::Image(image) => Some(image.raster()),
                     _ => None,
                 }),
@@ -127,7 +127,7 @@ impl Document {
                 board.waypoints = legacy.waypoints;
                 document
             }
-            Some(2..=4) => serde_json::from_value(json)?,
+            Some(2..=5) => serde_json::from_value(json)?,
             Some(version) => {
                 return Err(io::Error::other(format!(
                     "Version non prise en charge ({version})"
@@ -272,7 +272,7 @@ impl Document {
                 ));
             }
             if board.items.iter().any(|item| {
-                matches!(item, Item::Link(link)
+                matches!(item.content(), Item::Link(link)
                     if link.target.file.is_none() && !self.boards.contains_key(&link.target.id))
             }) {
                 return Err(io::Error::other(

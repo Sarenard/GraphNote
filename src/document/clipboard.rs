@@ -1,4 +1,7 @@
-use std::path::{Path, PathBuf};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -46,8 +49,25 @@ pub fn paste(
         return Ok(Some(items));
     };
     let delta = at.difference(first.position().anchor());
+    let mut groups = BTreeMap::new();
+    let mut next = None;
     for item in &mut items {
-        if let Item::Link(link) = item
+        if let Item::Grouped { id, .. } = item {
+            let fresh = match groups.get(id) {
+                Some(&fresh) => fresh,
+                None => {
+                    let fresh = next
+                        .unwrap_or_else(|| document.active().last_group_id())
+                        .checked_add(1)
+                        .ok_or("Impossible d’ajouter un identifiant de groupe.")?;
+                    next = Some(fresh);
+                    groups.insert(*id, fresh);
+                    fresh
+                }
+            };
+            *id = fresh;
+        }
+        if let Item::Link(link) = item.content_mut()
             && link.target.file.is_none()
         {
             if origin != file {

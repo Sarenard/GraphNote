@@ -110,14 +110,16 @@ impl NotesGraph {
         let index = self.selection.indices().next()?;
         (self.selection.len() == 1
             && matches!(
-                self.document.active().items().get(index),
+                self.document.active().items().get(index).map(Item::content),
                 Some(Item::Image(_))
             ))
         .then_some(index)
     }
 
     pub(super) fn open_image_editor(&mut self, index: usize) {
-        if let Some(Item::Image(image)) = self.document.active().items().get(index) {
+        if let Some(Item::Image(image)) =
+            self.document.active().items().get(index).map(Item::content)
+        {
             self.image_editor = Some(ImageEditor::new(index, image));
         }
     }
@@ -131,7 +133,13 @@ impl NotesGraph {
             EditorAction::Cancel => self.image_editor = None,
             EditorAction::Save => {
                 let editor = self.image_editor.take().expect("éditeur d’image ouvert");
-                if let Some(Item::Image(image)) = self.document.active().items().get(editor.index) {
+                if let Some(Item::Image(image)) = self
+                    .document
+                    .active()
+                    .items()
+                    .get(editor.index)
+                    .map(Item::content)
+                {
                     let mut image = image.clone();
                     image.size =
                         Vec2::new(editor.dimensions[0] as f32, editor.dimensions[1] as f32);

@@ -50,6 +50,21 @@ impl Board {
         &self.items
     }
 
+    pub fn last_group_id(&self) -> u64 {
+        self.items
+            .iter()
+            .filter_map(Item::group_id)
+            .max()
+            .unwrap_or_default()
+    }
+
+    pub(super) fn swap_items(&mut self, entries: &mut [(usize, Item)]) {
+        for (index, item) in entries {
+            std::mem::swap(&mut self.items[*index], item);
+            self.visibility.item_changed(*index);
+        }
+    }
+
     pub fn items_overlapping(&mut self, area: Rect, camera: &Camera, viewport: Rect) -> Vec<usize> {
         let bounds = WorldBounds {
             min: camera.to_world(area.min, viewport),
@@ -89,7 +104,7 @@ impl Board {
         };
         let pixel = camera.zoom.world_length(pixel);
         let visible = self.visibility.visible(&self.items, &area, &pixel);
-        let is_fill = |index: &usize| matches!(&self.items[*index], Item::Fill(_));
+        let is_fill = |index: &usize| matches!(self.items[*index].content(), Item::Fill(_));
         let fill_count = visible.iter().filter(|index| is_fill(index)).count();
         let mut visible = visible;
         if fill_count != 0 {
@@ -100,7 +115,7 @@ impl Board {
             .filter(|&index| !hidden(index))
             .map(|index| {
                 let new_layout =
-                    matches!(&self.items[index], Item::Note(note) if !note.has_layout());
+                    matches!(self.items[index].content(), Item::Note(note) if !note.has_layout());
                 let geometry = self.items[index].paint(painter, camera, viewport, palette);
                 if new_layout {
                     self.visibility.item_changed(index);

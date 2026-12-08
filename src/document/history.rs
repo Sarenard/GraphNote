@@ -27,6 +27,7 @@ struct Revision {
 
 enum Change {
     Items(ListEdit<Item>),
+    ReplaceItems(Vec<(usize, Item)>),
     Move(Vec<(usize, ItemPosition)>),
     Waypoint(ListEdit<Waypoint>),
     ChildLink {
@@ -129,6 +130,10 @@ impl Change {
     fn apply(self, document: &mut Document) -> Self {
         match self {
             Self::Items(items) => Self::Items(items.apply_items(document.active_mut())),
+            Self::ReplaceItems(mut entries) => {
+                document.active_mut().swap_items(&mut entries);
+                Self::ReplaceItems(entries)
+            }
             Self::Move(mut positions) => {
                 document.active_mut().swap_item_positions(&mut positions);
                 Self::Move(positions)
@@ -153,6 +158,11 @@ impl Change {
     }
 
     fn without_previews(mut self) -> Self {
+        if let Self::ReplaceItems(entries) = &mut self {
+            for (_, item) in entries {
+                item.clear_preview();
+            }
+        }
         if let Self::Items(items) | Self::ChildLink { link: items, .. } = &mut self {
             match items {
                 ListEdit::Insert(entries) => {
@@ -178,6 +188,11 @@ impl EditHistory {
     }
 
     pub fn put_item(&mut self, document: &mut Document, index: Option<usize>, item: Item) -> bool {
+        let item = if let Some(index) = index {
+            item.with_placement_of(&document.active().items[index])
+        } else {
+            item
+        };
         let Some(edit) = ListEdit::put(&document.active().items, index, item) else {
             return false;
         };
@@ -187,6 +202,14 @@ impl EditHistory {
 
     pub fn delete_items(&mut self, document: &mut Document, indices: Vec<usize>) {
         self.apply(document, Change::Items(ListEdit::Delete(indices)));
+    }
+
+    pub fn replace_items(&mut self, document: &mut Document, entries: Vec<(usize, Item)>) -> bool {
+        if entries.is_empty() {
+            return false;
+        }
+        self.apply(document, Change::ReplaceItems(entries));
+        true
     }
 
     pub fn append_items(&mut self, document: &mut Document, items: Vec<Item>) {
@@ -238,6 +261,11 @@ impl EditHistory {
             label,
             target,
         });
+        let link = if let Some(index) = index {
+            link.with_placement_of(&document.active().items[index])
+        } else {
+            link
+        };
         let Some(edit) = ListEdit::put(&document.active().items, index, link) else {
             return Ok(false);
         };
@@ -346,6 +374,52 @@ mod tests {
         assert_eq!(sources(&document), ["a", "b"]);
         assert!(history.redo(&mut document));
         assert_eq!(sources(&document), ["a", "b", "c", "d", "e"]);
+    }
+
+    #[test]
+    fn groups_keep_paint_order_through_history_storage_and_clipboard() {
+        let mut document = Document::default();
+        let mut history = EditHistory::default();
+        history.append_items(&mut document, vec![note("a"), note("b"), note("c")]);
+        assert!(history.replace_items(
+            &mut document,
+            vec![
+                (0, note("a").with_group(Some(1))),
+                (2, note("c").with_group(Some(1)))
+            ],
+        ));
+        let ids = |document: &Document| {
+            document
+                .active()
+                .items()
+                .iter()
+                .map(Item::group_id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(&document), [Some(1), None, Some(1)]);
+        assert!(history.undo(&mut document));
+        assert_eq!(ids(&document), [None, None, None]);
+        assert!(history.redo(&mut document));
+        assert!(history.put_item(&mut document, Some(2), note("édité")));
+        assert_eq!(ids(&document), [Some(1), None, Some(1)]);
+
+        let saved = serde_json::to_vec(&document).unwrap();
+        let reopened = Document::read(saved.as_slice()).unwrap();
+        let items = reopened.active().items();
+        let sources: Vec<_> = items
+            .iter()
+            .map(|item| match item.content() {
+                Item::Note(note) => note.source.as_str(),
+                _ => panic!("note attendue"),
+            })
+            .collect();
+        assert_eq!(sources, ["a", "b", "édité"]);
+        let path = std::path::Path::new("/tableau.notesgraph");
+        let copied = crate::document::clipboard::copy(path, vec![&items[0], &items[2]]).unwrap();
+        let pasted = crate::document::clipboard::paste(&copied, path, &reopened, &WorldPoint::ZERO)
+            .unwrap()
+            .unwrap();
+        assert!(pasted.iter().all(|item| item.group_id() == Some(2)));
     }
 
     #[test]
