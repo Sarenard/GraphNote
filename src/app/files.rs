@@ -202,6 +202,7 @@ impl NotesGraph {
 
     pub(super) fn handle_close(&mut self, ctx: &egui::Context) {
         if !self.discard_changes && ctx.input(|input| input.viewport().close_requested()) {
+            self.finish_inline_note();
             self.selection.cancel_move(self.document.active_mut());
             if !self.storage.flush(&self.document) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);

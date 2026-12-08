@@ -14,6 +14,7 @@ Les fichiers `mod.rs` déclarent les modules et leurs réexports. `src/main.rs` 
 | `selection_menu.rs`, `selection_transform.rs` | Menu contextuel de sélection, commandes de groupement et poignées de rotation et de mise à l’échelle. |
 | `navigation.rs`, `waypoints.rs` | Navigation entre tableaux, liste et éditeur des repères. |
 | `editor.rs`, `image_editor.rs`, `link_editor.rs` | Dialogues d’édition des notes, images et liens. |
+| `inline_note.rs` | Saisie clavier et création de notes directement sur le tableau. |
 | `ocr.rs` | Capture d’une zone du tableau et reconnaissance par Tesseract. |
 | `editing.rs`, `native_clipboard.rs` | Raccourcis d’édition, annulation et échanges avec le presse-papiers système. |
 | `files.rs`, `file_picker.rs`, `desktop.rs` | Ouverture et sauvegarde des fichiers, sélecteur intégré et association du lanceur Linux. |

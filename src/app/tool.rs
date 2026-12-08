@@ -16,7 +16,7 @@ pub(super) enum Tool {
 impl Tool {
     pub(super) fn hint(self) -> &'static str {
         match self {
-            Self::Select => "Glissez pour sélectionner ou déplacer",
+            Self::Select => "Glissez pour sélectionner ou déplacer · Tapez pour écrire",
             Self::Latex => "Cliquez sur le tableau pour ajouter une formule",
             Self::Arrow => "Glissez du départ vers la pointe de la flèche",
             Self::Pen => "Glissez pour dessiner · Maj pour tracer une droite",

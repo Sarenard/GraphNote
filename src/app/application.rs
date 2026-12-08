@@ -12,6 +12,7 @@ use super::{
     file_picker::FilePicker,
     frame_stats::FrameStats,
     image_editor::ImageEditor,
+    inline_note::InlineNote,
     link_editor::LinkEditor,
     native_clipboard::{PasteJob, PasteKeys},
     navigation::{CanvasBrowser, Navigation},
@@ -43,6 +44,7 @@ pub struct NotesGraph {
     pub(super) ink: Option<Color32>,
     pub(super) brush_width: f32,
     pub(super) editor: Option<NoteEditor>,
+    pub(super) inline_note: Option<InlineNote>,
     pub(super) image_editor: Option<ImageEditor>,
     pub(super) link_editor: Option<LinkEditor>,
     pub(super) browser: Option<CanvasBrowser>,
@@ -87,6 +89,7 @@ impl NotesGraph {
             ink: None,
             brush_width: 2.6,
             editor: None,
+            inline_note: None,
             image_editor: None,
             link_editor: None,
             browser: None,
@@ -167,6 +170,7 @@ impl eframe::App for NotesGraph {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.finish_inline_note();
         self.selection.cancel_move(self.document.active_mut());
         if !self.discard_changes
             && !self.storage.flush(&self.document)
@@ -180,6 +184,7 @@ impl eframe::App for NotesGraph {
 impl NotesGraph {
     pub(super) fn controls_available(&self) -> bool {
         !self.modal_open()
+            && self.inline_note.is_none()
             && !self.selection.is_dragging()
             && self.drawing.is_none()
             && self.eraser.is_none()

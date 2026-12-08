@@ -4,6 +4,8 @@ OPTIMISE OPTIMISE OPTIMISE. Laisse ce truc dans les TODO, mais ne le run qu'une 
 
 # Fait
 
+Est-ce possible de faire en sorte que dès que j'écris sur le clavier ça ouvre une zone de texte et ça écrit directement sans UI supplémentaire? vu que j'ai pas de commande de texte actuellement.
+
 Optimiser le rendu sur les grands tableaux en réutilisant les maillages à vue fixe, en filtrant par sous-arbre et en conservant les mises en page pendant la transformation.
 
 Grouper les maillages des traits de stylo au rendu, hors des gestes de sélection.

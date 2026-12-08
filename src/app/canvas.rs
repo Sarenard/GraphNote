@@ -62,7 +62,9 @@ impl NotesGraph {
     pub(super) fn show_canvas(&mut self, ui: &mut Ui, palette: Palette, menu_was_open: bool) {
         let (response, painter) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
         self.viewport = response.rect;
-        let modal_open = self.modal_open() || self.zoom_drag.is_some();
+        self.start_inline_note(ui, &response, menu_was_open);
+        let modal_open =
+            self.modal_open() || self.zoom_drag.is_some() || self.inline_note.is_some();
         let navigating = !modal_open
             && self.drawing.is_none()
             && self.eraser.is_none()
@@ -152,6 +154,7 @@ impl NotesGraph {
         if self.document.active().background.is_grid()
             && self.document.active().items().is_empty()
             && self.drawing.is_none()
+            && self.inline_note.is_none()
         {
             let middle = self.viewport.center();
             painter.text(
@@ -164,12 +167,16 @@ impl NotesGraph {
             painter.text(
                 middle + Vec2::new(0.0, 19.0),
                 Align2::CENTER_CENTER,
-                "Choisissez un outil pour écrire ou dessiner.",
+                "Tapez pour écrire ou choisissez un outil.",
                 FontId::proportional(15.0),
                 palette.muted,
             );
         }
 
+        if self.inline_note.is_some() {
+            self.show_inline_note(ui, &camera, palette);
+            return;
+        }
         if navigating || modal_open {
             return;
         }
