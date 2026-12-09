@@ -1,6 +1,8 @@
 # A faire
 
-Rendre les scrolleurs divers (par exemple le changement de taille du texte) infinis dans les 2 sens, et proportionnels (un mm mouvement doit changer un % constant de la valeur, pas une valeur constante)
+Faire des presets de stylos qu'on puisse save. Et propose par défaut "surligneur" : R255G255B0A131 et stylo rouge : R255G0B0A255.
+
+Rendre les scrolleurs divers (par exemple le changement de taille du texte) infinis dans les 2 sens, et proportionnels (un mm mouvement doit changer un % constant de la valeur, pas une valeur constante). Le texte est déjà fait.
 
 Fais en sorte que si jamais j'utilise la gomme dans un objet et que je fais un trou (genre rends le truc non connexe), ça le transforme en 2 objets distincts (notemment au niveau de la sélection). Et que si j'efface complètement un truc ça disparaisse effectivement, aussi.
 
