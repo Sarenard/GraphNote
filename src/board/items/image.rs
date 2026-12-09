@@ -392,6 +392,9 @@ impl ImageBlock {
         }
 
         let hit = polygon.iter().map(|vertex| vertex.pos).collect();
+        if self.is_pdf_page() && !bounds.intersect(painter.clip_rect()).is_positive() {
+            return ItemGeometry::footprints(vec![hit]);
+        }
         let physical_side = camera.zoom.units_on_screen(
             self.scale,
             f64::from(self.size.max_elem()) * f64::from(painter.pixels_per_point()),

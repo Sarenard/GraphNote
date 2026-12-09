@@ -36,7 +36,7 @@ Les fichiers `mod.rs` déclarent les modules et leurs réexports. `src/main.rs` 
 | `items/cutout.rs` | Découpes persistantes, cache des masques par vue et aperçu incrémental de la gomme. |
 | `items/drawing.rs`, `items/brush.rs`, `items/stroke_mesh.rs` | Données des traits, projection, caps et maillages. |
 | `items/note.rs`, `items/image.rs`, `items/fill.rs` | Données et rendu des notes, images PNG et régions remplies. `image.rs` gère aussi le cache des textures d’image. |
-| `items/svg_page.rs` | Pages PDF en SVG, rendu dans la zone visible et abandon des tuiles dont la vue a changé. |
+| `items/svg_page.rs` | Pages PDF en SVG avec aperçu PNG préchargé et tuiles détaillées limitées à la zone visible. |
 | `items/image_previews.rs` | Préchargement et décodage des images à différents niveaux de détail en arrière-plan. |
 
 ## Fichiers de tableau

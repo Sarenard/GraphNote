@@ -437,7 +437,7 @@ mod tests {
     use crate::{
         app::theme::Palette,
         board::items::Item,
-        document::{Document, history::EditHistory},
+        document::{Document, PaintMode, history::EditHistory},
     };
 
     #[test]
@@ -497,7 +497,7 @@ mod tests {
             ),
         );
         let saved = serde_json::to_vec(&document).unwrap();
-        let loaded = Document::read(saved.as_slice()).unwrap();
+        let mut loaded = Document::read(saved.as_slice()).unwrap();
         let json = serde_json::to_value(&loaded.active().items()[0]).unwrap();
         assert_eq!(json["Image"]["svg"].as_str(), Some(source.as_str()));
 
@@ -519,30 +519,42 @@ mod tests {
         assert_eq!(image[(20, 50)], Color32::RED);
         assert_eq!(image[(80, 50)], Color32::BLUE);
 
-        let mut item = loaded.active().items()[0].clone();
         let mut camera = Camera::default();
         camera.zoom_at(20.0, viewport.center(), viewport);
         let ctx = Context::default();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        loop {
-            let frame = ctx.run(egui::RawInput::default(), |ctx| {
+        let mut paint = |camera: &Camera| {
+            ctx.run(egui::RawInput::default(), |ctx| {
                 let painter = Painter::new(ctx.clone(), egui::LayerId::background(), viewport);
-                item.paint(&painter, &camera, viewport, Palette::new(false));
-            });
-            if let Some(tile) = frame.textures_delta.set.iter().find_map(|(_, delta)| {
+                loaded.active_mut().paint_items(
+                    &painter,
+                    camera,
+                    viewport,
+                    Palette::new(false),
+                    PaintMode::Batched,
+                    None,
+                );
+            })
+        };
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let texture = loop {
+            let frame = paint(&camera);
+            if let Some((id, tile)) = frame.textures_delta.set.iter().find_map(|(id, delta)| {
                 let egui::ImageData::Color(image) = &delta.image;
-                (image.size == [100, 100]).then_some(image)
+                (image.size == [100, 100]).then_some((*id, image))
             }) {
                 assert_eq!(tile[(20, 50)], Color32::RED);
                 assert_eq!(tile[(80, 50)], Color32::BLUE);
-                break;
+                break id;
             }
             assert!(
                 std::time::Instant::now() < deadline,
                 "texture SVG produite en arrière-plan"
             );
             thread::sleep(std::time::Duration::from_millis(2));
-        }
+        };
+        camera.center = WorldPoint::from_units(1000.0, 0.0);
+        camera.zoom_at(100.0, viewport.center(), viewport);
+        assert!(paint(&camera).textures_delta.free.contains(&texture));
     }
 
     #[test]
