@@ -6,11 +6,12 @@ use std::{
         mpsc::{self, Sender},
     },
     thread,
+    time::{Duration, Instant},
 };
 
 use egui::{
     Color32, ColorImage, Context, Painter, Pos2, Rect, TextureHandle, TextureOptions, Vec2,
-    cache::FramePublisher,
+    cache::FramePublisher, pos2,
 };
 use resvg::{tiny_skia, usvg};
 use serde::{Deserialize, Serialize};
@@ -24,13 +25,14 @@ use crate::board::{
 };
 
 const PREVIEW_SIDE: f32 = 1024.0;
+const DETAIL_DELAY: Duration = Duration::from_millis(70);
 
 #[derive(Deserialize, Serialize)]
 #[serde(transparent)]
 pub struct SvgPage {
     source: Arc<str>,
     #[serde(skip)]
-    tree: Arc<OnceLock<Option<usvg::Tree>>>,
+    tree: Arc<OnceLock<Option<ParsedPage>>>,
     #[serde(skip, default = "next_id")]
     id: u64,
 }
@@ -68,12 +70,25 @@ struct CachedTile {
     region: Region,
     pending: Arc<OnceLock<Option<ColorImage>>>,
     texture: Option<TextureHandle>,
+    ready_at: Instant,
+    submitted: bool,
+}
+
+struct ParsedPage {
+    tree: usvg::Tree,
+    solid: Option<SolidPaths>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SolidPaths {
+    Filled,
+    Stroked,
 }
 
 impl SvgPage {
     pub fn from_pdf(source: String) -> io::Result<(Self, RasterImage)> {
-        let tree = parse_tree(&source).map_err(io::Error::other)?;
-        let size = tree.size();
+        let page = parse_tree(&source).map_err(io::Error::other)?;
+        let size = page.tree.size();
         let scale = PREVIEW_SIDE / size.width().max(size.height());
         let mut pixels = tiny_skia::Pixmap::new(
             (size.width() * scale).ceil().max(1.0) as u32,
@@ -82,7 +97,7 @@ impl SvgPage {
         .ok_or_else(|| io::Error::other("Dimensions de la page PDF invalides."))?;
         pixels.fill(tiny_skia::Color::WHITE);
         resvg::render(
-            &tree,
+            &page.tree,
             tiny_skia::Transform::from_scale(scale, scale),
             &mut pixels.as_mut(),
         );
@@ -91,7 +106,7 @@ impl SvgPage {
         Ok((
             Self {
                 source: source.into(),
-                tree: Arc::new(OnceLock::from(Some(tree))),
+                tree: Arc::new(OnceLock::from(Some(page))),
                 id: next_id(),
             },
             preview,
@@ -99,7 +114,7 @@ impl SvgPage {
     }
 
     pub fn size(&self) -> Option<Vec2> {
-        let size = self.tree.get()?.as_ref()?.size();
+        let size = self.tree.get()?.as_ref()?.tree.size();
         Some(Vec2::new(size.width(), size.height()))
     }
 
@@ -141,25 +156,23 @@ impl SvgPage {
             let tiles = memory.caches.cache::<Tiles>();
             tiles.get(&self.id).cloned()
         });
+        let changed = tile.is_some();
         let tile = if let Some(tile) = tile
             && tile.lock().expect("cache de page SVG").region == region
         {
             tile
         } else {
-            let pending = Arc::new(OnceLock::new());
-            if !submit(RenderTile {
-                source: Arc::downgrade(&self.source),
-                tree: Arc::downgrade(&self.tree),
-                region: region.clone(),
-                output: Arc::downgrade(&pending),
-                ctx: ctx.clone(),
-            }) {
-                return false;
-            }
             Arc::new(Mutex::new(CachedTile {
                 region,
-                pending,
+                pending: Arc::default(),
                 texture: None,
+                ready_at: Instant::now()
+                    + if changed {
+                        DETAIL_DELAY
+                    } else {
+                        Duration::ZERO
+                    },
+                submitted: false,
             }))
         };
         ctx.memory_mut(|memory| {
@@ -169,6 +182,21 @@ impl SvgPage {
                 .set(self.id, Arc::clone(&tile))
         });
         let mut tile = tile.lock().expect("cache de page SVG");
+        if !tile.submitted {
+            let wait = tile.ready_at.saturating_duration_since(Instant::now());
+            if wait.is_zero() {
+                tile.submitted = true;
+                submit(RenderTile {
+                    source: Arc::downgrade(&self.source),
+                    tree: Arc::downgrade(&self.tree),
+                    region: tile.region.clone(),
+                    output: Arc::downgrade(&tile.pending),
+                    ctx: ctx.clone(),
+                });
+            } else {
+                ctx.request_repaint_after(wait);
+            }
+        }
         if tile.texture.is_none()
             && let Some(Some(image)) = Arc::get_mut(&mut tile.pending).and_then(OnceLock::take)
         {
@@ -199,7 +227,7 @@ fn next_id() -> u64 {
     ID.fetch_add(1, Ordering::Relaxed)
 }
 
-fn parse_tree(source: &str) -> Result<usvg::Tree, usvg::Error> {
+fn parse_tree(source: &str) -> Result<ParsedPage, usvg::Error> {
     let options = usvg::Options {
         image_href_resolver: usvg::ImageHrefResolver {
             resolve_data: usvg::ImageHrefResolver::default_data_resolver(),
@@ -207,12 +235,14 @@ fn parse_tree(source: &str) -> Result<usvg::Tree, usvg::Error> {
         },
         ..Default::default()
     };
-    usvg::Tree::from_str(source, &options)
+    let tree = usvg::Tree::from_str(source, &options)?;
+    let solid = solid_paths(tree.root());
+    Ok(ParsedPage { tree, solid })
 }
 
 struct RenderTile {
     source: Weak<str>,
-    tree: Weak<OnceLock<Option<usvg::Tree>>>,
+    tree: Weak<OnceLock<Option<ParsedPage>>>,
     region: Region,
     output: Weak<OnceLock<Option<ColorImage>>>,
     ctx: Context,
@@ -264,12 +294,13 @@ fn submit(job: RenderTile) -> bool {
 }
 
 impl Region {
-    fn render(&self, tree: &usvg::Tree, current: &impl Fn() -> bool) -> Option<ColorImage> {
+    fn render(&self, page: &ParsedPage, current: &impl Fn() -> bool) -> Option<ColorImage> {
         if !current() {
             return None;
         }
         let mut pixels = tiny_skia::Pixmap::new(self.pixels[0], self.pixels[1])?;
         pixels.fill(tiny_skia::Color::WHITE);
+        let tree = &page.tree;
         let size = tree.size();
         let paper = tiny_skia::PathBuilder::from_rect(tiny_skia::Rect::from_xywh(
             0.0,
@@ -285,28 +316,42 @@ impl Region {
             .zoom
             .units_on_screen(self.scale, f64::from(self.density));
         let extent = scale * f64::from(self.size.max_elem());
-        if extent > 131_072.0 && is_plain(tree.root(), current) {
-            let placement = Placement {
-                camera: &self.camera,
-                viewport: self.viewport,
-                origin: &self.position,
-                scale: self.scale,
-                unit: 1.0,
-            };
+        let placement = Placement {
+            camera: &self.camera,
+            viewport: self.viewport,
+            origin: &self.position,
+            scale: self.scale,
+            unit: 1.0,
+        };
+        let svg_clip = placement
+            .local_clip(self.bounds.expand(self.density.recip()))
+            .and_then(|clip| svg_clip(clip, local, size));
+        let page_bounds = Rect::from_min_max(Pos2::ZERO, pos2(size.width(), size.height()));
+        let mask_needed = svg_clip.is_none_or(|clip| !page_bounds.contains_rect(clip));
+        if extent > 131_072.0 && page.solid.is_some() {
             let clip = |path: tiny_skia::Path| {
                 let path = path.transform(local)?;
-                let bounds = path.bounds();
-                let screen = Rect::from_min_max(
-                    placement.project(Pos2::new(bounds.left(), bounds.top())),
-                    placement.project(Pos2::new(bounds.right(), bounds.bottom())),
-                );
-                if !screen.expand(self.density.recip()).intersects(self.bounds) {
-                    return None;
-                }
                 vector_clip::clip(&path, &placement, self.bounds, self.density)
             };
-            draw_plain(tree.root(), &clip, &mut pixels, current)?;
-            apply_paper_mask(&mut pixels, &clip(paper)?, tiny_skia::Transform::identity())?;
+            draw_plain(
+                tree.root(),
+                svg_clip,
+                &mut |path, paint, rule| {
+                    if let Some(path) = clip(path) {
+                        pixels.fill_path(
+                            &path,
+                            paint,
+                            rule,
+                            tiny_skia::Transform::identity(),
+                            None,
+                        );
+                    }
+                },
+                current,
+            )?;
+            if mask_needed {
+                apply_paper_mask(&mut pixels, &clip(paper)?, tiny_skia::Transform::identity())?;
+            }
         } else {
             // At extreme zooms a compound SVG may exceed resvg's affine precision.
             if !extent.is_finite() || extent > 16_777_216.0 || !current() {
@@ -317,17 +362,53 @@ impl Region {
             let transform = local
                 .post_scale(scale as f32, scale as f32)
                 .post_translate(origin.x, origin.y);
-            resvg::render(tree, transform, &mut pixels.as_mut());
+            if page.solid == Some(SolidPaths::Filled) {
+                draw_plain(
+                    tree.root(),
+                    svg_clip,
+                    &mut |path, paint, rule| {
+                        pixels.fill_path(&path, paint, rule, transform, None);
+                    },
+                    current,
+                )?;
+            } else {
+                resvg::render(tree, transform, &mut pixels.as_mut());
+            }
             if !current() {
                 return None;
             }
-            apply_paper_mask(&mut pixels, &paper, transform)?;
+            if mask_needed {
+                apply_paper_mask(&mut pixels, &paper, transform)?;
+            }
+        }
+        if !current() {
+            return None;
         }
         Some(ColorImage::from_rgba_premultiplied(
             self.pixels.map(|side| side as usize),
             pixels.data(),
         ))
     }
+}
+
+fn svg_clip(clip: Rect, local: tiny_skia::Transform, size: tiny_skia::Size) -> Option<Rect> {
+    let inverse = local.invert()?;
+    let mut corners = [
+        clip.left_top(),
+        clip.right_top(),
+        clip.left_bottom(),
+        clip.right_bottom(),
+    ]
+    .map(|point| tiny_skia::Point::from_xy(point.x, point.y));
+    inverse.map_points(&mut corners);
+    let bounds = corners.into_iter().fold(Rect::NOTHING, |bounds, point| {
+        bounds.union(Rect::from_min_max(
+            pos2(point.x, point.y),
+            pos2(point.x, point.y),
+        ))
+    });
+    let margin = size.width().max(size.height()) * (8.0 * f32::EPSILON);
+    bounds.is_finite().then(|| bounds.expand(margin))
 }
 
 fn apply_paper_mask(
@@ -341,40 +422,59 @@ fn apply_paper_mask(
     Some(())
 }
 
-fn is_plain(group: &usvg::Group, current: &impl Fn() -> bool) -> bool {
-    group.opacity().get() == 1.0
-        && group.blend_mode() == usvg::BlendMode::Normal
-        && group.clip_path().is_none()
-        && group.mask().is_none()
-        && group.filters().is_empty()
-        && group.children().iter().all(|node| {
-            current()
-                && match node {
-                    usvg::Node::Group(group) => is_plain(group, current),
-                    usvg::Node::Path(path) => {
-                        path.fill()
-                            .is_none_or(|fill| matches!(fill.paint(), usvg::Paint::Color(_)))
-                            && path.stroke().is_none_or(|stroke| {
-                                matches!(stroke.paint(), usvg::Paint::Color(_))
-                            })
-                    }
-                    _ => false,
+fn solid_paths(group: &usvg::Group) -> Option<SolidPaths> {
+    if group.should_isolate() {
+        return None;
+    }
+    let mut shapes = SolidPaths::Filled;
+    for node in group.children() {
+        let kind = match node {
+            usvg::Node::Group(group) => solid_paths(group)?,
+            usvg::Node::Path(path) => {
+                if path
+                    .fill()
+                    .is_some_and(|fill| !matches!(fill.paint(), usvg::Paint::Color(_)))
+                {
+                    return None;
                 }
-        })
+                match path.stroke() {
+                    None => SolidPaths::Filled,
+                    Some(stroke) if matches!(stroke.paint(), usvg::Paint::Color(_)) => {
+                        SolidPaths::Stroked
+                    }
+                    _ => return None,
+                }
+            }
+            _ => return None,
+        };
+        if kind == SolidPaths::Stroked {
+            shapes = kind;
+        }
+    }
+    Some(shapes)
 }
 
 fn draw_plain(
     group: &usvg::Group,
-    clip: &impl Fn(tiny_skia::Path) -> Option<tiny_skia::Path>,
-    pixels: &mut tiny_skia::Pixmap,
+    clip: Option<Rect>,
+    draw: &mut impl FnMut(tiny_skia::Path, &tiny_skia::Paint<'_>, tiny_skia::FillRule),
     current: &impl Fn() -> bool,
 ) -> Option<()> {
     for node in group.children() {
         if !current() {
             return None;
         }
+        let bounds = node.abs_stroke_bounding_box();
+        if clip.is_some_and(|clip| {
+            !clip.intersects(Rect::from_min_max(
+                pos2(bounds.left(), bounds.top()),
+                pos2(bounds.right(), bounds.bottom()),
+            ))
+        }) {
+            continue;
+        }
         match node {
-            usvg::Node::Group(group) => draw_plain(group, clip, pixels, current)?,
+            usvg::Node::Group(group) => draw_plain(group, clip, draw, current)?,
             usvg::Node::Path(path) if path.is_visible() => {
                 let filled = path.fill().map(|fill| {
                     (
@@ -402,8 +502,7 @@ fn draw_plain(
                 };
                 for (outline, color, opacity, rule) in layers.into_iter().flatten() {
                     if let usvg::Paint::Color(color) = color
-                        && let Some(outline) =
-                            outline.transform(path.abs_transform()).and_then(clip)
+                        && let Some(outline) = outline.transform(path.abs_transform())
                     {
                         let mut paint = tiny_skia::Paint::default();
                         paint.set_color_rgba8(
@@ -412,13 +511,8 @@ fn draw_plain(
                             color.blue,
                             (opacity.get() * 255.0).round() as u8,
                         );
-                        pixels.fill_path(
-                            &outline,
-                            &paint,
-                            rule,
-                            tiny_skia::Transform::identity(),
-                            None,
-                        );
+                        paint.anti_alias = path.rendering_mode().use_shape_antialiasing();
+                        draw(outline, &paint, rule);
                     }
                 }
             }

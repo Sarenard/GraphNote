@@ -30,14 +30,15 @@ Les fichiers `mod.rs` déclarent les modules et leurs réexports. `src/main.rs` 
 | Fichiers dans `src/board/` | Rôle |
 | --- | --- |
 | `coordinates.rs`, `camera.rs` | Coordonnées du tableau à précision étendue, projection écran, zoom et grille de fond. |
-| `formula.rs`, `vector.rs`, `vector_clip.rs` | Mise en forme LaTeX, cache des tuiles vectorielles et découpage aux zooms extrêmes. |
+| `formula.rs`, `vector.rs`, `vector_clip.rs` | Mise en forme LaTeX, contours du texte et découpage aux zooms extrêmes. |
+| `vector_tiles.rs` | Réutilisation des textures des notes pendant le zoom et rendu détaillé de la zone visible en arrière-plan. |
 | `link.rs` | Bloc de lien et référence à un tableau local ou externe. |
 | `items/item.rs`, `items/geometry.rs` | Types d’objets, appartenance à un groupe et géométries pour la sélection, la gomme et le seau. |
 | `items/transform.rs` | Placement des objets tournés ou redimensionnés et projection de leur géométrie. |
 | `items/cutout.rs` | Découpes persistantes, cache des masques par vue et aperçu incrémental de la gomme. |
 | `items/drawing.rs`, `items/brush.rs`, `items/stroke_mesh.rs` | Données des traits, projection, caps et maillages. |
 | `items/note.rs`, `items/image.rs`, `items/fill.rs` | Données et rendu des notes, images PNG et régions remplies. `image.rs` gère aussi le cache des textures d’image. |
-| `items/svg_page.rs` | Pages PDF en SVG avec aperçu PNG préchargé et tuiles détaillées limitées à la zone visible. |
+| `items/svg_page.rs` | Pages PDF en SVG avec aperçu PNG préchargé, filtrage des contours et rendu détaillé quand la vue se stabilise. |
 | `items/image_previews.rs` | Préchargement et décodage des images à différents niveaux de détail en arrière-plan. |
 
 ## Fichiers de tableau

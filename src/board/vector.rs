@@ -8,14 +8,14 @@ use std::{
 
 use egui::{
     Color32, ColorImage, FontFamily, Galley, Painter, Pos2, Rect, TextureHandle, TextureOptions,
-    Vec2, cache::FramePublisher, pos2,
+    Vec2, pos2,
 };
 use resvg::{tiny_skia, usvg};
 
 use super::{
     camera::{Camera, Zoom},
     coordinates::WorldPoint,
-    vector_clip,
+    vector_tiles,
 };
 
 const UV: Rect = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
@@ -39,17 +39,34 @@ impl Placement<'_> {
             f64::from(point.y) * self.unit,
         ]))
     }
+
+    pub(super) fn local_clip(&self, screen: Rect) -> Option<Rect> {
+        let to_local = |point| {
+            let offset = self
+                .camera
+                .to_world(point, self.viewport)
+                .difference(self.origin);
+            let coordinate = |value| (self.scale.screen_length_f64(value) / self.unit) as f32;
+            pos2(coordinate(&offset.x), coordinate(&offset.y))
+        };
+        let bounds = Rect::from_min_max(to_local(screen.min), to_local(screen.max));
+        // Keep the clip conservative when projecting an exact world interval into f32.
+        let margin =
+            bounds.min.to_vec2().abs().max(bounds.max.to_vec2().abs()) * (8.0 * f32::EPSILON);
+        bounds.is_finite().then(|| bounds.expand2(margin))
+    }
 }
 
-struct Outline {
-    path: tiny_skia::Path,
-    paint: tiny_skia::Paint<'static>,
-    fill: tiny_skia::FillRule,
+#[derive(Clone)]
+pub(super) struct Outline {
+    pub(super) path: tiny_skia::Path,
+    pub(super) paint: tiny_skia::Paint<'static>,
+    pub(super) fill: tiny_skia::FillRule,
 }
 
 pub struct VectorArt {
     bounds: Rect,
-    outlines: Vec<Outline>,
+    outlines: Arc<Vec<Outline>>,
     raster: Option<Raster>,
     tile_id: u64,
 }
@@ -60,31 +77,12 @@ struct Raster {
     texture: TextureHandle,
 }
 
-#[derive(PartialEq)]
-struct TileView {
-    center: WorldPoint,
-    zoom: Zoom,
-    scale: Zoom,
-    unit: f64,
-    viewport: Rect,
-    clip: Rect,
-    pixels_per_point: f32,
-    texture_limit: usize,
-}
-
-struct TileSet {
-    view: TileView,
-    textures: Vec<(Rect, TextureHandle)>,
-}
-
-type VectorTiles = FramePublisher<u64, Arc<TileSet>>;
-
 impl Default for VectorArt {
     fn default() -> Self {
         static NEXT_TILE_ID: AtomicU64 = AtomicU64::new(0);
         Self {
             bounds: Rect::NOTHING,
-            outlines: Vec::new(),
+            outlines: Arc::default(),
             raster: None,
             tile_id: NEXT_TILE_ID.fetch_add(1, Ordering::Relaxed),
         }
@@ -120,7 +118,7 @@ impl VectorArt {
             pos2(bounds.left(), bounds.top()),
             pos2(bounds.right(), bounds.bottom()),
         ));
-        self.outlines.push(Outline { path, paint, fill });
+        Arc::make_mut(&mut self.outlines).push(Outline { path, paint, fill });
     }
 
     pub fn add_text(
@@ -238,7 +236,7 @@ impl VectorArt {
         );
         if raster_bounds.is_finite()
             && raster_bounds.size().max_elem() <= texture_limit as f32
-            && raster_bounds.area() <= 384_000.0
+            && raster_bounds.area() <= 65_536.0
         {
             if self
                 .raster
@@ -258,7 +256,7 @@ impl VectorArt {
                             -raster_bounds.min.x * factor,
                             -raster_bounds.min.y * factor,
                         );
-                for outline in &self.outlines {
+                for outline in self.outlines.iter() {
                     pixels.fill_path(&outline.path, &outline.paint, outline.fill, transform, None);
                 }
                 let image = sampled_image(&pixels, oversample);
@@ -286,115 +284,15 @@ impl VectorArt {
             return;
         }
         self.raster = None;
-        let clip = round_out(Rect::from_min_max(visible.min * ppp, visible.max * ppp));
-        if !clip.is_positive() {
-            return;
-        }
-        let view = TileView {
-            center: placement.camera.center.difference(placement.origin),
-            zoom: placement.camera.zoom,
-            scale: placement.scale,
-            unit: placement.unit,
-            viewport: placement.viewport,
-            clip,
-            pixels_per_point: ppp,
-            texture_limit,
-        };
-        let ctx = painter.ctx();
-        let cached = ctx.memory_mut(|memory| {
-            let cache = memory.caches.cache::<VectorTiles>();
-            let tiles = cache
-                .get(&self.tile_id)
-                .filter(|tiles| tiles.view == view)?
-                .clone();
-            cache.set(self.tile_id, Arc::clone(&tiles));
-            Some(tiles)
-        });
-        if let Some(tiles) = cached {
-            for (bounds, texture) in &tiles.textures {
-                painter.image(texture.id(), *bounds, UV, tint);
-            }
-            return;
-        }
-        let side = texture_limit as i32;
-        let mut textures = Vec::new();
-        for y in (clip.top() as i32..clip.bottom() as i32).step_by(texture_limit) {
-            for x in (clip.left() as i32..clip.right() as i32).step_by(texture_limit) {
-                let min = pos2(x as f32, y as f32);
-                let tile = Rect::from_min_max(
-                    min,
-                    pos2(
-                        (x + side).min(clip.right() as i32) as f32,
-                        (y + side).min(clip.bottom() as i32) as f32,
-                    ),
-                );
-                if let Some((bounds, texture)) =
-                    self.render_tile(painter, placement, tile, ppp, physical_scale)
-                {
-                    painter.image(texture.id(), bounds, UV, tint);
-                    textures.push((bounds, texture));
-                }
-            }
-        }
-        // Release offscreen tiles through egui's frame cache. Very large
-        // viewports still render, with bounded persistent texture storage.
-        if clip.area() <= 4_000_000.0 {
-            ctx.memory_mut(|memory| {
-                memory
-                    .caches
-                    .cache::<VectorTiles>()
-                    .set(self.tile_id, Arc::new(TileSet { view, textures }));
-            });
-        }
-    }
-
-    fn render_tile(
-        &self,
-        painter: &Painter,
-        placement: &Placement<'_>,
-        tile: Rect,
-        ppp: f32,
-        physical_scale: f64,
-    ) -> Option<(Rect, TextureHandle)> {
-        let size = tile.size();
-        let mut pixels = tiny_skia::Pixmap::new(size.x as u32, size.y as u32)?;
-        let origin = placement
-            .camera
-            .to_screen(placement.origin, placement.viewport)
-            * ppp
-            - tile.min;
-        let scale = physical_scale as f32;
-        let transform =
-            tiny_skia::Transform::from_scale(scale, scale).post_translate(origin.x, origin.y);
-        let visible = Rect::from_min_max(tile.min / ppp, tile.max / ppp);
-        let fast = physical_scale * f64::from(self.bounds.size().max_elem()) < 8192.0;
-        for outline in &self.outlines {
-            let b = outline.path.bounds();
-            let bounds = Rect::from_min_max(
-                placement.project(pos2(b.left(), b.top())),
-                placement.project(pos2(b.right(), b.bottom())),
-            );
-            if !visible.intersects(bounds) {
-                continue;
-            }
-            if fast {
-                pixels.fill_path(&outline.path, &outline.paint, outline.fill, transform, None);
-            } else if let Some(path) = vector_clip::clip(&outline.path, placement, visible, ppp) {
-                pixels.fill_path(
-                    &path,
-                    &outline.paint,
-                    outline.fill,
-                    tiny_skia::Transform::identity(),
-                    None,
-                );
-            }
-        }
-        let texture = painter.ctx().load_texture(
-            "détail vectoriel",
-            sampled_image(&pixels, 1),
-            TextureOptions::LINEAR,
+        vector_tiles::paint(
+            painter,
+            placement,
+            self.tile_id,
+            &self.outlines,
+            self.bounds,
+            visible,
+            tint,
         );
-        Some((visible, texture))
     }
 }
 
@@ -537,7 +435,7 @@ mod tests {
     use egui::{Context, LayerId, RawInput, TextureId};
 
     #[test]
-    fn large_vector_tiles_reuse_the_texture_until_the_view_changes() {
+    fn large_vector_tiles_reproject_during_zoom_and_refine_afterwards() {
         let ctx = Context::default();
         let viewport = Rect::from_min_size(Pos2::ZERO, Vec2::splat(400.0));
         let path = tiny_skia::PathBuilder::from_rect(
@@ -580,7 +478,29 @@ mod tests {
         assert!(same.shapes.iter().any(
             |entry| matches!(&entry.shape, egui::Shape::Mesh(mesh) if mesh.texture_id == texture)
         ));
-        camera.pan(Vec2::new(1.0, 0.0));
-        assert!(!draw(&camera).textures_delta.set.is_empty());
+        camera.zoom_at(1.1, viewport.center(), viewport);
+        let zooming = draw(&camera);
+        assert!(zooming.textures_delta.set.is_empty());
+        assert!(zooming.shapes.iter().any(
+            |entry| matches!(&entry.shape, egui::Shape::Mesh(mesh) if mesh.texture_id == texture)
+        ));
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let frame = draw(&camera);
+            if frame
+                .textures_delta
+                .set
+                .iter()
+                .any(|(_, delta)| delta.image.size() == [400, 400])
+            {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "rendu vectoriel détaillé"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
     }
 }

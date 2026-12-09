@@ -113,7 +113,11 @@ impl Zoom {
     }
 
     pub fn screen_length(self, world: &Coordinate) -> f32 {
-        (world.scaled(self.exponent) * self.fraction).clamp(-1e12, 1e12) as f32
+        self.screen_length_f64(world).clamp(-1e12, 1e12) as f32
+    }
+
+    pub(super) fn screen_length_f64(self, world: &Coordinate) -> f64 {
+        world.scaled(self.exponent) * self.fraction
     }
 
     pub fn world_length(self, screen: f32) -> Coordinate {

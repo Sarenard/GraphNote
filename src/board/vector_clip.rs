@@ -13,18 +13,22 @@ use super::{
 pub(super) fn clip(path: &Path, placement: &Placement<'_>, tile: Rect, ppp: f32) -> Option<Path> {
     let origin = placement.camera.to_world(tile.min, placement.viewport);
     let offset = placement.origin.difference(&origin);
-    let density = Coordinate::from_float(f64::from(ppp));
     let extent = tile.size() * ppp;
-    if path.segments().all(|segment| {
-        matches!(
-            segment,
-            PathSegment::MoveTo(_) | PathSegment::LineTo(_) | PathSegment::Close
-        )
-    }) && let Some(projection) = LinearTileProjection::new(path, placement, &offset, ppp)
-    {
-        return clip_linear(path, projection, extent);
+    if let Some(projection) = TileProjection::new(path, placement, &offset, ppp) {
+        if let Some(path) = projection.nearby_path(path) {
+            return Some(path);
+        }
+        if path.segments().all(|segment| {
+            matches!(
+                segment,
+                PathSegment::MoveTo(_) | PathSegment::LineTo(_) | PathSegment::Close
+            )
+        }) {
+            return clip_linear(path, projection, extent);
+        }
     }
 
+    let density = Coordinate::from_float(f64::from(ppp));
     let project = |point: Point| {
         let delta = offset.offset(&placement.scale.world_delta_units([
             f64::from(point.x) * placement.unit,
@@ -77,12 +81,12 @@ pub(super) fn clip(path: &Path, placement: &Placement<'_>, tile: Rect, ppp: f32)
 
 type ExactPoint = [Coordinate; 2];
 
-struct LinearTileProjection {
+struct TileProjection {
     origin: [f64; 2],
     scale: f64,
 }
 
-impl LinearTileProjection {
+impl TileProjection {
     fn new(path: &Path, placement: &Placement<'_>, offset: &WorldPoint, ppp: f32) -> Option<Self> {
         let zoom = placement.camera.zoom;
         let scale = zoom.units_on_screen(placement.scale, placement.unit) * f64::from(ppp);
@@ -93,8 +97,7 @@ impl LinearTileProjection {
             .into_iter()
             .map(f32::abs)
             .fold(0.0, f32::max);
-        // After the exact translation has been chosen, moderate pixel
-        // coordinates have ample precision for straight segments in f64.
+        // After exact translation, this range keeps f64 rounding well below a pixel.
         let limit = (1_u64 << 28) as f64;
         (scale > 0.0
             && origin
@@ -109,9 +112,52 @@ impl LinearTileProjection {
             f64::from(point.y).mul_add(self.scale, self.origin[1]),
         ]
     }
+
+    fn nearby_path(&self, path: &Path) -> Option<Path> {
+        let bounds = path.bounds();
+        let corners = [
+            Point::from_xy(bounds.left(), bounds.top()),
+            Point::from_xy(bounds.right(), bounds.bottom()),
+        ];
+        if !corners
+            .into_iter()
+            .flat_map(|point| self.project(point))
+            .all(|value| value.abs() < 8192.0)
+        {
+            return None;
+        }
+
+        let project = |point| self.project(point).map(|value| value as f32);
+        let mut builder = PathBuilder::new();
+        for segment in path.segments() {
+            match segment {
+                PathSegment::MoveTo(point) => {
+                    let [x, y] = project(point);
+                    builder.move_to(x, y);
+                }
+                PathSegment::LineTo(point) => {
+                    let [x, y] = project(point);
+                    builder.line_to(x, y);
+                }
+                PathSegment::QuadTo(control, point) => {
+                    let [cx, cy] = project(control);
+                    let [x, y] = project(point);
+                    builder.quad_to(cx, cy, x, y);
+                }
+                PathSegment::CubicTo(first, second, point) => {
+                    let [cx1, cy1] = project(first);
+                    let [cx2, cy2] = project(second);
+                    let [x, y] = project(point);
+                    builder.cubic_to(cx1, cy1, cx2, cy2, x, y);
+                }
+                PathSegment::Close => builder.close(),
+            }
+        }
+        builder.finish()
+    }
 }
 
-fn clip_linear(path: &Path, projection: LinearTileProjection, extent: Vec2) -> Option<Path> {
+fn clip_linear(path: &Path, projection: TileProjection, extent: Vec2) -> Option<Path> {
     let mut result = PathBuilder::new();
     let mut contour = Vec::new();
     let mut append = |contour: &mut Vec<[f64; 2]>| {
