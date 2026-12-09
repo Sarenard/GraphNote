@@ -35,6 +35,8 @@ Sous Linux, NotesGraph enregistre son lanceur et son icône dans le répertoire 
 | Annuler ou rétablir une modification | **Ctrl+Z** ou **Ctrl+Y**, disponibles aussi dans **Édition** |
 | Transformer une zone en note éditable | **OCR**, puis encadrer le texte à reconnaître et valider la transcription |
 
+Sous Linux avec Wayland, la pointe du stylet sert à cliquer et à glisser. Choisissez **Stylo** pour dessiner et réglez l’épaisseur dans la barre d’outils.
+
 L’historique s’applique aux modifications du contenu et aux repères du fichier ouvert, y compris dans ses sous-tableaux. Un trait ou un déplacement groupé compte pour une action. Ouvrir un autre fichier ou relancer NotesGraph repart avec un historique vide.
 
 Les notes s’ajustent à la largeur et à la hauteur du texte. Les longues lignes reviennent automatiquement à la ligne. Dans l’éditeur, vous pouvez régler la taille du texte, les dimensions minimales de la carte et les alignements horizontal et vertical. Les couleurs du texte et du fond se règlent indépendamment avec le sélecteur ou les champs rouge, vert, bleu et alpha. Un alpha de 0 rend la couleur transparente, et **Auto** utilise la couleur du thème.

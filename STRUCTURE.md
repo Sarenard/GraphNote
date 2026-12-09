@@ -10,6 +10,7 @@ Les fichiers `mod.rs` déclarent les modules et leurs réexports. `src/main.rs` 
 | `toolbar.rs`, `tool.rs`, `theme.rs` | Commandes, choix de l’outil, de l’encre et du mode de texte sans boîte, zoom à droite et palette de l’interface. |
 | `frame_stats.rs` | Fréquence d’affichage et temps CPU par image dans la barre d’état. |
 | `canvas.rs` | Surface de travail, gestes du stylo et de la flèche, déplacement et zoom de la vue. |
+| `wayland_tablet.rs` | Réception des événements du stylet sous Wayland et conversion en événements de pointeur egui. |
 | `selection.rs`, `eraser.rs`, `bucket.rs` | Sélection, déplacements d’objets, gomme par objet ou par zone et remplissage des contours fermés. |
 | `selection_menu.rs`, `selection_transform.rs` | Menu contextuel de sélection, commandes de groupement et poignées de rotation et de mise à l’échelle. |
 | `note_resize.rs` | Poignées des notes sélectionnées et redimensionnement de leur boîte. |

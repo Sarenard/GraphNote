@@ -27,6 +27,8 @@ mod selection_transform;
 pub(crate) mod theme;
 mod tool;
 mod toolbar;
+#[cfg(target_os = "linux")]
+mod wayland_tablet;
 mod waypoints;
 
 pub use application::NotesGraph;

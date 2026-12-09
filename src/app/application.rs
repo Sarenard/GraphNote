@@ -25,6 +25,8 @@ use super::{
 };
 
 pub struct NotesGraph {
+    #[cfg(target_os = "linux")]
+    wayland_tablet: Option<super::wayland_tablet::WaylandTablet>,
     pub(super) document: Document,
     pub(super) storage: Storage,
     pub(super) pan: Option<(PointerButton, Pos2)>,
@@ -72,6 +74,8 @@ impl NotesGraph {
             Theme::Light
         });
         let app = Self {
+            #[cfg(target_os = "linux")]
+            wayland_tablet: None,
             document,
             storage,
             pan: None,
@@ -112,10 +116,19 @@ impl NotesGraph {
         app.update_title(ctx);
         app
     }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn connect_wayland_tablet(&mut self, cc: &eframe::CreationContext<'_>) {
+        self.wayland_tablet = super::wayland_tablet::WaylandTablet::connect(cc);
+    }
 }
 
 impl eframe::App for NotesGraph {
     fn raw_input_hook(&mut self, _ctx: &egui::Context, input: &mut egui::RawInput) {
+        #[cfg(target_os = "linux")]
+        if let Some(tablet) = &self.wayland_tablet {
+            tablet.append_events(_ctx.zoom_factor(), input);
+        }
         self.paste_keys.observe(input, self.menu_text_paste);
     }
 
@@ -174,6 +187,8 @@ impl eframe::App for NotesGraph {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        #[cfg(target_os = "linux")]
+        drop(self.wayland_tablet.take());
         self.finish_inline_note();
         self.selection.cancel_move(self.document.active_mut());
         if !self.discard_changes

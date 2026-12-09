@@ -40,6 +40,8 @@ fn main() -> std::process::ExitCode {
         options,
         Box::new(move |cc| {
             let mut app = app::NotesGraph::new(&cc.egui_ctx, storage, document);
+            #[cfg(target_os = "linux")]
+            app.connect_wayland_tablet(cc);
             if let Some(path) = pdf {
                 app.import_pdf(&cc.egui_ctx, path)?;
             }

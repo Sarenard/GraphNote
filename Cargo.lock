@@ -1745,12 +1745,16 @@ dependencies = [
  "num-bigint",
  "num-rational",
  "num-traits",
+ "raw-window-handle",
  "resvg",
  "roxmltree",
  "serde",
  "serde_json",
  "tempfile",
  "ttf-parser",
+ "wayland-backend",
+ "wayland-client",
+ "wayland-protocols",
 ]
 
 [[package]]
