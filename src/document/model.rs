@@ -80,7 +80,7 @@ impl Document {
                 )
                 .flat_map(Board::items)
                 .filter_map(|item| match item.content() {
-                    Item::Image(image) => Some(image.raster()),
+                    Item::Image(image) if !image.is_pdf_page() => Some(image.raster()),
                     _ => None,
                 }),
         );

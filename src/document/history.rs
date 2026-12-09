@@ -120,7 +120,10 @@ impl ListEdit<Item> {
             Self::Insert(entries)
                 if entries
                     .first()
-                    .is_none_or(|(index, _)| *index == board.items.len()) => {}
+                    .is_none_or(|(index, _)| *index == board.items.len())
+                    && !entries.iter().any(|(_, item)| {
+                        matches!(item.content(), Item::Image(image) if image.is_pdf_page())
+                    }) => {}
             _ => board.invalidate_items(),
         }
         self.apply(&mut board.items)

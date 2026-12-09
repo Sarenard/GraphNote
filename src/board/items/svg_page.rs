@@ -111,7 +111,7 @@ impl SvgPage {
         viewport: Rect,
         bounds: Rect,
     ) -> bool {
-        let visible = bounds.intersect(viewport);
+        let visible = bounds.intersect(viewport).intersect(painter.clip_rect());
         if !visible.is_positive() {
             return false;
         }
@@ -218,6 +218,32 @@ struct RenderTile {
     ctx: Context,
 }
 
+impl RenderTile {
+    fn run(self) {
+        // The frame cache drops the output when this page leaves the view or its region changes.
+        let current = || self.output.strong_count() != 0;
+        if !current() {
+            return;
+        }
+        let (Some(source), Some(tree)) = (self.source.upgrade(), self.tree.upgrade()) else {
+            return;
+        };
+        let rendered = tree
+            .get_or_init(|| parse_tree(&source).ok())
+            .as_ref()
+            .and_then(|tree| self.region.render(tree, &current));
+        if let Some(output) = self.output.upgrade() {
+            let _ = output.set(rendered);
+            drop(output);
+            let current = current();
+            drop(self.output);
+            if current {
+                self.ctx.request_repaint();
+            }
+        }
+    }
+}
+
 fn submit(job: RenderTile) -> bool {
     static WORKER: OnceLock<Option<Sender<RenderTile>>> = OnceLock::new();
     WORKER
@@ -227,20 +253,7 @@ fn submit(job: RenderTile) -> bool {
                 .name("notesgraph-svg-page".into())
                 .spawn(move || {
                     while let Ok(job) = receive.recv() {
-                        if let (Some(source), Some(tree), Some(output)) = (
-                            job.source.upgrade(),
-                            job.tree.upgrade(),
-                            job.output.upgrade(),
-                        ) {
-                            let rendered = tree
-                                .get_or_init(|| parse_tree(&source).ok())
-                                .as_ref()
-                                .and_then(|tree| job.region.render(tree));
-                            let _ = output.set(rendered);
-                            drop(output);
-                            drop(job.output);
-                            job.ctx.request_repaint();
-                        }
+                        job.run();
                     }
                 })
                 .ok()
@@ -251,7 +264,10 @@ fn submit(job: RenderTile) -> bool {
 }
 
 impl Region {
-    fn render(&self, tree: &usvg::Tree) -> Option<ColorImage> {
+    fn render(&self, tree: &usvg::Tree, current: &impl Fn() -> bool) -> Option<ColorImage> {
+        if !current() {
+            return None;
+        }
         let mut pixels = tiny_skia::Pixmap::new(self.pixels[0], self.pixels[1])?;
         pixels.fill(tiny_skia::Color::WHITE);
         let size = tree.size();
@@ -269,7 +285,7 @@ impl Region {
             .zoom
             .units_on_screen(self.scale, f64::from(self.density));
         let extent = scale * f64::from(self.size.max_elem());
-        if extent > 131_072.0 && is_plain(tree.root()) {
+        if extent > 131_072.0 && is_plain(tree.root(), current) {
             let placement = Placement {
                 camera: &self.camera,
                 viewport: self.viewport,
@@ -289,11 +305,11 @@ impl Region {
                 }
                 vector_clip::clip(&path, &placement, self.bounds, self.density)
             };
-            draw_plain(tree.root(), &clip, &mut pixels);
+            draw_plain(tree.root(), &clip, &mut pixels, current)?;
             apply_paper_mask(&mut pixels, &clip(paper)?, tiny_skia::Transform::identity())?;
         } else {
             // At extreme zooms a compound SVG may exceed resvg's affine precision.
-            if !extent.is_finite() || extent > 16_777_216.0 {
+            if !extent.is_finite() || extent > 16_777_216.0 || !current() {
                 return None;
             }
             let center = self.camera.to_screen(&self.position, self.viewport);
@@ -302,6 +318,9 @@ impl Region {
                 .post_scale(scale as f32, scale as f32)
                 .post_translate(origin.x, origin.y);
             resvg::render(tree, transform, &mut pixels.as_mut());
+            if !current() {
+                return None;
+            }
             apply_paper_mask(&mut pixels, &paper, transform)?;
         }
         Some(ColorImage::from_rgba_premultiplied(
@@ -322,22 +341,25 @@ fn apply_paper_mask(
     Some(())
 }
 
-fn is_plain(group: &usvg::Group) -> bool {
+fn is_plain(group: &usvg::Group, current: &impl Fn() -> bool) -> bool {
     group.opacity().get() == 1.0
         && group.blend_mode() == usvg::BlendMode::Normal
         && group.clip_path().is_none()
         && group.mask().is_none()
         && group.filters().is_empty()
-        && group.children().iter().all(|node| match node {
-            usvg::Node::Group(group) => is_plain(group),
-            usvg::Node::Path(path) => {
-                path.fill()
-                    .is_none_or(|fill| matches!(fill.paint(), usvg::Paint::Color(_)))
-                    && path
-                        .stroke()
-                        .is_none_or(|stroke| matches!(stroke.paint(), usvg::Paint::Color(_)))
-            }
-            _ => false,
+        && group.children().iter().all(|node| {
+            current()
+                && match node {
+                    usvg::Node::Group(group) => is_plain(group, current),
+                    usvg::Node::Path(path) => {
+                        path.fill()
+                            .is_none_or(|fill| matches!(fill.paint(), usvg::Paint::Color(_)))
+                            && path.stroke().is_none_or(|stroke| {
+                                matches!(stroke.paint(), usvg::Paint::Color(_))
+                            })
+                    }
+                    _ => false,
+                }
         })
 }
 
@@ -345,10 +367,14 @@ fn draw_plain(
     group: &usvg::Group,
     clip: &impl Fn(tiny_skia::Path) -> Option<tiny_skia::Path>,
     pixels: &mut tiny_skia::Pixmap,
-) {
+    current: &impl Fn() -> bool,
+) -> Option<()> {
     for node in group.children() {
+        if !current() {
+            return None;
+        }
         match node {
-            usvg::Node::Group(group) => draw_plain(group, clip, pixels),
+            usvg::Node::Group(group) => draw_plain(group, clip, pixels, current)?,
             usvg::Node::Path(path) if path.is_visible() => {
                 let filled = path.fill().map(|fill| {
                     (
@@ -399,6 +425,7 @@ fn draw_plain(
             _ => {}
         }
     }
+    Some(())
 }
 
 #[cfg(test)]
@@ -412,6 +439,36 @@ mod tests {
         board::items::Item,
         document::{Document, history::EditHistory},
     };
+
+    #[test]
+    fn pdf_tile_is_only_requested_for_the_visible_clip() {
+        let svg = SvgPage {
+            source: r#"<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>"#.into(),
+            tree: Arc::default(),
+            id: next_id(),
+        };
+        let preview = RasterImage::from_rgba(1, 1, &[255; 4]).unwrap();
+        let image = ImageBlock::new(WorldPoint::ZERO, Zoom::default(), Vec2::splat(1.0), preview);
+        let camera = Camera::default();
+        let viewport = Rect::from_min_max(Pos2::ZERO, pos2(100.0, 100.0));
+        let page_bounds = Rect::from_min_max(pos2(50.0, 0.0), pos2(100.0, 100.0));
+        let ctx = Context::default();
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            let layer = egui::LayerId::background();
+            let outside = Rect::from_min_max(Pos2::ZERO, pos2(40.0, 100.0));
+            let painter = Painter::new(ctx.clone(), layer, outside);
+            assert!(!svg.paint(&image, &painter, &camera, viewport, page_bounds));
+            ctx.memory_mut(|memory| assert!(memory.caches.cache::<Tiles>().get(&svg.id).is_none()));
+
+            let visible = Rect::from_min_max(pos2(70.0, 20.0), pos2(90.0, 80.0));
+            let painter = Painter::new(ctx.clone(), layer, visible);
+            svg.paint(&image, &painter, &camera, viewport, page_bounds);
+            ctx.memory_mut(|memory| {
+                let tile = memory.caches.cache::<Tiles>().get(&svg.id).unwrap();
+                assert_eq!(tile.lock().unwrap().region.bounds, visible);
+            });
+        });
+    }
 
     #[test]
     fn svg_contains_both_vector_art_and_embedded_rasters_after_reopening() {
@@ -457,7 +514,7 @@ mod tests {
             density: 1.0,
             pixels: [100, 100],
         }
-        .render(&tree)
+        .render(&tree, &|| true)
         .unwrap();
         assert_eq!(image[(20, 50)], Color32::RED);
         assert_eq!(image[(80, 50)], Color32::BLUE);
@@ -501,7 +558,7 @@ mod tests {
         for _ in 0..1100 {
             camera.zoom_at(2.0, viewport.center(), viewport);
         }
-        let rendered = Region {
+        let region = Region {
             camera,
             viewport,
             position: WorldPoint::ZERO,
@@ -511,10 +568,19 @@ mod tests {
             bounds: viewport,
             density: 1.0,
             pixels: [100, 100],
-        }
-        .render(&tree)
-        .unwrap();
+        };
+        let rendered = region.render(&tree, &|| true).unwrap();
         assert_eq!(rendered[(48, 50)], Color32::BLACK);
         assert_eq!(rendered[(52, 50)], Color32::WHITE);
+
+        let checks = std::cell::Cell::new(0);
+        assert!(
+            region
+                .render(&tree, &|| {
+                    checks.set(checks.get() + 1);
+                    checks.get() <= 2
+                })
+                .is_none()
+        );
     }
 }

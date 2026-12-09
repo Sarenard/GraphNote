@@ -160,7 +160,6 @@ pub(super) fn render(
         Ok::<_, io::Error>(rendered)
     })?;
     rendered.sort_unstable_by_key(|(page, _)| *page);
-    RasterImage::preload(rendered.iter().map(|(_, page)| &page.preview));
     Ok(rendered.into_iter().map(|(_, page)| page).collect())
 }
 

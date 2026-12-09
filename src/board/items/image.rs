@@ -351,6 +351,10 @@ impl ImageBlock {
         &self.raster
     }
 
+    pub(crate) fn is_pdf_page(&self) -> bool {
+        self.svg.is_some()
+    }
+
     pub(super) fn is_valid(&self) -> bool {
         self.size.x > 0.0
             && self.size.y > 0.0
