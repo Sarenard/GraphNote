@@ -40,11 +40,14 @@ pub(super) struct WaylandTablet {
 }
 
 impl WaylandTablet {
-    pub(super) fn connect(cc: &eframe::CreationContext<'_>) -> Option<Self> {
-        let RawDisplayHandle::Wayland(display) = cc.display_handle().ok()?.as_raw() else {
+    pub(super) fn connect(
+        ctx: &egui::Context,
+        window: &(impl HasDisplayHandle + HasWindowHandle),
+    ) -> Option<Self> {
+        let RawDisplayHandle::Wayland(display) = window.display_handle().ok()?.as_raw() else {
             return None;
         };
-        let RawWindowHandle::Wayland(window) = cc.window_handle().ok()?.as_raw() else {
+        let RawWindowHandle::Wayland(window) = window.window_handle().ok()?.as_raw() else {
             return None;
         };
 
@@ -58,11 +61,7 @@ impl WaylandTablet {
             )
         }
         .ok()?;
-        match Self::start(
-            Connection::from_backend(backend),
-            surface,
-            cc.egui_ctx.clone(),
-        ) {
+        match Self::start(Connection::from_backend(backend), surface, ctx.clone()) {
             Ok(tablet) => tablet,
             Err(error) => {
                 eprintln!("NotesGraph : impossible de connecter le stylet Wayland. {error}");

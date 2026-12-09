@@ -1,14 +1,21 @@
+use std::collections::VecDeque;
+
 use eframe::egui::{self, Color32, Frame, PointerButton, Pos2, Rect, Theme};
 
 use crate::{
     board::{camera::Zoom, coordinates::WorldPoint, link::CanvasTarget},
-    document::{Document, history::EditHistory, storage::Storage},
+    document::{
+        Document,
+        history::EditHistory,
+        storage::{CachedDocument, Storage},
+    },
 };
 
 use super::{
     canvas::DrawingGesture,
     editor::NoteEditor,
     eraser::{Eraser, EraserMode},
+    file_loading::OpeningFile,
     file_picker::FilePicker,
     frame_stats::FrameStats,
     image_editor::ImageEditor,
@@ -26,9 +33,11 @@ use super::{
 
 pub struct NotesGraph {
     #[cfg(target_os = "linux")]
-    wayland_tablet: Option<super::wayland_tablet::WaylandTablet>,
+    pub(super) wayland_tablet: Option<super::wayland_tablet::WaylandTablet>,
     pub(super) document: Document,
     pub(super) storage: Storage,
+    pub(super) opening_file: Option<OpeningFile>,
+    pub(super) recent_files: VecDeque<CachedDocument>,
     pub(super) pan: Option<(PointerButton, Pos2)>,
     pub(super) zoom_drag: Option<f32>,
     pub(super) viewport: Rect,
@@ -78,6 +87,8 @@ impl NotesGraph {
             wayland_tablet: None,
             document,
             storage,
+            opening_file: None,
+            recent_files: VecDeque::new(),
             pan: None,
             zoom_drag: None,
             viewport: Rect::NOTHING,
@@ -119,7 +130,7 @@ impl NotesGraph {
 
     #[cfg(target_os = "linux")]
     pub(crate) fn connect_wayland_tablet(&mut self, cc: &eframe::CreationContext<'_>) {
-        self.wayland_tablet = super::wayland_tablet::WaylandTablet::connect(cc);
+        self.wayland_tablet = super::wayland_tablet::WaylandTablet::connect(&cc.egui_ctx, cc);
     }
 }
 
@@ -134,6 +145,7 @@ impl eframe::App for NotesGraph {
 
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         self.frame_stats.update(ctx, frame);
+        self.poll_file_open(ctx);
         self.poll_ocr(ctx);
         let menu_was_open = egui::Popup::is_any_open(ctx);
         let (camera, dark) = (self.document.active().camera.clone(), self.document.dark);
@@ -183,6 +195,7 @@ impl eframe::App for NotesGraph {
             self.storage.autosave(ctx, &self.document);
         }
         self.show_file_error(ctx);
+        self.show_file_open(ctx);
         self.handle_close(ctx);
     }
 
@@ -220,6 +233,7 @@ impl NotesGraph {
             || self.waypoint_editor.is_some()
             || self.ocr_job.is_some()
             || self.file_picker.is_some()
+            || self.opening_file.is_some()
             || self.pdf_import.is_some()
             || self.file_error.is_some()
             || self.close_warning

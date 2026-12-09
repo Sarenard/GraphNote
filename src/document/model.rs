@@ -1,6 +1,6 @@
 use std::{
     collections::BTreeMap,
-    io::{self, BufRead, Read},
+    io::{self, BufRead, BufReader, Read},
 };
 
 use flate2::bufread::GzDecoder;
@@ -103,7 +103,7 @@ impl Document {
 
     pub fn read(mut reader: impl BufRead) -> io::Result<Self> {
         if reader.fill_buf()?.starts_with(&[0x1f, 0x8b]) {
-            Self::read_json(GzDecoder::new(reader))
+            Self::read_json(BufReader::new(GzDecoder::new(reader)))
         } else {
             Self::read_json(reader)
         }

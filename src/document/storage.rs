@@ -1,10 +1,10 @@
 use std::{
-    fs::{self, File, OpenOptions},
+    fs::{self, File, Metadata, OpenOptions},
     io::{self, BufReader},
     path::{Path, PathBuf},
     sync::mpsc::{self, Receiver, TryRecvError},
     thread,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 use egui::Context;
@@ -19,11 +19,45 @@ const RETRY_DELAY: Duration = Duration::from_secs(5);
 
 pub struct Storage {
     path: PathBuf,
-    _lock: File,
+    lock: File,
     import_dir: Option<tempfile::TempDir>,
     next_save: Option<Instant>,
-    saving: Option<Receiver<io::Result<()>>>,
+    saving: Option<Receiver<io::Result<Option<FileRevision>>>>,
+    revision: Option<FileRevision>,
     pub error: Option<String>,
+}
+
+pub(crate) struct CachedDocument {
+    pub(crate) path: PathBuf,
+    revision: FileRevision,
+    document: Document,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct FileRevision {
+    bytes: u64,
+    modified: SystemTime,
+    #[cfg(unix)]
+    identity: (u64, u64, i64, i64),
+}
+
+impl FileRevision {
+    fn from_metadata(metadata: &Metadata) -> Option<Self> {
+        #[cfg(unix)]
+        use std::os::unix::fs::MetadataExt;
+
+        Some(Self {
+            bytes: metadata.len(),
+            modified: metadata.modified().ok()?,
+            #[cfg(unix)]
+            identity: (
+                metadata.dev(),
+                metadata.ino(),
+                metadata.ctime(),
+                metadata.ctime_nsec(),
+            ),
+        })
+    }
 }
 
 impl Storage {
@@ -55,8 +89,8 @@ impl Storage {
     fn open_in(directory: PathBuf) -> io::Result<(Self, Document)> {
         fs::create_dir_all(&directory)?;
         let path = Self::canonical_path(&directory.join("Tableau.notesgraph"))?;
-        let storage = Self::lock(path)?;
-        let document = match Self::read_file(&storage.path) {
+        let mut storage = Self::lock(path)?;
+        let document = match storage.load(None) {
             Ok(document) => document,
             Err(error) if error.kind() == io::ErrorKind::NotFound => Document::default(),
             Err(error) => return Err(error),
@@ -85,21 +119,45 @@ impl Storage {
         &self.path
     }
 
-    pub fn open_file(path: PathBuf) -> io::Result<(Self, Document)> {
+    pub(crate) fn open_file(
+        path: PathBuf,
+        cached: Option<CachedDocument>,
+    ) -> io::Result<(Self, Document)> {
         if !path.is_file() {
             return Err(io::Error::other(format!(
                 "Fichier de tableau inaccessible ({})",
                 path.display()
             )));
         }
-        let storage = Self::lock(path)?;
-        let document = Self::read_file(&storage.path)?;
+        let mut storage = Self::lock(path)?;
+        let document = storage.load(cached)?;
         Ok((storage, document))
     }
 
+    fn load(&mut self, cached: Option<CachedDocument>) -> io::Result<Document> {
+        let (file, metadata) = Self::open_board_file(&self.path)?;
+        self.revision = FileRevision::from_metadata(&metadata);
+        if let Some(cached) = cached
+            && cached.path == self.path
+            && Some(&cached.revision) == self.revision.as_ref()
+        {
+            return Ok(cached.document);
+        }
+        Self::read_board(&self.path, file)
+    }
+
+    pub(crate) fn cache_document(&self, document: Document) -> Option<CachedDocument> {
+        let revision = self.revision.as_ref()?;
+        Some(CachedDocument {
+            path: self.path.clone(),
+            revision: revision.clone(),
+            document,
+        })
+    }
+
     pub fn save_as(path: PathBuf, document: &Document, replace: bool) -> io::Result<Self> {
-        let storage = Self::lock(path)?;
-        Self::write(storage.path(), document, replace).map_err(|error| {
+        let mut storage = Self::lock(path)?;
+        storage.revision = Self::write(storage.path(), document, replace).map_err(|error| {
             io::Error::other(format!(
                 "Impossible d’enregistrer {}. {error}",
                 storage.path.display()
@@ -130,28 +188,34 @@ impl Storage {
 
         Ok(Self {
             path,
-            _lock: lock,
+            lock,
             import_dir: None,
             next_save: None,
             saving: None,
+            revision: None,
             error: None,
         })
     }
 
     pub fn read_file(path: &Path) -> io::Result<Document> {
-        let open_error = |error: io::Error| {
-            io::Error::new(
-                error.kind(),
-                format!("Impossible de lire {}. {error}", path.display()),
-            )
-        };
-        if !path.metadata().map_err(open_error)?.is_file() {
+        let (file, _) = Self::open_board_file(path)?;
+        Self::read_board(path, file)
+    }
+
+    fn open_board_file(path: &Path) -> io::Result<(File, Metadata)> {
+        let metadata = path.metadata().map_err(|error| read_error(path, error))?;
+        if !metadata.is_file() {
             return Err(io::Error::other(format!(
                 "Fichier de tableau inaccessible ({})",
                 path.display()
             )));
         }
-        let file = File::open(path).map_err(open_error)?;
+        let file = File::open(path).map_err(|error| read_error(path, error))?;
+        let metadata = file.metadata().map_err(|error| read_error(path, error))?;
+        Ok((file, metadata))
+    }
+
+    fn read_board(path: &Path, file: File) -> io::Result<Document> {
         Document::read(BufReader::new(file)).map_err(|error| {
             io::Error::other(format!("Impossible de lire {}. {error}", path.display()))
         })
@@ -162,6 +226,27 @@ impl Storage {
             let _ = directory.keep();
         }
         self.next_save = Some(Instant::now() + SAVE_DELAY);
+    }
+
+    pub(crate) fn expedite_save(&mut self) {
+        if let Some(deadline) = &mut self.next_save {
+            *deadline = Instant::now();
+        }
+    }
+
+    pub(crate) fn ready_to_switch(
+        &mut self,
+        ctx: &Context,
+        document: &Document,
+    ) -> io::Result<bool> {
+        self.autosave(ctx, document);
+        if self.saving.is_some() {
+            return Ok(false);
+        }
+        if let Some(error) = &self.error {
+            return Err(io::Error::other(error.clone()));
+        }
+        Ok(self.next_save.is_none())
     }
 
     pub fn autosave(&mut self, ctx: &Context, document: &Document) {
@@ -213,9 +298,12 @@ impl Storage {
         self.error.is_none()
     }
 
-    fn finish_save(&mut self, result: io::Result<()>) {
+    fn finish_save(&mut self, result: io::Result<Option<FileRevision>>) {
         match result {
-            Ok(()) => self.error = None,
+            Ok(revision) => {
+                self.revision = revision;
+                self.error = None;
+            }
             Err(error) => {
                 self.error = Some(format!(
                     "Impossible d’enregistrer {}. {error}",
@@ -228,7 +316,7 @@ impl Storage {
         }
     }
 
-    fn write(path: &Path, document: &Document, replace: bool) -> io::Result<()> {
+    fn write(path: &Path, document: &Document, replace: bool) -> io::Result<Option<FileRevision>> {
         document.check()?;
         let directory = path
             .parent()
@@ -239,12 +327,16 @@ impl Storage {
         serde_json::to_writer(&mut compressed, document)?;
         compressed.finish()?.into_inner()?;
         temporary.as_file().sync_all()?;
-        if replace {
-            temporary.persist(path)?;
+        let file = if replace {
+            temporary.persist(path)?
         } else {
-            temporary.persist_noclobber(path)?;
-        }
-        Ok(())
+            temporary.persist_noclobber(path)?
+        };
+        Ok(file
+            .metadata()
+            .ok()
+            .as_ref()
+            .and_then(FileRevision::from_metadata))
     }
 }
 
@@ -254,11 +346,20 @@ impl Drop for Storage {
         if let Some(saving) = self.saving.take() {
             let _ = saving.recv();
         }
+        // A subprocess may briefly inherit the handle before its exec closes it.
+        let _ = FileExt::unlock(&self.lock);
     }
 }
 
 fn interrupted_save() -> io::Error {
     io::Error::other("La sauvegarde automatique a été interrompue.")
+}
+
+fn read_error(path: &Path, error: io::Error) -> io::Error {
+    io::Error::new(
+        error.kind(),
+        format!("Impossible de lire {}. {error}", path.display()),
+    )
 }
 
 #[cfg(test)]
@@ -272,6 +373,30 @@ mod tests {
         },
         document::Waypoint,
     };
+
+    #[test]
+    fn reopening_reuses_the_document_until_the_file_is_replaced() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("Cache.notesgraph");
+        let mut document = Document::default();
+        let mut storage = Storage::save_as(path.clone(), &document, false).unwrap();
+        document.active_mut().name = "Tableau enregistré".into();
+        storage.changed();
+        assert!(storage.flush(&document));
+
+        let original_name = document.active().name.as_ptr();
+        let cached = storage.cache_document(document).unwrap();
+        drop(storage);
+        let (storage, mut document) = Storage::open_file(path.clone(), Some(cached)).unwrap();
+        assert_eq!(document.active().name.as_ptr(), original_name);
+
+        let cached = storage.cache_document(document.snapshot()).unwrap();
+        drop(storage);
+        document.active_mut().name = "Fichier remplacé".into();
+        drop(Storage::save_as(path.clone(), &document, true).unwrap());
+        let (_, document) = Storage::open_file(path, Some(cached)).unwrap();
+        assert_eq!(document.active().name, "Fichier remplacé");
+    }
 
     #[test]
     fn a_background_snapshot_keeps_its_data_and_flush_writes_new_edits() {
@@ -355,15 +480,15 @@ mod tests {
         let mut document = Document::default();
 
         let original_storage = Storage::save_as(working.clone(), &document, false).unwrap();
-        assert!(Storage::open_file(working.clone()).is_err());
+        assert!(Storage::open_file(working.clone(), None).is_err());
         drop(original_storage);
 
         document.dark = false;
         assert!(Storage::save_as(working.clone(), &document, false).is_err());
         drop(Storage::save_as(copy.clone(), &document, false).unwrap());
 
-        let (_, original) = Storage::open_file(working).unwrap();
-        let (_, reopened_copy) = Storage::open_file(copy).unwrap();
+        let (_, original) = Storage::open_file(working, None).unwrap();
+        let (_, reopened_copy) = Storage::open_file(copy, None).unwrap();
         assert!(original.dark);
         assert!(!reopened_copy.dark);
     }

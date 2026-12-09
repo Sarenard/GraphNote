@@ -6,6 +6,7 @@ use crate::document::{Document, ROOT, history::EditHistory, storage::Storage};
 
 use super::{
     NotesGraph,
+    file_loading::Destination,
     file_picker::{FilePicker, Pick, PickerMode},
     pdf::PdfImport,
 };
@@ -120,9 +121,7 @@ impl NotesGraph {
         match mode {
             PickerMode::Open => {
                 if path != self.storage.path() {
-                    let (storage, document) = Storage::open_file(path)?;
-                    self.flush_current()?;
-                    self.change_file(ctx, storage, document);
+                    self.start_file_open(ctx, path, Destination::File)?;
                 }
             }
             PickerMode::New => {
@@ -132,7 +131,10 @@ impl NotesGraph {
                 self.flush_current()?;
                 let document = Document::default();
                 let storage = Storage::save_as(path, &document, false)?;
-                self.change_file(ctx, storage, document);
+                if self.storage.path().is_file() {
+                    self.history.push(self.current_location());
+                }
+                self.replace_file(ctx, storage, document);
             }
             PickerMode::SaveAs => {
                 if path == self.storage.path() {
@@ -173,13 +175,20 @@ impl NotesGraph {
         }
     }
 
-    fn change_file(&mut self, ctx: &egui::Context, storage: Storage, document: Document) {
-        if self.storage.path().is_file() {
-            self.history.push(self.current_location());
+    pub(super) fn replace_file(
+        &mut self,
+        ctx: &egui::Context,
+        storage: Storage,
+        document: Document,
+    ) {
+        document.preload_images();
+        let previous = std::mem::replace(&mut self.document, document);
+        if let Some(cached) = self.storage.cache_document(previous) {
+            self.recent_files.retain(|entry| entry.path != cached.path);
+            self.recent_files.push_front(cached);
+            self.recent_files.truncate(2);
         }
         self.storage = storage;
-        document.preload_images();
-        self.document = document;
         self.edits = EditHistory::default();
         self.refresh_canvas(ctx);
     }

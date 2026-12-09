@@ -5,6 +5,7 @@ pub(crate) mod desktop;
 mod editing;
 mod editor;
 mod eraser;
+mod file_loading;
 mod file_picker;
 mod files;
 mod frame_stats;
@@ -32,5 +33,6 @@ mod wayland_tablet;
 mod waypoints;
 
 pub use application::NotesGraph;
+pub(crate) use file_loading::Startup;
 pub(crate) use pdf_source::is_pdf;
 use tool::Tool;

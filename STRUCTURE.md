@@ -1,6 +1,6 @@
 # Structure de NotesGraph
 
-Les fichiers `mod.rs` déclarent les modules et leurs réexports. `src/main.rs` ouvre le tableau initial ou prépare l’import d’un PDF reçu en argument, puis lance eframe. `assets/` contient l’icône du stylo et sa licence.
+Les fichiers `mod.rs` déclarent les modules et leurs réexports. `src/main.rs` lance eframe et choisit entre le chargement du tableau initial et l’import d’un PDF reçu en argument. `assets/` contient l’icône du stylo et sa licence.
 
 ## Interface et interactions
 
@@ -20,6 +20,7 @@ Les fichiers `mod.rs` déclarent les modules et leurs réexports. `src/main.rs` 
 | `ocr.rs` | Capture d’une zone du tableau et reconnaissance par Tesseract. |
 | `editing.rs`, `native_clipboard.rs` | Raccourcis d’édition, annulation et échanges avec le presse-papiers système. |
 | `files.rs`, `file_picker.rs`, `desktop.rs` | Ouverture et sauvegarde des fichiers, sélecteur intégré et association du lanceur Linux. |
+| `file_loading.rs` | Affichage pendant le chargement en arrière-plan au démarrage et lors des changements de fichier. |
 | `native_file_picker.rs` | Dialogue d’ouverture du bureau Linux via le portail XDG. |
 | `pdf.rs`, `pdf_source.rs`, `pdf_layout.rs` | Dialogue d’import, lecture et rendu des pages avec Poppler, disposition des images sur le tableau. |
 | `pdf_custom.rs` | Disposition personnalisée des PDF par glisser-déposer avec miniatures. |
@@ -45,6 +46,6 @@ Les fichiers `mod.rs` déclarent les modules et leurs réexports. `src/main.rs` 
 | --- | --- |
 | `model.rs`, `board.rs` | Format versionné, hiérarchie des tableaux, contenu et rendu du tableau actif avec regroupement des maillages de stylo. |
 | `paint_cache.rs` | Réutilisation des maillages de stylo et des géométries d’interaction tant que la vue et le contenu du tableau ne changent pas. |
-| `storage.rs` | Verrouillage des fichiers, compression, sauvegarde automatique en arrière-plan et écriture atomique. |
+| `storage.rs` | Verrouillage des fichiers, compression, sauvegarde automatique en arrière-plan, écriture atomique et validation du cache des fichiers récents. |
 | `history.rs`, `clipboard.rs` | Modifications réversibles et format des objets copiés. |
 | `visibility.rs` | Index spatial et filtrage des objets hors champ ou sous le seuil d’un pixel. |

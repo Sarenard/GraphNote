@@ -71,6 +71,8 @@ L’import utilise les outils Poppler (`poppler-utils`). Sous Linux, après un p
 
 Au démarrage, NotesGraph ouvre le fichier par défaut et retrouve le dernier tableau actif de ce fichier. Sous Linux, son chemin est `${XDG_DATA_HOME:-~/.local/share}/NotesGraph/Tableau.notesgraph`. Les autres tableaux restent accessibles depuis **Fichier** → **Ouvrir**.
 
+La fenêtre s’affiche pendant la lecture du tableau. Les aperçus d’images et de PDF se chargent en arrière-plan. Pendant la session, NotesGraph garde les deux derniers fichiers quittés en mémoire et les relit si leur contenu sur disque a changé.
+
 Un fichier `.notesgraph` contient du JSON versionné compressé avec gzip. Sa taille dépend du nombre d’objets et de points dessinés. Les anciens fichiers JSON s’ouvrent directement et passent au format compressé à leur prochaine sauvegarde.
 
 Les fichiers de la première version s’ouvrent comme des fichiers à tableau unique et adoptent le nouveau format à la prochaine sauvegarde. Un lien externe utilise le chemin du fichier cible. Si vous déplacez ce fichier, modifiez la destination du lien avec l’outil **Lien**.

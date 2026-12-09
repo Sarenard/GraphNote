@@ -4,13 +4,14 @@ use eframe::egui::{self, Button, Key, Margin, Modifiers, RichText, Theme};
 
 use crate::{
     board::link::CanvasTarget,
-    document::{CanvasId, history::EditHistory, storage::Storage},
+    document::{CanvasId, storage::Storage},
 };
 
 use super::{
     NotesGraph, Tool,
     editor::EditorAction,
     eraser::EraserMode,
+    file_loading::Destination,
     link_editor::show_choices,
     theme::{Palette, chrome},
     waypoints::{self, WaypointAction, WaypointEditor},
@@ -262,13 +263,14 @@ impl NotesGraph {
             .transpose()?
             && path != self.storage.path()
         {
-            let (storage, mut document) = Storage::open_file(path)?;
-            document.activate(target.id)?;
-            self.flush_current()?;
-            self.storage = storage;
-            document.preload_images();
-            self.document = document;
-            self.edits = EditHistory::default();
+            return self.start_file_open(
+                ctx,
+                path,
+                Destination::Link {
+                    id: target.id,
+                    back,
+                },
+            );
         } else if target.id != previous.id {
             self.document.activate(target.id)?;
         } else {

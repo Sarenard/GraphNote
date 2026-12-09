@@ -15,17 +15,8 @@ fn main() -> std::process::ExitCode {
         eprintln!("NotesGraph : impossible d’associer l’icône au lanceur. {error}");
     }
 
-    let opened = match &pdf {
-        Some(path) => document::storage::Storage::open_import(path),
-        None => document::storage::Storage::open(),
-    };
-    let (storage, document) = match opened {
-        Ok(opened) => opened,
-        Err(error) => {
-            eprintln!("NotesGraph : impossible d’ouvrir le tableau. {error}");
-            return std::process::ExitCode::FAILURE;
-        }
-    };
+    let startup_failed = std::cell::Cell::new(false);
+    let failed = &startup_failed;
     let options = eframe::NativeOptions {
         stencil_buffer: 8,
         viewport: eframe::egui::ViewportBuilder::default()
@@ -39,16 +30,19 @@ fn main() -> std::process::ExitCode {
         "NotesGraph",
         options,
         Box::new(move |cc| {
+            let Some(path) = pdf else {
+                return Ok(Box::new(app::Startup::new(&cc.egui_ctx, failed)?));
+            };
+            let (storage, document) = document::storage::Storage::open_import(&path)?;
             let mut app = app::NotesGraph::new(&cc.egui_ctx, storage, document);
             #[cfg(target_os = "linux")]
             app.connect_wayland_tablet(cc);
-            if let Some(path) = pdf {
-                app.import_pdf(&cc.egui_ctx, path)?;
-            }
+            app.import_pdf(&cc.egui_ctx, path)?;
             Ok(Box::new(app))
         }),
     );
     match result {
+        Ok(()) if startup_failed.get() => std::process::ExitCode::FAILURE,
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("NotesGraph : {error}");
