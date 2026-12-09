@@ -22,6 +22,7 @@ mod pdf;
 mod pdf_custom;
 mod pdf_layout;
 mod pdf_source;
+mod pen_presets;
 mod selection;
 mod selection_menu;
 mod selection_transform;

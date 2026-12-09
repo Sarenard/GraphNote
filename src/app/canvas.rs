@@ -299,7 +299,7 @@ impl NotesGraph {
                                 } else {
                                     DrawingPath::Freehand(vec![point])
                                 },
-                                self.ink,
+                                self.ink_color(),
                             ),
                         });
                         if let Some(gesture) = &mut self.drawing {

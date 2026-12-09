@@ -17,7 +17,8 @@ Sous Linux, NotesGraph enregistre son lanceur et son icône dans le répertoire 
 | Zoomer au centre du tableau | Boutons **+** et **−** sur le bord droit, ou glisser vers le haut ou le bas dans la zone **↕** |
 | Revenir au point de départ | **Origine** ou **Entrée** |
 | Changer le fond du tableau actif | **Fond** → **Grille**, **Blanc** ou **Noir** |
-| Choisir l’encre et son opacité | Menu **Encre** ou sélecteur de couleur à côté. Pour surligner, choisissez une couleur translucide et augmentez l’épaisseur du **Stylo** |
+| Choisir l’encre et son opacité | Menu **Encre** ou sélecteur de couleur à côté |
+| Choisir ou enregistrer un stylo | Menu **Stylos**. Choisissez **Surligneur**, **Stylo rouge** ou **Enregistrer le stylo actuel…** |
 | Écrire | **Texte** ou **LaTeX**, puis cliquer sur le tableau. Exemple de formule `\frac{1}{2} + \sqrt{x}` |
 | Modifier une note ou une formule | Double-cliquer dessus avec **Sélection** |
 | Dessiner | **Stylo**, puis glisser. Pour une droite, maintenir **Maj** et glisser, ou maintenir **Maj** au clic qui prolonge le dernier trait. Avec **Flèche**, glisser du départ vers la pointe |
@@ -36,6 +37,8 @@ Sous Linux, NotesGraph enregistre son lanceur et son icône dans le répertoire 
 | Transformer une zone en note éditable | **OCR**, puis encadrer le texte à reconnaître et valider la transcription |
 
 Sous Linux avec Wayland, la pointe du stylet sert à cliquer et à glisser. Les boutons latéraux font un clic droit. Maintenez l’un d’eux et déplacez le stylet pour déplacer la vue. Choisissez **Stylo** pour dessiner et réglez l’épaisseur dans la barre d’outils.
+
+Les stylos enregistrés mémorisent la couleur, son opacité et l’épaisseur. Ils sont disponibles dans tous les tableaux après redémarrage. Pour actualiser un stylo personnalisé, enregistrez les nouveaux réglages sous son nom et cliquez sur **Mettre à jour**.
 
 L’historique s’applique aux modifications du contenu et aux repères du fichier ouvert, y compris dans ses sous-tableaux. Un trait ou un déplacement groupé compte pour une action. Ouvrir un autre fichier ou relancer NotesGraph repart avec un historique vide.
 

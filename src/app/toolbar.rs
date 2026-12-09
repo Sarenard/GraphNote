@@ -17,6 +17,14 @@ use super::{
 };
 
 impl NotesGraph {
+    pub(super) fn choose_tool(&mut self, tool: Tool) {
+        if self.tool != tool {
+            self.selection.clear();
+            self.bucket_notice = None;
+            self.tool = tool;
+        }
+    }
+
     pub(super) fn show_toolbar(
         &mut self,
         ctx: &egui::Context,
@@ -82,11 +90,8 @@ impl NotesGraph {
                             .add_enabled(available, button)
                             .on_hover_text(tool.hint())
                             .clicked()
-                            && !selected
                         {
-                            self.selection.clear();
-                            self.bucket_notice = None;
-                            self.tool = tool;
+                            self.choose_tool(tool);
                         }
                     }
                     ui.add_enabled(
@@ -352,26 +357,28 @@ impl NotesGraph {
                     ("Bleu", [56, 117, 207]),
                     ("Violet", [148, 83, 188]),
                 ] {
+                    let rgba = [rgb[0], rgb[1], rgb[2], 255];
                     let color = Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
                     ui.horizontal(|ui| {
                         let (rect, _) = ui.allocate_exact_size(Vec2::splat(11.0), Sense::hover());
                         ui.painter().rect_filled(rect, 3.0, color);
-                        if ui.selectable_label(self.ink == Some(color), name).clicked() {
-                            self.ink = Some(color);
+                        if ui.selectable_label(self.ink == Some(rgba), name).clicked() {
+                            self.ink = Some(rgba);
                             ui.close();
                         }
                     });
                 }
             });
-            let mut current = self.ink.unwrap_or(default);
-            if egui::color_picker::color_edit_button_srgba(
-                ui,
-                &mut current,
-                egui::color_picker::Alpha::OnlyBlend,
-            )
-            .on_hover_text("Choisir la couleur et l’opacité de l’encre")
-            .changed()
+            let previous = self.ink.unwrap_or_else(|| default.to_srgba_unmultiplied());
+            let mut current = previous;
+            if ui
+                .color_edit_button_srgba_unmultiplied(&mut current)
+                .on_hover_text("Choisir la couleur et l’opacité de l’encre")
+                .changed()
             {
+                if current[3] == 0 {
+                    current[..3].copy_from_slice(&previous[..3]);
+                }
                 self.ink = Some(current);
             }
         });

@@ -25,6 +25,7 @@ use super::{
     navigation::{CanvasBrowser, Navigation},
     ocr::Ocr,
     pdf::PdfImport,
+    pen_presets::PenPresets,
     selection::Selection,
     theme::Palette,
     tool::Tool,
@@ -53,7 +54,8 @@ pub struct NotesGraph {
     pub(super) ocr_area: Option<Pos2>,
     pub(super) ocr_job: Option<(Ocr, WorldPoint, Zoom)>,
     pub(super) tool: Tool,
-    pub(super) ink: Option<Color32>,
+    pub(super) ink: Option<[u8; 4]>,
+    pub(super) pen_presets: PenPresets,
     pub(super) new_notes_without_box: bool,
     pub(super) brush_width: f32,
     pub(super) editor: Option<NoteEditor>,
@@ -105,8 +107,9 @@ impl NotesGraph {
             ocr_job: None,
             tool: Tool::Select,
             ink: None,
+            pen_presets: PenPresets::default(),
             new_notes_without_box: true,
-            brush_width: 2.6,
+            brush_width: super::pen_presets::DEFAULT_WIDTH,
             editor: None,
             inline_note: None,
             image_editor: None,
@@ -169,6 +172,7 @@ impl eframe::App for NotesGraph {
             .frame(Frame::NONE)
             .show(ctx, |ui| self.show_canvas(ui, palette, menu_was_open));
         self.show_editor(ctx, palette);
+        self.pen_presets.show_editor(ctx);
         self.show_image_editor(ctx);
         self.show_waypoint_editor(ctx);
         if self.file_picker.is_none() {
@@ -214,6 +218,11 @@ impl eframe::App for NotesGraph {
 }
 
 impl NotesGraph {
+    pub(super) fn ink_color(&self) -> Option<Color32> {
+        self.ink
+            .map(|[r, g, b, a]| Color32::from_rgba_unmultiplied(r, g, b, a))
+    }
+
     pub(super) fn controls_available(&self) -> bool {
         !self.modal_open()
             && self.inline_note.is_none()
@@ -227,6 +236,7 @@ impl NotesGraph {
 
     pub(super) fn modal_open(&self) -> bool {
         self.editor.is_some()
+            || self.pen_presets.is_editing()
             || self.image_editor.is_some()
             || self.link_editor.is_some()
             || self.browser.is_some()

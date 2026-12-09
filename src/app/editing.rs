@@ -59,7 +59,7 @@ impl EditAction {
 impl NotesGraph {
     pub(super) fn insertion_note_style(&self) -> NoteStyle {
         NoteStyle {
-            color: self.ink.map(NoteColor::Legacy),
+            color: self.ink.map(NoteColor::from_rgba),
             ..NoteStyle::for_insertion(self.new_notes_without_box)
         }
     }

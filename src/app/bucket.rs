@@ -44,7 +44,7 @@ impl NotesGraph {
                     camera.to_world(response.rect.min, response.rect),
                     camera.zoom,
                     rings,
-                    self.ink.unwrap_or(palette.ink),
+                    self.ink_color().unwrap_or(palette.ink),
                 );
                 self.edits
                     .put_item(&mut self.document, None, Item::Fill(fill));

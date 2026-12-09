@@ -1,7 +1,5 @@
 # A faire
 
-Faire des presets de stylos qu'on puisse save. Et propose par défaut "surligneur" : R255G255B0A131 et stylo rouge : R255G0B0A255.
-
 Rendre les scrolleurs divers (par exemple le changement de taille du texte) infinis dans les 2 sens, et proportionnels (un mm mouvement doit changer un % constant de la valeur, pas une valeur constante). Le texte est déjà fait.
 
 Fais en sorte que si jamais j'utilise la gomme dans un objet et que je fais un trou (genre rends le truc non connexe), ça le transforme en 2 objets distincts (notemment au niveau de la sélection). Et que si j'efface complètement un truc ça disparaisse effectivement, aussi.
@@ -9,6 +7,8 @@ Fais en sorte que si jamais j'utilise la gomme dans un objet et que je fais un t
 OPTIMISE OPTIMISE OPTIMISE. Laisse ce truc dans les TODO, mais ne le run qu'une fois par prompt au max, en optimisant tout ce que tu peux. (fais le EN DERNIER si y a plus rien dans le #a faire). Structures de données smart etc Hésite pas à te demander ce que ferait un expert en informatique si il devait optimiser ce qu'il se passe (structures de donénes utiles, optimisations pratiques...), demande moi au besoin, puis fait le.
 
 # Fait
+
+Faire des presets de stylos qu'on puisse save. Et propose par défaut "surligneur" : R255G255B0A131 et stylo rouge : R255G0B0A255.
 
 Fluidifier la gomme sur le tableau Test en réutilisant les masques et les tuiles, et en calculant l’aperçu au fil du geste.
 

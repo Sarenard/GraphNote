@@ -58,6 +58,7 @@ impl NotesGraph {
                         });
                     }
                     self.show_ink_picker(ui, available, palette.ink);
+                    self.show_pen_presets(ui, available);
                     if matches!(self.tool, Tool::Pen | Tool::Arrow) {
                         ui.add_enabled(
                             available,
