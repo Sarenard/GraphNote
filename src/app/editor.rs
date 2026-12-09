@@ -130,7 +130,7 @@ impl NoteEditor {
     fn show_style(&mut self, ui: &mut Ui) {
         egui::Grid::new("note-style").show(ui, |ui| {
             ui.label("Taille du texte");
-            ui.add(egui::DragValue::new(&mut self.style.font_size).range(8.0..=f32::MAX));
+            font_size_control(ui, &mut self.style.font_size);
             ui.end_row();
             ui.label("Dimensions minimales");
             let min_side = self.style.min_side();
@@ -175,6 +175,97 @@ impl NoteEditor {
                 ui.end_row();
             }
         });
+    }
+}
+
+fn font_size_control(ui: &mut Ui, size: &mut f32) -> egui::Response {
+    const SPEED: f64 = 0.02;
+    let min = f64::from(f32::from_bits(1)).ln();
+    let max = f64::from(f32::MAX).ln();
+    let original = f64::from(*size).ln();
+    let mut logarithm = original;
+    let response = ui.add(
+        egui::DragValue::new(&mut logarithm)
+            .range(min..=max)
+            .speed(SPEED)
+            .fixed_decimals(12)
+            .custom_formatter(|value, _| {
+                let size = value.exp() as f32;
+                if (0.01..1_000_000.0).contains(&size) {
+                    size.to_string()
+                } else {
+                    format!("{size:e}")
+                }
+            })
+            .custom_parser(|text| {
+                let size: f64 = text.trim().parse().ok()?;
+                (size.is_finite() && size > 0.0).then(|| size.ln())
+            }),
+    );
+    if response.dragged() {
+        // Use the movement directly to avoid DragValue snapping to rounded logarithms.
+        let mut delta = response.drag_motion();
+        if delta == egui::Vec2::ZERO {
+            delta = response.drag_delta();
+        }
+        let speed = if ui.input(|input| input.modifiers.shift_only()) {
+            SPEED / 10.0
+        } else {
+            SPEED
+        };
+        logarithm = (original + f64::from(delta.x - delta.y) * speed).clamp(min, max);
+    }
+    if logarithm != original {
+        *size = logarithm.exp() as f32;
+    }
+    response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_size_scales_with_relative_motion_and_can_go_below_eight() {
+        let ctx = Context::default();
+        let mut size = 17.0;
+        let mut frame = |events| {
+            let mut center = egui::Pos2::ZERO;
+            let _ = ctx.run(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        center = font_size_control(ui, &mut size).rect.center();
+                    });
+                },
+            );
+            (center, size)
+        };
+        let (start, original) = frame(vec![]);
+        frame(vec![
+            Event::PointerMoved(start),
+            Event::PointerButton {
+                pos: start,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: Modifiers::NONE,
+            },
+        ]);
+        let movement = egui::vec2(50.0, 0.0);
+        let (_, first) = frame(vec![
+            Event::PointerMoved(start + movement),
+            Event::MouseMoved(movement),
+        ]);
+        let (_, second) = frame(vec![Event::MouseMoved(movement)]);
+        assert!((first / original - second / first).abs() < 0.00001);
+
+        let (_, smaller) = frame(vec![Event::MouseMoved(-3.0 * movement)]);
+        assert!(smaller < 8.0);
+        let (_, restored) = frame(vec![Event::MouseMoved(movement)]);
+        assert!((restored - original).abs() < 0.00001);
     }
 }
 

@@ -132,10 +132,11 @@ impl NoteStyle {
     }
 
     pub(super) fn is_valid(self) -> bool {
-        [self.font_size, self.min_width, self.min_height]
-            .into_iter()
-            .zip([8.0, self.min_side(), self.min_side()])
-            .all(|(value, minimum)| value.is_finite() && value >= minimum)
+        self.font_size.is_finite()
+            && self.font_size > 0.0
+            && [self.min_width, self.min_height]
+                .into_iter()
+                .all(|side| side.is_finite() && side >= self.min_side())
     }
 }
 
