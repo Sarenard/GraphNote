@@ -9,7 +9,7 @@ use egui::{Event, PointerButton, Pos2, RawInput, pos2};
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
 use wayland_backend::client::{Backend, ObjectId, WaylandError};
 use wayland_client::{
-    Connection, Dispatch, Proxy, QueueHandle,
+    Connection, Dispatch, Proxy, QueueHandle, WEnum,
     globals::{GlobalListContents, registry_queue_init},
     protocol::{wl_registry, wl_seat, wl_surface},
 };
@@ -25,7 +25,13 @@ use wayland_protocols::wp::{
 use wp_cursor_shape_device_v1::WpCursorShapeDeviceV1 as Cursor;
 use wp_cursor_shape_manager_v1::WpCursorShapeManagerV1 as CursorManager;
 use zwp_tablet_manager_v2::ZwpTabletManagerV2 as TabletManager;
-use zwp_tablet_tool_v2::ZwpTabletToolV2 as Tool;
+use zwp_tablet_tool_v2::{ButtonState, ZwpTabletToolV2 as Tool};
+
+// Evdev codes carried by zwp_tablet_tool_v2.button.
+const BTN_RIGHT: u32 = 0x111;
+const BTN_STYLUS3: u32 = 0x149;
+const BTN_STYLUS: u32 = 0x14b;
+const BTN_STYLUS2: u32 = 0x14c;
 
 pub(super) struct WaylandTablet {
     events: Receiver<Vec<PenEvent>>,
@@ -147,9 +153,13 @@ impl WaylandTablet {
                 let to_points = |pos: Pos2| (pos.to_vec2() / zoom_factor).to_pos2();
                 match event {
                     PenEvent::Move(pos) => Event::PointerMoved(to_points(pos)),
-                    PenEvent::Tip { pos, pressed } => Event::PointerButton {
+                    PenEvent::Button {
+                        pos,
+                        button,
+                        pressed,
+                    } => Event::PointerButton {
                         pos: to_points(pos),
-                        button: PointerButton::Primary,
+                        button,
                         pressed,
                         modifiers,
                     },
@@ -171,7 +181,11 @@ impl Drop for WaylandTablet {
 #[derive(Debug, PartialEq)]
 enum PenEvent {
     Move(Pos2),
-    Tip { pos: Pos2, pressed: bool },
+    Button {
+        pos: Pos2,
+        button: PointerButton,
+        pressed: bool,
+    },
     Leave,
 }
 
@@ -180,33 +194,74 @@ struct PenFrame {
     pos: Option<Pos2>,
     motion: Option<Pos2>,
     contact: Option<bool>,
-    pressed: bool,
+    tip_pressed: bool,
+    side_buttons: [bool; 4],
+    secondary_pressed: bool,
     leave: bool,
 }
 
 impl PenFrame {
     fn finish(&mut self, events: &mut Vec<PenEvent>) {
+        self.emit_motion(events);
+        self.emit_secondary_button(events);
+        if let Some(pressed) = self.contact.take()
+            && let Some(pos) = self.pos
+            && self.tip_pressed != pressed
+        {
+            self.tip_pressed = pressed;
+            events.push(PenEvent::Button {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+            });
+        }
+    }
+
+    fn side_button(&mut self, button: u32, state: WEnum<ButtonState>, events: &mut Vec<PenEvent>) {
+        let index = match button {
+            BTN_STYLUS => 0,
+            BTN_STYLUS2 => 1,
+            BTN_STYLUS3 => 2,
+            BTN_RIGHT => 3,
+            _ => return,
+        };
+        self.side_buttons[index] = match state {
+            WEnum::Value(ButtonState::Pressed) => true,
+            WEnum::Value(ButtonState::Released) => false,
+            _ => return,
+        };
+        // KWin can send a side-button event without a terminating frame.
+        self.emit_motion(events);
+        self.emit_secondary_button(events);
+    }
+
+    fn emit_motion(&mut self, events: &mut Vec<PenEvent>) {
         if let Some(pos) = self.motion.take() {
             self.pos = Some(pos);
             events.push(PenEvent::Move(pos));
         }
-        if let Some(pressed) = self.contact.take()
-            && let Some(pos) = self.pos
-            && self.pressed != pressed
+    }
+
+    fn emit_secondary_button(&mut self, events: &mut Vec<PenEvent>) {
+        let pressed = self.side_buttons.contains(&true);
+        if let Some(pos) = self.pos
+            && self.secondary_pressed != pressed
         {
-            self.pressed = pressed;
-            events.push(PenEvent::Tip { pos, pressed });
+            self.secondary_pressed = pressed;
+            events.push(PenEvent::Button {
+                pos,
+                button: PointerButton::Secondary,
+                pressed,
+            });
         }
     }
 
     fn release(&mut self, events: &mut Vec<PenEvent>) {
-        if let Some(pos) = self.pos {
-            if self.pressed {
-                events.push(PenEvent::Tip {
-                    pos,
-                    pressed: false,
-                });
-            }
+        if self.pos.is_some() {
+            self.motion = None;
+            self.contact = Some(false);
+            self.side_buttons.fill(false);
+            self.finish(events);
             events.push(PenEvent::Leave);
         }
         *self = Self::default();
@@ -260,6 +315,11 @@ impl Dispatch<Tool, ()> for TabletEvents {
             Motion { x, y } => frame.motion = Some(pos2(x as f32, y as f32)),
             Down { .. } => frame.contact = Some(true),
             Up => frame.contact = Some(false),
+            Button {
+                button,
+                state: button_state,
+                ..
+            } => frame.side_button(button, button_state, &mut state.events),
             ProximityOut => frame.leave = true,
             Frame { .. } => {
                 frame.finish(&mut state.events);
@@ -375,6 +435,11 @@ wayland_client::delegate_noop!(TabletEvents: ignore zwp_tablet_pad_strip_v2::Zwp
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        app::{NotesGraph, theme::Palette, tool::Tool},
+        board::coordinates::WorldPoint,
+        document::{Document, storage::Storage},
+    };
 
     #[test]
     fn pen_contact_uses_the_position_from_its_wayland_frame() {
@@ -394,13 +459,15 @@ mod tests {
             events,
             [
                 PenEvent::Move(start),
-                PenEvent::Tip {
+                PenEvent::Button {
                     pos: start,
+                    button: PointerButton::Primary,
                     pressed: true
                 },
                 PenEvent::Move(end),
-                PenEvent::Tip {
+                PenEvent::Button {
                     pos: end,
+                    button: PointerButton::Primary,
                     pressed: false
                 },
             ]
@@ -408,11 +475,13 @@ mod tests {
     }
 
     #[test]
-    fn losing_the_pen_releases_the_tip_once_and_clears_the_position() {
+    fn losing_the_pen_releases_all_pointer_buttons_once() {
         let pos = pos2(22.0, 44.0);
         let mut frame = PenFrame {
             pos: Some(pos),
-            pressed: true,
+            tip_pressed: true,
+            secondary_pressed: true,
+            side_buttons: [true, false, false, false],
             ..Default::default()
         };
         let mut events = Vec::new();
@@ -421,12 +490,107 @@ mod tests {
         assert_eq!(
             events,
             [
-                PenEvent::Tip {
+                PenEvent::Button {
                     pos,
+                    button: PointerButton::Secondary,
+                    pressed: false
+                },
+                PenEvent::Button {
+                    pos,
+                    button: PointerButton::Primary,
                     pressed: false
                 },
                 PenEvent::Leave
             ]
         );
+    }
+
+    #[test]
+    fn side_buttons_share_the_right_click_even_without_a_wayland_frame() {
+        let pos = pos2(20.0, 40.0);
+        let mut frame = PenFrame {
+            motion: Some(pos),
+            ..Default::default()
+        };
+        let mut events = Vec::new();
+        let pressed = WEnum::Value(ButtonState::Pressed);
+        let released = WEnum::Value(ButtonState::Released);
+        frame.side_button(BTN_STYLUS, pressed, &mut events);
+        frame.side_button(BTN_STYLUS2, pressed, &mut events);
+        frame.side_button(BTN_STYLUS, released, &mut events);
+        frame.side_button(BTN_STYLUS2, released, &mut events);
+        assert_eq!(
+            events,
+            [
+                PenEvent::Move(pos),
+                PenEvent::Button {
+                    pos,
+                    button: PointerButton::Secondary,
+                    pressed: true
+                },
+                PenEvent::Button {
+                    pos,
+                    button: PointerButton::Secondary,
+                    pressed: false
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn dragging_with_a_side_button_pans_the_canvas_in_pen_mode() {
+        let directory = tempfile::tempdir().unwrap();
+        let document = Document::default();
+        let storage =
+            Storage::save_as(directory.path().join("Test.notesgraph"), &document, false).unwrap();
+        let ctx = egui::Context::default();
+        let mut app = NotesGraph::new(&ctx, storage, document);
+        app.tool = Tool::Pen;
+        let (send, events) = mpsc::channel();
+        let (stop, _) = mpsc::channel();
+        let tablet = WaylandTablet {
+            events,
+            stop,
+            worker: None,
+        };
+        let screen = egui::Rect::from_min_max(Pos2::ZERO, pos2(500.0, 500.0));
+        let world_origin = WorldPoint::from_units(0.0, 0.0);
+        let mut render = |events| {
+            send.send(events).unwrap();
+            let mut input = RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            };
+            tablet.append_events(ctx.zoom_factor(), &mut input);
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    app.show_canvas(ui, Palette::new(false), false);
+                });
+            });
+            let board = app.document.active();
+            (
+                board.camera.to_screen(&world_origin, app.viewport),
+                board.items().len(),
+            )
+        };
+
+        let (origin, _) = render(Vec::new());
+        let start = screen.center();
+        let delta = egui::vec2(65.0, 30.0);
+        let mut pen = PenFrame {
+            motion: Some(start),
+            ..Default::default()
+        };
+        let mut events = Vec::new();
+        pen.side_button(BTN_STYLUS, WEnum::Value(ButtonState::Pressed), &mut events);
+        assert_eq!(render(std::mem::take(&mut events)), (origin, 0));
+        pen.motion = Some(start + delta);
+        pen.finish(&mut events);
+        assert_eq!(render(std::mem::take(&mut events)), (origin + delta, 0));
+        pen.side_button(BTN_STYLUS, WEnum::Value(ButtonState::Released), &mut events);
+        render(std::mem::take(&mut events));
+        pen.motion = Some(start);
+        pen.finish(&mut events);
+        assert_eq!(render(events), (origin + delta, 0));
     }
 }

@@ -35,7 +35,7 @@ Sous Linux, NotesGraph enregistre son lanceur et son icône dans le répertoire 
 | Annuler ou rétablir une modification | **Ctrl+Z** ou **Ctrl+Y**, disponibles aussi dans **Édition** |
 | Transformer une zone en note éditable | **OCR**, puis encadrer le texte à reconnaître et valider la transcription |
 
-Sous Linux avec Wayland, la pointe du stylet sert à cliquer et à glisser. Choisissez **Stylo** pour dessiner et réglez l’épaisseur dans la barre d’outils.
+Sous Linux avec Wayland, la pointe du stylet sert à cliquer et à glisser. Les boutons latéraux font un clic droit. Maintenez l’un d’eux et déplacez le stylet pour déplacer la vue. Choisissez **Stylo** pour dessiner et réglez l’épaisseur dans la barre d’outils.
 
 L’historique s’applique aux modifications du contenu et aux repères du fichier ouvert, y compris dans ses sous-tableaux. Un trait ou un déplacement groupé compte pour une action. Ouvrir un autre fichier ou relancer NotesGraph repart avec un historique vide.
 
