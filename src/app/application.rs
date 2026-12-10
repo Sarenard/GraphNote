@@ -18,6 +18,7 @@ use super::{
     file_loading::OpeningFile,
     file_picker::FilePicker,
     frame_stats::FrameStats,
+    history_graph::HistoryGraph,
     history_panel::HistoryPanel,
     image_editor::ImageEditor,
     inline_note::InlineNote,
@@ -67,6 +68,7 @@ pub struct NotesGraph {
     pub(super) history: Vec<CanvasTarget>,
     pub(super) edits: EditHistory,
     pub(super) history_panel: HistoryPanel,
+    pub(super) history_graph: Option<HistoryGraph>,
     pub(super) navigation: Option<Navigation>,
     pub(super) waypoints_visible: bool,
     pub(super) waypoint_editor: Option<WaypointEditor>,
@@ -121,6 +123,7 @@ impl NotesGraph {
             history: Vec::new(),
             edits,
             history_panel: HistoryPanel::default(),
+            history_graph: None,
             navigation: None,
             waypoints_visible: true,
             waypoint_editor: None,
@@ -176,6 +179,7 @@ impl eframe::App for NotesGraph {
         egui::CentralPanel::default()
             .frame(Frame::NONE)
             .show(ctx, |ui| self.show_canvas(ui, palette, menu_was_open));
+        self.show_history_graph(ctx, palette);
         self.show_editor(ctx, palette);
         self.pen_presets.show_editor(ctx);
         self.show_image_editor(ctx);
@@ -241,6 +245,7 @@ impl NotesGraph {
 
     pub(super) fn modal_open(&self) -> bool {
         self.editor.is_some()
+            || self.history_graph.is_some()
             || self.pen_presets.is_editing()
             || self.image_editor.is_some()
             || self.link_editor.is_some()

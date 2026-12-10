@@ -21,6 +21,7 @@ pub struct EditHistory {
     revisions: Vec<Revision>,
     current: RevisionId,
     canvas_names: HashMap<CanvasId, String>,
+    revision_names: HashMap<RevisionId, String>,
 }
 
 struct Revision {
@@ -252,6 +253,7 @@ impl EditHistory {
             }],
             current: INITIAL_REVISION,
             canvas_names: HashMap::new(),
+            revision_names: HashMap::new(),
         }
     }
 
@@ -271,6 +273,19 @@ impl EditHistory {
         let revision = &self.revisions[revision];
         let name = self.canvas_names.get(&revision.canvas).map(String::as_str);
         (revision.title, name)
+    }
+
+    pub(crate) fn custom_name(&self, revision: RevisionId) -> Option<&str> {
+        self.revision_names.get(&revision).map(String::as_str)
+    }
+
+    pub(crate) fn rename(&mut self, revision: RevisionId, name: &str) {
+        let name = name.trim();
+        if name.is_empty() || name == self.revisions[revision].title {
+            self.revision_names.remove(&revision);
+        } else {
+            self.revision_names.insert(revision, name.to_owned());
+        }
     }
 
     pub fn can_undo(&self) -> bool {

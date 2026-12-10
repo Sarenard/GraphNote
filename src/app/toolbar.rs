@@ -13,6 +13,7 @@ use super::{
     editing::EditAction,
     eraser::EraserMode,
     files::FileAction,
+    history_graph::HistoryGraph,
     theme::{ACCENT, Palette, chrome},
 };
 
@@ -148,9 +149,16 @@ impl NotesGraph {
                             }
                         });
                         ui.menu_button("Édition", |ui| {
+                            if ui
+                                .add_enabled(available, Button::new("Arbre de l’historique…"))
+                                .clicked()
+                            {
+                                self.history_graph = Some(HistoryGraph::new(&self.edits));
+                                ui.close();
+                            }
                             if ui.add_enabled(
                                 available,
-                                Button::new("Historique…").selected(self.history_panel.open),
+                                Button::new("Liste de l’historique").selected(self.history_panel.open),
                             ).clicked() {
                                 self.history_panel.open = !self.history_panel.open;
                                 ui.close();

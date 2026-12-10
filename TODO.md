@@ -4,6 +4,8 @@ OPTIMISE OPTIMISE OPTIMISE. Laisse ce truc dans les TODO, mais ne le run qu'une 
 
 # Fait
 
+Afficher les branches de l’historique dans un arbre graphique disposé automatiquement et permettre de renommer ses révisions.
+
 Ajouter un historique d’annulation et de rétablissement en arbre, parcourable depuis le menu Édition.
 
 Réutiliser le maillage de la grille à vue fixe, filtrer plus vite les objets entièrement visibles et charger les tableaux sans construire d’arbre JSON intermédiaire.

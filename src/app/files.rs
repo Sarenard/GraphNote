@@ -191,6 +191,7 @@ impl NotesGraph {
         self.storage = storage;
         self.edits = EditHistory::new(self.document.active_id());
         self.history_panel.reset();
+        self.history_graph = None;
         self.refresh_canvas(ctx);
     }
 

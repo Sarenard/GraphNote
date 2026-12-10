@@ -138,11 +138,12 @@ impl HistoryRow {
     fn show(self, ui: &mut Ui, edits: &EditHistory, height: f32, palette: Palette) -> bool {
         ui.push_id(self.revision, |ui| {
             ui.horizontal(|ui| {
-                let (title, canvas) = edits.describe(self.revision);
+                let (action, canvas) = edits.describe(self.revision);
+                let name = edits.custom_name(self.revision).unwrap_or(action);
                 let label = if self.revision == INITIAL_REVISION {
-                    title.to_owned()
+                    name.to_owned()
                 } else {
-                    format!("{} · {title}", self.revision)
+                    format!("{} · {name}", self.revision)
                 };
                 let indent = (self.indent as f32 * 15.0).min(ui.available_width() * 0.30);
                 if self.fork {
