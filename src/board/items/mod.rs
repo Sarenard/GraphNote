@@ -2,6 +2,7 @@ mod brush;
 mod cutout;
 mod drawing;
 mod fill;
+mod fragment;
 mod geometry;
 mod image;
 mod image_previews;

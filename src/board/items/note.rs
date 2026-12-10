@@ -245,6 +245,20 @@ impl TextNote {
         self.bounds_from_size(self.card_size(size))
     }
 
+    pub(super) fn erasure_bounds(&self) -> WorldBounds {
+        if self.has_layout() {
+            return self.visibility_bounds();
+        }
+        let ink = self.ink(Color32::WHITE).0;
+        let formula = (self.kind == NoteKind::Latex)
+            .then(|| LatexNote::render(&self.source, ink).ok())
+            .flatten();
+        let preview = self.layout(ink, formula.as_ref());
+        let content = self.content_size(preview.size);
+        let size = self.card_size(content);
+        self.visual_bounds(size, &self.content_origin(content, size), &preview.art)
+    }
+
     pub fn has_layout(&self) -> bool {
         self.preview.is_some()
     }

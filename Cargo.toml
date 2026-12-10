@@ -12,6 +12,7 @@ eframe = { version = "0.33.3", default-features = false, features = ["default_fo
 egui = { version = "0.33.3", default-features = false, features = ["serde"] }
 fs2 = "0.4.3"
 flate2 = "1.1"
+i_overlay = { version = "9.3", default-features = false }
 image = { version = "0.25", default-features = false, features = ["png"] }
 latex-rust = "1.0.2"
 num-bigint = "0.4"

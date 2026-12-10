@@ -103,6 +103,14 @@ impl Item {
         }
     }
 
+    pub(crate) fn erase_parts(&self, cuts: Vec<ErasePath>, painter: &Painter) -> Vec<Self> {
+        let group = self.group_id();
+        let Self::Erased(erased) = self.ungrouped().clone().add_cutouts(cuts) else {
+            unreachable!("objet masqué");
+        };
+        erased.split(painter, group)
+    }
+
     pub(crate) fn batch_drawing(&self) -> Option<&Drawing> {
         match self.ungrouped() {
             Self::Drawing(drawing) => Some(drawing),
@@ -218,7 +226,7 @@ impl Item {
                 item.paint_with_cutouts(painter, camera, viewport, palette, cutouts)
             }
             Self::Erased(item) => item.paint(painter, camera, viewport, palette, cutouts),
-            item => paint_cutouts(painter, None, cutouts, || {
+            item => paint_cutouts(painter, None, cutouts, None, || {
                 item.paint(painter, camera, viewport, palette)
             }),
         }
@@ -251,7 +259,9 @@ impl Item {
             Self::Image(image) => Some(image.world_bounds()),
             Self::Grouped { item, .. } => item.visibility_bounds(),
             Self::Transformed(item) => item.visibility_bounds(),
-            Self::Erased(item) => item.item.visibility_bounds(),
+            Self::Erased(item) => item
+                .fragment_bounds()
+                .or_else(|| item.item.visibility_bounds()),
         }
     }
 
@@ -265,7 +275,13 @@ impl Item {
         match self {
             Self::Grouped { item, .. } => item.selection_bounds(geometry, camera, viewport),
             Self::Transformed(item) => item.selection_bounds(geometry, camera, viewport),
-            Self::Erased(item) => item.item.selection_bounds(geometry, camera, viewport),
+            Self::Erased(item) => item.fragment_bounds().map_or_else(
+                || item.item.selection_bounds(geometry, camera, viewport),
+                |world| {
+                    let project = camera.projector(viewport);
+                    Rect::from_min_max(project.project(&world.min), project.project(&world.max))
+                },
+            ),
             Self::Drawing(drawing) => drawing.selection_bounds(camera, viewport).union(bounds),
             _ if bounds.is_negative() || matches!(self, Self::Image(_) | Self::Fill(_)) => {
                 self.visibility_bounds().map_or(Rect::NOTHING, |world| {
@@ -291,6 +307,9 @@ impl Item {
     }
 
     pub(crate) fn note_frame(&self, camera: &Camera, viewport: Rect) -> Option<NoteFrame> {
+        if matches!(self.ungrouped(), Self::Erased(item) if item.fragment_bounds().is_some()) {
+            return None;
+        }
         let Self::Note(note) = self.content() else {
             return None;
         };

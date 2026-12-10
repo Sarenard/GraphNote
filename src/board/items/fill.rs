@@ -99,6 +99,17 @@ impl FilledRegion {
         }
     }
 
+    pub(super) fn world_rings(&self) -> impl Iterator<Item = Vec<WorldPoint>> + '_ {
+        self.rings.iter().map(|ring| {
+            ring.iter()
+                .map(|point| {
+                    self.position
+                        .offset(&self.scale.world_delta(point.to_vec2()))
+                })
+                .collect()
+        })
+    }
+
     pub(super) fn world_points(&self) -> impl Iterator<Item = WorldPoint> + '_ {
         self.rings.iter().flatten().map(|point| {
             self.position

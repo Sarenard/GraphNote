@@ -21,13 +21,14 @@ use crate::{
 use super::{
     Item, ItemGeometry, brush,
     drawing::{screen_runs, simplify_screen_run},
+    fragment::{self, Fragment},
     transform::Linear,
 };
 
 #[derive(Clone, Deserialize, Serialize)]
 pub(crate) struct ErasePath {
-    points: Arc<[WorldPoint]>,
-    radius: Coordinate,
+    pub(super) points: Arc<[WorldPoint]>,
+    pub(super) radius: Coordinate,
     #[serde(skip)]
     bounds: OnceLock<Option<WorldBounds>>,
 }
@@ -62,6 +63,54 @@ impl ErasePath {
         }
     }
 
+    pub(super) fn local_bounds(&self) -> Option<&WorldBounds> {
+        self.bounds
+            .get_or_init(|| {
+                let mut bounds = WorldBounds::from_points(self.points.iter())?;
+                bounds.expand(&self.radius);
+                Some(bounds)
+            })
+            .as_ref()
+    }
+
+    pub(super) fn covers(&self, bounds: &WorldBounds, anchor: &WorldPoint) -> bool {
+        let local = WorldBounds {
+            min: bounds.min.difference(anchor),
+            max: bounds.max.difference(anchor),
+        };
+        if !self
+            .local_bounds()
+            .is_some_and(|bounds| bounds.contains(&local))
+        {
+            return false;
+        }
+        let corners = local.corners();
+        let square = |point: &WorldPoint| &(&point.x * &point.x) + &(&point.y * &point.y);
+        let radius_sq = &self.radius * &self.radius;
+        let covers_segment = |start: &WorldPoint, end: &WorldPoint| {
+            let axis = end.difference(start);
+            let length_sq = square(&axis);
+            corners.iter().all(|corner| {
+                let offset = corner.difference(start);
+                let along = &(&axis.x * &offset.x) + &(&axis.y * &offset.y);
+                if along <= Coordinate::ZERO {
+                    square(&offset) <= radius_sq
+                } else if along >= length_sq {
+                    square(&corner.difference(end)) <= radius_sq
+                } else {
+                    let cross = &(&axis.x * &offset.y) - &(&axis.y * &offset.x);
+                    &cross * &cross <= &radius_sq * &length_sq
+                }
+            })
+        };
+        match self.points.as_ref() {
+            [point] => covers_segment(point, point),
+            points => points
+                .windows(2)
+                .any(|pair| covers_segment(&pair[0], &pair[1])),
+        }
+    }
+
     fn project(
         &self,
         camera: &Camera,
@@ -74,13 +123,8 @@ impl ErasePath {
         if radius * pixels_per_point < 0.25 {
             return false;
         }
-        let bounds = self.bounds.get_or_init(|| {
-            let mut bounds = WorldBounds::from_points(self.points.iter())?;
-            bounds.expand(&self.radius);
-            Some(bounds)
-        });
-        if bounds
-            .as_ref()
+        if self
+            .local_bounds()
             .is_none_or(|bounds| !bounds.intersects(visible))
         {
             return false;
@@ -139,6 +183,8 @@ impl ErasePath {
 pub struct ErasedItem {
     pub(super) item: Box<Item>,
     cuts: Arc<Vec<ErasePath>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    fragment: Option<Fragment>,
     #[serde(skip)]
     projection: Option<CutoutProjection>,
 }
@@ -151,7 +197,7 @@ impl Clone for ErasedItem {
 
 impl PartialEq for ErasedItem {
     fn eq(&self, other: &Self) -> bool {
-        self.item == other.item && self.cuts == other.cuts
+        self.item == other.item && self.cuts == other.cuts && self.fragment == other.fragment
     }
 }
 
@@ -160,6 +206,7 @@ struct CutoutProjection {
     outlines: Arc<[CutOutline]>,
     mask: Option<Shape>,
     covers_view: bool,
+    fragment: Option<(Arc<[Vec<Pos2>]>, Shape)>,
 }
 
 #[derive(PartialEq)]
@@ -170,7 +217,7 @@ struct CutoutView {
 }
 
 impl CutoutProjection {
-    fn new(view: CutoutView, cuts: &[ErasePath]) -> Self {
+    fn new(view: CutoutView, cuts: &[ErasePath], fragment: Option<&Fragment>) -> Self {
         let mut outlines = Vec::new();
         let visible = WorldBounds {
             min: view.camera.to_world(view.viewport.min, view.viewport),
@@ -186,7 +233,13 @@ impl CutoutProjection {
             )
         });
         let mask = (!covers_view).then(|| mask_mesh(&outlines)).flatten();
+        let fragment = fragment.filter(|_| !covers_view).map(|fragment| {
+            let rings = fragment.project(&view.camera, view.viewport);
+            let mask = Fragment::mask(&rings);
+            (rings.into(), mask)
+        });
         Self {
+            fragment,
             view,
             outlines: outlines.into(),
             mask,
@@ -200,8 +253,30 @@ impl ErasedItem {
         Self {
             item: Box::new(item),
             cuts: Arc::new(cuts),
+            fragment: None,
             projection: None,
         }
+    }
+
+    pub(super) fn split(self, painter: &Painter, group: Option<u64>) -> Vec<Item> {
+        match fragment::remaining(&self.item, self.fragment.as_ref(), &self.cuts, painter) {
+            Some(parts) if parts.is_empty() || parts.len() > 1 || self.fragment.is_some() => {
+                let group = if parts.len() == 1 { group } else { None };
+                parts
+                    .into_iter()
+                    .map(|fragment| {
+                        let mut part = Self::new((*self.item).clone(), Vec::new());
+                        part.fragment = Some(fragment);
+                        Item::Erased(part).with_group(group)
+                    })
+                    .collect()
+            }
+            _ => vec![Item::Erased(self).with_group(group)],
+        }
+    }
+
+    pub(super) fn fragment_bounds(&self) -> Option<WorldBounds> {
+        self.fragment.as_ref()?.world_bounds(self.item.anchor())
     }
 
     pub(super) fn add(&mut self, cuts: Vec<ErasePath>) {
@@ -213,6 +288,7 @@ impl ErasedItem {
         Self {
             item: Box::new(item),
             cuts: Arc::clone(&self.cuts),
+            fragment: self.fragment.clone(),
             projection: None,
         }
     }
@@ -232,12 +308,19 @@ impl ErasedItem {
                 .map(|cut| cut.transformed(&linear, &scale))
                 .collect(),
         );
+        self.fragment = original
+            .fragment
+            .as_ref()
+            .map(|fragment| fragment.transformed(&linear));
         self.projection = None;
     }
 
     pub(super) fn is_valid(&self) -> bool {
         !matches!(&*self.item, Item::Grouped { .. } | Item::Erased(_))
-            && !self.cuts.is_empty()
+            && self
+                .fragment
+                .as_ref()
+                .map_or_else(|| !self.cuts.is_empty(), Fragment::is_valid)
             && self
                 .cuts
                 .iter()
@@ -268,15 +351,30 @@ impl ErasedItem {
             .as_ref()
             .is_none_or(|projection| projection.view != view)
         {
-            self.projection = Some(CutoutProjection::new(view, &self.cuts));
+            self.projection = Some(CutoutProjection::new(
+                view,
+                &self.cuts,
+                self.fragment.as_ref(),
+            ));
         }
         let projection = self.projection.as_ref().expect("masque projeté");
         if projection.covers_view {
             return ItemGeometry::card(Rect::NOTHING);
         }
-        let mut geometry = paint_cutouts(painter, projection.mask.as_ref(), additional, || {
-            self.item.paint(painter, camera, viewport, palette)
-        });
+        let fragment = projection.fragment.as_ref();
+        if fragment.is_some_and(|(rings, _)| rings.is_empty()) {
+            return ItemGeometry::card(Rect::NOTHING);
+        }
+        let mut geometry = paint_cutouts(
+            painter,
+            projection.mask.as_ref(),
+            additional,
+            fragment.map(|(_, mask)| mask),
+            || self.item.paint(painter, camera, viewport, palette),
+        );
+        if let Some((rings, _)) = fragment {
+            geometry = ItemGeometry::fragment(Arc::clone(rings), geometry.is_region());
+        }
         if !projection.outlines.is_empty() {
             geometry.cutouts = Some(Arc::clone(&projection.outlines));
         }
@@ -511,9 +609,10 @@ pub(super) fn paint_cutouts(
     painter: &Painter,
     saved: Option<&Shape>,
     additional: Option<&CutPreview>,
+    fragment: Option<&Shape>,
     paint: impl FnOnce() -> ItemGeometry,
 ) -> ItemGeometry {
-    if saved.is_none() && additional.is_none_or(CutPreview::is_empty) {
+    if fragment.is_none() && saved.is_none() && additional.is_none_or(CutPreview::is_empty) {
         return paint();
     }
     let command = |callback: fn(&glow::Context)| {
@@ -532,23 +631,45 @@ pub(super) fn paint_cutouts(
         gl.stencil_func(glow::NEVER, 1, 0xff);
         gl.stencil_op(glow::REPLACE, glow::KEEP, glow::KEEP);
     });
+    if let Some(mask) = fragment {
+        command(|gl| unsafe {
+            gl.stencil_mask(1);
+            gl.stencil_op(glow::INVERT, glow::KEEP, glow::KEEP);
+        });
+        painter.add(mask.clone());
+    }
+    let cut = |gl: &glow::Context| unsafe {
+        gl.stencil_func(glow::NEVER, 0, 0xff);
+        gl.stencil_op(glow::ZERO, glow::KEEP, glow::KEEP);
+    };
+    if fragment.is_some() && (saved.is_some() || additional.is_some_and(|cut| !cut.is_empty())) {
+        command(cut);
+    }
     painter.extend(
         saved
             .into_iter()
             .chain(additional.into_iter().flat_map(CutPreview::shapes))
             .cloned(),
     );
-    command(|gl| unsafe {
-        gl.stencil_mask(0);
-        gl.stencil_func(glow::EQUAL, 0, 0xff);
-        gl.stencil_op(glow::KEEP, glow::KEEP, glow::KEEP);
-    });
+    if fragment.is_some() {
+        command(|gl| test_stencil(gl, 1));
+    } else {
+        command(|gl| test_stencil(gl, 0));
+    }
     let geometry = paint();
     command(|gl| unsafe {
         gl.disable(glow::STENCIL_TEST);
         gl.stencil_mask(0xff);
     });
     geometry
+}
+
+fn test_stencil(gl: &glow::Context, value: i32) {
+    unsafe {
+        gl.stencil_mask(0);
+        gl.stencil_func(glow::EQUAL, value, 0xff);
+        gl.stencil_op(glow::KEEP, glow::KEEP, glow::KEEP);
+    }
 }
 
 #[cfg(test)]

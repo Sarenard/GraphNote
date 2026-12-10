@@ -195,7 +195,7 @@ fn clip_linear(path: &Path, projection: TileProjection, extent: Vec2) -> Option<
     result.finish()
 }
 
-fn linear_crossing(from: &[f64; 2], to: &[f64; 2], axis: usize, edge: &f64) -> [f64; 2] {
+pub(super) fn linear_crossing(from: &[f64; 2], to: &[f64; 2], axis: usize, edge: &f64) -> [f64; 2] {
     let other = 1 - axis;
     let ratio = (*edge - from[axis]) / (to[axis] - from[axis]);
     let mut crossing = *from;
@@ -282,7 +282,7 @@ fn append_points(result: &mut PathBuilder, mut points: impl Iterator<Item = [f32
     }
 }
 
-fn rational_crossing(
+pub(super) fn rational_crossing(
     from: &[BigRational; 2],
     to: &[BigRational; 2],
     axis: usize,
@@ -296,7 +296,7 @@ fn rational_crossing(
     crossing
 }
 
-fn clip_half_plane<T: PartialOrd + Clone>(
+pub(super) fn clip_half_plane<T: PartialOrd + Clone>(
     vertices: Vec<[T; 2]>,
     axis: usize,
     edge: T,

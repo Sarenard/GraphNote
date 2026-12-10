@@ -155,7 +155,7 @@ impl Drawing {
         self.width = Some(width);
     }
 
-    fn world_width(&self) -> &Coordinate {
+    pub(super) fn world_width(&self) -> &Coordinate {
         static DEFAULT_WIDTH: OnceLock<Coordinate> = OnceLock::new();
         self.width
             .as_ref()
@@ -395,7 +395,11 @@ impl Drawing {
         })
     }
 
-    fn with_paths<R>(&self, camera: &Camera, draw: impl FnOnce(&[&[WorldPoint]]) -> R) -> R {
+    pub(super) fn with_paths<R>(
+        &self,
+        camera: &Camera,
+        draw: impl FnOnce(&[&[WorldPoint]]) -> R,
+    ) -> R {
         let shaft;
         let head;
         let paths: &[&[WorldPoint]] = match self.path.as_ref() {

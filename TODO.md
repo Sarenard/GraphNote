@@ -1,10 +1,10 @@
 # A faire
 
-Fais en sorte que si jamais j'utilise la gomme dans un objet et que je fais un trou (genre rends le truc non connexe), ça le transforme en 2 objets distincts (notemment au niveau de la sélection). Et que si j'efface complètement un truc ça disparaisse effectivement, aussi.
-
 OPTIMISE OPTIMISE OPTIMISE. Laisse ce truc dans les TODO, mais ne le run qu'une fois par prompt au max, en optimisant tout ce que tu peux. (fais le EN DERNIER si y a plus rien dans le #a faire). Structures de données smart etc Hésite pas à te demander ce que ferait un expert en informatique si il devait optimiser ce qu'il se passe (structures de donénes utiles, optimisations pratiques...), demande moi au besoin, puis fait le.
 
 # Fait
+
+Fais en sorte que si jamais j'utilise la gomme dans un objet et que je fais un trou (genre rends le truc non connexe), ça le transforme en 2 objets distincts (notemment au niveau de la sélection). Et que si j'efface complètement un truc ça disparaisse effectivement, aussi.
 
 Rendre les scrolleurs divers (par exemple le changement de taille du texte) infinis dans les 2 sens, et proportionnels (un mm mouvement doit changer un % constant de la valeur, pas une valeur constante). Le texte est déjà fait.
 

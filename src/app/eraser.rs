@@ -239,14 +239,15 @@ impl NotesGraph {
                             .into_iter()
                             .map(|range| ErasePath::new(&points[range], item.anchor(), &radius))
                             .collect();
-                        (index, item.clone().add_cutouts(cuts))
+                        (index, item.erase_parts(cuts, painter))
                     })
                     .collect();
-                self.edits.replace_items(&mut self.document, edits)
+                self.edits.replace_with_parts(&mut self.document, edits)
             }
             _ => false,
         };
         if edited {
+            self.selection.clear();
             self.storage.changed();
             self.pen_anchor = None;
         }
@@ -281,7 +282,7 @@ mod tests {
         app.tool = Tool::Eraser;
         app.eraser_mode = EraserMode::Parts;
         let card = Item::Note(TextNote::new(
-            WorldPoint::from_units(-80.0, -25.0),
+            WorldPoint::from_units(-45.0, -25.0),
             "Une note".into(),
             NoteKind::Text,
         ));
@@ -331,8 +332,8 @@ mod tests {
                 },
             );
         };
-        let start = pos2(145.0, 200.0);
-        let end = pos2(348.0, 200.0);
+        let start = pos2(250.0, 155.0);
+        let end = pos2(250.0, 250.0);
         run(&mut app, vec![]);
         run(
             &mut app,
@@ -340,19 +341,21 @@ mod tests {
         );
         run(&mut app, vec![Event::PointerMoved(end)]);
         run(&mut app, vec![button(end, false)]);
-        let cut = serde_json::to_value(app.document.active().items()).unwrap();
-        assert!(cut[0]["Erased"]["item"].get("Note").is_some());
+        let items = app.document.active().items();
+        assert_eq!(items.len(), 5);
         assert!(
-            cut[1]["Grouped"]["item"]["Erased"]["item"]
-                .get("Drawing")
-                .is_some()
+            items[..2]
+                .iter()
+                .all(|item| matches!(item.content(), Item::Note(_)))
         );
-        assert_eq!(cut[2], original[2]);
         assert!(
-            cut[3]["Grouped"]["item"]["Erased"]["item"]
-                .get("Drawing")
-                .is_some()
+            items[2..4]
+                .iter()
+                .all(|item| matches!(item.content(), Item::Drawing(_)))
         );
+        assert!(items[..4].iter().all(|item| item.group_id().is_none()));
+        let cut = serde_json::to_value(items).unwrap();
+        assert_eq!(cut[4], original[2]);
         let saved = serde_json::to_vec(&app.document).unwrap();
         let reopened = Document::read(saved.as_slice()).unwrap();
         assert_eq!(
@@ -370,15 +373,35 @@ mod tests {
             cut
         );
 
+        app.tool = Tool::Select;
+        let left = pos2(180.0, 200.0);
+        let right = pos2(320.0, 200.0);
+        let click = |app: &mut NotesGraph, point| {
+            run(app, vec![Event::PointerMoved(point), button(point, true)]);
+            run(app, vec![button(point, false)]);
+        };
+        click(&mut app, left);
+        let left_index = app.selection.indices().next().unwrap();
+        assert_eq!(app.selection.len(), 1);
+        click(&mut app, right);
+        let right_index = app.selection.indices().next().unwrap();
+        assert_eq!(app.selection.len(), 1);
+        assert_ne!(left_index, right_index);
+
+        let moved_to = right + Vec2::new(0.0, 45.0);
+        run(&mut app, vec![button(right, true)]);
+        run(&mut app, vec![Event::PointerMoved(moved_to)]);
+        run(&mut app, vec![button(moved_to, false)]);
+        let moved = serde_json::to_value(app.document.active().items()).unwrap();
+        assert_eq!(moved[left_index], cut[left_index]);
+        assert_ne!(moved[right_index], cut[right_index]);
+        assert!(app.edits.undo(&mut app.document));
+
+        app.tool = Tool::Eraser;
         app.eraser_mode = EraserMode::Objects;
-        // Object mode still erases an entire group, even after a local cut.
         let second_line = pos2(250.0, 280.0);
-        run(
-            &mut app,
-            vec![Event::PointerMoved(second_line), button(second_line, true)],
-        );
-        run(&mut app, vec![button(second_line, false)]);
-        assert_eq!(app.document.active().items().len(), 1);
+        click(&mut app, second_line);
+        assert_eq!(app.document.active().items().len(), 4);
         assert!(app.edits.undo(&mut app.document));
         assert_eq!(
             serde_json::to_value(app.document.active().items()).unwrap(),

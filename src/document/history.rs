@@ -28,6 +28,7 @@ struct Revision {
 enum Change {
     Items(ListEdit<Item>),
     ReplaceItems(Vec<(usize, Item)>),
+    SpliceItems(Vec<ItemSplice>),
     Move(Vec<(usize, ItemPosition)>),
     ResizeNote(usize, NoteDimensions),
     Waypoint(ListEdit<Waypoint>),
@@ -35,6 +36,12 @@ enum Change {
         link: ListEdit<Item>,
         child: ChildEdit,
     },
+}
+
+struct ItemSplice {
+    index: usize,
+    remove: usize,
+    insert: Vec<Item>,
 }
 
 enum ChildEdit {
@@ -138,6 +145,28 @@ impl Change {
                 document.active_mut().swap_items(&mut entries);
                 Self::ReplaceItems(entries)
             }
+            Self::SpliceItems(splices) => {
+                let board = document.active_mut();
+                let mut existing = std::mem::take(&mut board.items).into_iter();
+                let mut consumed = 0;
+                let mut inverse = Vec::with_capacity(splices.len());
+                board.items.reserve(existing.len());
+                for splice in splices {
+                    board
+                        .items
+                        .extend(existing.by_ref().take(splice.index - consumed));
+                    inverse.push(ItemSplice {
+                        index: board.items.len(),
+                        remove: splice.insert.len(),
+                        insert: existing.by_ref().take(splice.remove).collect(),
+                    });
+                    consumed = splice.index + splice.remove;
+                    board.items.extend(splice.insert);
+                }
+                board.items.extend(existing);
+                board.invalidate_items();
+                Self::SpliceItems(inverse)
+            }
             Self::Move(mut positions) => {
                 document.active_mut().swap_item_positions(&mut positions);
                 Self::Move(positions)
@@ -170,6 +199,11 @@ impl Change {
     fn without_previews(mut self) -> Self {
         if let Self::ReplaceItems(entries) = &mut self {
             for (_, item) in entries {
+                item.clear_preview();
+            }
+        }
+        if let Self::SpliceItems(splices) = &mut self {
+            for item in splices.iter_mut().flat_map(|splice| &mut splice.insert) {
                 item.clear_preview();
             }
         }
@@ -219,6 +253,32 @@ impl EditHistory {
             return false;
         }
         self.apply(document, Change::ReplaceItems(entries));
+        true
+    }
+
+    pub(crate) fn replace_with_parts(
+        &mut self,
+        document: &mut Document,
+        entries: Vec<(usize, Vec<Item>)>,
+    ) -> bool {
+        if entries.iter().all(|(_, parts)| parts.len() == 1) {
+            return self.replace_items(
+                document,
+                entries
+                    .into_iter()
+                    .map(|(index, mut parts)| (index, parts.pop().unwrap()))
+                    .collect(),
+            );
+        }
+        let splices = entries
+            .into_iter()
+            .map(|(index, insert)| ItemSplice {
+                index,
+                remove: 1,
+                insert,
+            })
+            .collect();
+        self.apply(document, Change::SpliceItems(splices));
         true
     }
 

@@ -1,11 +1,11 @@
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
-use egui::{FontId, Painter, Rect, Stroke, StrokeKind, Vec2};
+use egui::{Color32, FontId, Galley, Painter, Rect, Stroke, StrokeKind, Vec2};
 use serde::{Deserialize, Serialize};
 
 use super::{
     camera::{Camera, Zoom, paint_galley},
-    coordinates::WorldPoint,
+    coordinates::{WorldBounds, WorldPoint},
 };
 use crate::{
     app::theme::{ACCENT, Palette},
@@ -48,19 +48,18 @@ impl LinkBlock {
         )
     }
 
-    pub fn paint(
+    fn layout(
         &self,
         painter: &Painter,
-        camera: &Camera,
-        viewport: Rect,
-        palette: Palette,
-    ) -> Rect {
+        ink: Color32,
+        muted: Color32,
+    ) -> (Vec2, Arc<Galley>, Arc<Galley>) {
         let width = 266.0;
         let padding = 14.0;
         let text = painter.layout(
             self.label.clone(),
             FontId::proportional(17.0),
-            palette.ink,
+            ink,
             width - 2.0 * padding - 22.0,
         );
         let detail = self
@@ -73,17 +72,33 @@ impl LinkBlock {
         let detail = painter.layout(
             detail.into_owned(),
             FontId::proportional(12.0),
-            palette.muted,
+            muted,
             width - 2.0 * padding,
         );
         let gap = 4.0;
         let height = text.size().y + gap + detail.size().y + 2.0 * padding;
-        let bounds = camera.card_bounds(
-            &self.position,
-            Vec2::new(width, height),
-            self.scale,
-            viewport,
-        );
+        (Vec2::new(width, height), text, detail)
+    }
+
+    pub(crate) fn erasure_bounds(&self, painter: &Painter) -> WorldBounds {
+        let (size, ..) = self.layout(painter, Color32::WHITE, Color32::WHITE);
+        WorldBounds {
+            min: self.position.clone(),
+            max: self.position.offset(&self.scale.world_delta(size)),
+        }
+    }
+
+    pub fn paint(
+        &self,
+        painter: &Painter,
+        camera: &Camera,
+        viewport: Rect,
+        palette: Palette,
+    ) -> Rect {
+        let (size, text, detail) = self.layout(painter, palette.ink, palette.muted);
+        let padding = 14.0;
+        let gap = 4.0;
+        let bounds = camera.card_bounds(&self.position, size, self.scale, viewport);
         if viewport.intersects(bounds)
             && bounds.size().max_elem() * painter.pixels_per_point() >= 1.0
         {

@@ -13,9 +13,15 @@ pub struct ItemGeometry {
 
 pub(super) enum ShapeHit {
     Card,
-    Path { runs: Vec<Vec<Pos2>>, width: f32 },
+    Path {
+        runs: Vec<Vec<Pos2>>,
+        width: f32,
+    },
     Footprints(Vec<Vec<Pos2>>),
-    Region(Arc<[Vec<Pos2>]>),
+    Region {
+        rings: Arc<[Vec<Pos2>]>,
+        is_fill: bool,
+    },
 }
 
 impl ItemGeometry {
@@ -62,12 +68,12 @@ impl ItemGeometry {
             ]),
             ShapeHit::Path { runs, width } => Self::path(rotate_paths(runs), width),
             ShapeHit::Footprints(polygons) => Self::footprints(rotate_paths(polygons)),
-            ShapeHit::Region(rings) => {
+            ShapeHit::Region { rings, is_fill } => {
                 let rings = rotate_paths(rings.to_vec());
                 let bounds = rings.iter().fold(Rect::NOTHING, |bounds, ring| {
                     bounds.union(Rect::from_points(ring))
                 });
-                Self::region(bounds, rings.into())
+                Self::region_with_fill(bounds, rings.into(), is_fill)
             }
         }
     }
@@ -171,7 +177,7 @@ impl ItemGeometry {
                         .iter()
                         .any(|polygon| inside_polygon(polygon, position))
             }
-            ShapeHit::Region(rings) => {
+            ShapeHit::Region { rings, .. } => {
                 self.bounds.contains(position) && inside_region(rings, position)
             }
         }
@@ -214,7 +220,7 @@ impl ItemGeometry {
                 })
             }
             ShapeHit::Footprints(polygons) => hits_polygon(polygons),
-            ShapeHit::Region(rings) => hits_polygon(rings),
+            ShapeHit::Region { rings, .. } => hits_polygon(rings),
         }
     }
 
@@ -230,15 +236,26 @@ impl ItemGeometry {
     }
 
     pub(super) fn region(bounds: Rect, rings: Arc<[Vec<Pos2>]>) -> Self {
+        Self::region_with_fill(bounds, rings, true)
+    }
+
+    pub(super) fn fragment(rings: Arc<[Vec<Pos2>]>, is_fill: bool) -> Self {
+        let bounds = rings.iter().fold(Rect::NOTHING, |bounds, ring| {
+            bounds.union(Rect::from_points(ring))
+        });
+        Self::region_with_fill(bounds, rings, is_fill)
+    }
+
+    fn region_with_fill(bounds: Rect, rings: Arc<[Vec<Pos2>]>, is_fill: bool) -> Self {
         Self {
             bounds,
-            shape: ShapeHit::Region(rings),
+            shape: ShapeHit::Region { rings, is_fill },
             cutouts: None,
         }
     }
 
     pub fn is_region(&self) -> bool {
-        matches!(self.shape, ShapeHit::Region(_))
+        matches!(self.shape, ShapeHit::Region { is_fill: true, .. })
     }
 
     pub fn paint_bucket_mask(&self, mask: &mut tiny_skia::Pixmap, transform: tiny_skia::Transform) {
@@ -295,7 +312,23 @@ impl ItemGeometry {
         };
         let mut path = tiny_skia::PathBuilder::new();
         match &self.shape {
-            ShapeHit::Region(_) => return,
+            ShapeHit::Region { rings, is_fill } => {
+                if !is_fill {
+                    for ring in rings.iter() {
+                        add_polygon(&mut path, ring);
+                    }
+                    if let Some(path) = path.finish() {
+                        mask.fill_path(
+                            &path,
+                            &paint,
+                            tiny_skia::FillRule::EvenOdd,
+                            transform,
+                            None,
+                        );
+                    }
+                }
+                return;
+            }
             ShapeHit::Card => {
                 if let Some(rect) = tiny_skia::Rect::from_ltrb(
                     self.bounds.left(),

@@ -57,6 +57,10 @@ impl Coordinate {
         self
     }
 
+    pub(super) fn magnitude_exponent(&self) -> i32 {
+        self.exponent + self.significand.bits() as i32 - 1
+    }
+
     pub fn scaled(&self, powers_of_two: i32) -> f64 {
         let bits = self.significand.bits();
         if bits == 0 {
