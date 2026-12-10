@@ -233,11 +233,9 @@ impl HistoryGraph {
                 let (action, canvas) = edits.describe(revision);
                 let name = edits.custom_name(revision).unwrap_or(action);
                 let response = can_pick.then(|| {
-                    let response = ui.interact(
-                        bounds.intersect(viewport),
-                        background.id.with(revision),
-                        Sense::click(),
-                    );
+                    // Egui derives tooltip IDs by appending an index to the background ID.
+                    let node_id = ui.make_persistent_id(("history_graph_revision", revision));
+                    let response = ui.interact(bounds.intersect(viewport), node_id, Sense::click());
                     response.widget_info(|| {
                         WidgetInfo::selected(
                             WidgetType::SelectableLabel,
@@ -544,6 +542,45 @@ mod tests {
         let fit = View::fit(tree.bounds, viewport);
         assert!(viewport.contains(fit.screen(tree.bounds.min, viewport)));
         assert!(viewport.contains(fit.screen(tree.bounds.max, viewport)));
+    }
+
+    #[test]
+    fn hovering_the_graph_background_shows_its_tooltip_alongside_the_root() {
+        let ctx = Context::default();
+        let mut edits = EditHistory::default();
+        let mut graph = HistoryGraph::new(&edits);
+        let mut frame = |time, events| {
+            ctx.run(
+                RawInput {
+                    time: Some(time),
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(850.0, 630.0))),
+                    events,
+                    ..RawInput::default()
+                },
+                |ctx| {
+                    graph.show(ctx, &mut edits, Palette::new(true));
+                },
+            )
+        };
+
+        frame(0.0, Vec::new());
+        let shown = frame(0.1, Vec::new());
+        let root = shown
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                Shape::Text(text) if text.galley.text() == "État à l’ouverture" => {
+                    Some(text.visual_bounding_rect().center())
+                }
+                _ => None,
+            })
+            .expect("nœud de la racine");
+        frame(0.2, vec![Event::PointerMoved(root + vec2(CARD.x, 0.0))]);
+        frame(1.0, Vec::new());
+        let hovered = frame(1.1, Vec::new());
+        assert!(hovered.shapes.iter().any(|clipped| {
+            matches!(&clipped.shape, Shape::Text(text) if text.galley.text().starts_with("Glissez le fond"))
+        }));
     }
 
     #[test]
