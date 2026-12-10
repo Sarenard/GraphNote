@@ -301,20 +301,23 @@ impl Camera {
 
         if columns >= 0 && rows >= 0 {
             let texture = grid_dot(painter);
-            let mut mesh = Mesh::with_texture(texture.id());
-            let count = (columns as usize + 1) * (rows as usize + 1);
-            mesh.reserve_vertices(4 * count);
-            mesh.reserve_triangles(2 * count);
-            let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
-            let dot_size = Vec2::splat(3.0);
-            for row in 0..=rows {
-                let y = first.y + row as f32 * spacing;
-                for column in 0..=columns {
-                    let center = Pos2::new(first.x + column as f32 * spacing, y);
-                    mesh.add_rect_with_uv(Rect::from_center_size(center, dot_size), uv, dots);
+            let layout = GridLayout {
+                first,
+                spacing,
+                columns,
+                rows,
+                color: dots,
+                texture: texture.id(),
+            };
+            let key = egui::Id::new("notesgraph-grid-mesh");
+            let shape = painter.ctx().data_mut(|data| {
+                let cached = data.get_temp_mut_or_insert_with(key, || GridMesh::new(layout));
+                if cached.layout != layout {
+                    *cached = GridMesh::new(layout);
                 }
-            }
-            painter.add(egui::Shape::mesh(mesh));
+                cached.shape.clone()
+            });
+            painter.add(shape);
         }
 
         let origin = self.to_screen(&WorldPoint::ZERO, viewport);
@@ -414,6 +417,44 @@ impl Projection<'_> {
                 axis(&point.x, &self.camera.center.x, self.scaled_center[0]),
                 axis(&point.y, &self.camera.center.y, self.scaled_center[1]),
             )
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct GridLayout {
+    first: Pos2,
+    spacing: f32,
+    columns: i32,
+    rows: i32,
+    color: Color32,
+    texture: egui::TextureId,
+}
+
+#[derive(Clone)]
+struct GridMesh {
+    layout: GridLayout,
+    shape: egui::Shape,
+}
+
+impl GridMesh {
+    fn new(layout: GridLayout) -> Self {
+        let mut mesh = Mesh::with_texture(layout.texture);
+        let count = (layout.columns as usize + 1) * (layout.rows as usize + 1);
+        mesh.reserve_vertices(4 * count);
+        mesh.reserve_triangles(2 * count);
+        let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+        let dot_size = Vec2::splat(3.0);
+        for row in 0..=layout.rows {
+            let y = layout.first.y + row as f32 * layout.spacing;
+            for column in 0..=layout.columns {
+                let center = Pos2::new(layout.first.x + column as f32 * layout.spacing, y);
+                mesh.add_rect_with_uv(Rect::from_center_size(center, dot_size), uv, layout.color);
+            }
+        }
+        Self {
+            layout,
+            shape: egui::Shape::mesh(mesh),
+        }
     }
 }
 

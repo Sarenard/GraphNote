@@ -4,6 +4,8 @@ OPTIMISE OPTIMISE OPTIMISE. Laisse ce truc dans les TODO, mais ne le run qu'une 
 
 # Fait
 
+Réutiliser le maillage de la grille à vue fixe, filtrer plus vite les objets entièrement visibles et charger les tableaux sans construire d’arbre JSON intermédiaire.
+
 Fais en sorte que si jamais j'utilise la gomme dans un objet et que je fais un trou (genre rends le truc non connexe), ça le transforme en 2 objets distincts (notemment au niveau de la sélection). Et que si j'efface complètement un truc ça disparaisse effectivement, aussi.
 
 Rendre les scrolleurs divers (par exemple le changement de taille du texte) infinis dans les 2 sens, et proportionnels (un mm mouvement doit changer un % constant de la valeur, pas une valeur constante). Le texte est déjà fait.

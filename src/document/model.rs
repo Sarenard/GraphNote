@@ -25,23 +25,28 @@ pub struct Waypoint {
     pub camera: Camera,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Serialize)]
 pub struct Document {
     format: String,
     version: u32,
     pub dark: bool,
     active: CanvasId,
     boards: BTreeMap<CanvasId, Board>,
-    #[serde(default)]
     last_canvas_id: CanvasId,
 }
 
 #[derive(Deserialize)]
-struct LegacyBoard {
+struct SavedDocument {
+    format: String,
+    version: u32,
     dark: bool,
-    camera: Camera,
-    items: Vec<Item>,
-    waypoints: Vec<Waypoint>,
+    active: Option<CanvasId>,
+    boards: Option<BTreeMap<CanvasId, Board>>,
+    #[serde(default)]
+    last_canvas_id: CanvasId,
+    camera: Option<Camera>,
+    items: Option<Vec<Item>>,
+    waypoints: Option<Vec<Waypoint>>,
 }
 
 pub struct CanvasChoice {
@@ -110,32 +115,37 @@ impl Document {
     }
 
     fn read_json(reader: impl Read) -> io::Result<Self> {
-        let json: serde_json::Value = serde_json::from_reader(reader)?;
-        if json.get("format").and_then(|field| field.as_str()) != Some(FORMAT) {
+        let saved: SavedDocument = serde_json::from_reader(reader)?;
+        if saved.format != FORMAT {
             return Err(io::Error::other("Format de tableau inconnu"));
         }
-        let mut document = match json.get("version").and_then(|field| field.as_u64()) {
-            Some(1) => {
-                let legacy: LegacyBoard = serde_json::from_value(json)?;
+        let missing = |field| io::Error::other(format!("Champ manquant dans le tableau ({field})"));
+        let document = match saved.version {
+            1 => {
                 let mut document = Self {
-                    dark: legacy.dark,
+                    dark: saved.dark,
                     ..Self::default()
                 };
                 let board = document.active_mut();
-                board.camera = legacy.camera;
-                board.items = legacy.items;
-                board.waypoints = legacy.waypoints;
+                board.camera = saved.camera.ok_or_else(|| missing("camera"))?;
+                board.items = saved.items.ok_or_else(|| missing("items"))?;
+                board.waypoints = saved.waypoints.ok_or_else(|| missing("waypoints"))?;
                 document
             }
-            Some(2..=9) => serde_json::from_value(json)?,
-            Some(version) => {
+            2..=VERSION => Self {
+                format: saved.format,
+                version: VERSION,
+                dark: saved.dark,
+                active: saved.active.ok_or_else(|| missing("active"))?,
+                boards: saved.boards.ok_or_else(|| missing("boards"))?,
+                last_canvas_id: saved.last_canvas_id,
+            },
+            version => {
                 return Err(io::Error::other(format!(
                     "Version non prise en charge ({version})"
                 )));
             }
-            None => return Err(io::Error::other("Version de tableau manquante ou invalide")),
         };
-        document.version = VERSION;
         document.check()?;
         Ok(document)
     }

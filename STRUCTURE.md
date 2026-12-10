@@ -31,7 +31,7 @@ Les fichiers `mod.rs` déclarent les modules et leurs réexports. `src/main.rs` 
 
 | Fichiers dans `src/board/` | Rôle |
 | --- | --- |
-| `coordinates.rs`, `camera.rs` | Coordonnées du tableau à précision étendue, projection écran, zoom et grille de fond. |
+| `coordinates.rs`, `camera.rs` | Coordonnées du tableau à précision étendue, projection écran, zoom et maillage de la grille de fond mis en cache. |
 | `formula.rs`, `vector.rs`, `vector_clip.rs` | Mise en forme LaTeX, contours du texte et découpage aux zooms extrêmes. |
 | `vector_tiles.rs` | Réutilisation des textures des notes pendant le zoom et rendu détaillé de la zone visible en arrière-plan. |
 | `link.rs` | Bloc de lien et référence à un tableau local ou externe. |
@@ -48,8 +48,8 @@ Les fichiers `mod.rs` déclarent les modules et leurs réexports. `src/main.rs` 
 
 | Fichiers dans `src/document/` | Rôle |
 | --- | --- |
-| `model.rs`, `board.rs` | Format versionné, hiérarchie des tableaux, contenu et rendu du tableau actif avec regroupement des maillages de stylo. |
+| `model.rs`, `board.rs` | Format versionné avec lecture JSON directe, hiérarchie des tableaux, contenu et rendu du tableau actif avec regroupement des maillages de stylo. |
 | `paint_cache.rs` | Réutilisation des maillages de stylo et des géométries d’interaction tant que la vue et le contenu du tableau ne changent pas. |
 | `storage.rs` | Verrouillage des fichiers, compression, sauvegarde automatique en arrière-plan, écriture atomique et validation du cache des fichiers récents. |
 | `history.rs`, `clipboard.rs` | Modifications réversibles et format des objets copiés. |
-| `visibility.rs` | Index spatial et filtrage des objets hors champ ou sous le seuil d’un pixel. |
+| `visibility.rs` | Index spatial et filtrage par sous-arbre selon le champ et le seuil d’un pixel. |

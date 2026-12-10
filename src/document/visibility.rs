@@ -111,6 +111,7 @@ struct Entry {
 struct Node {
     bounds: WorldBounds,
     max_extent: Coordinate,
+    min_extent: Coordinate,
     split: Option<Split>,
 }
 
@@ -125,13 +126,16 @@ impl Node {
         if entries.len() <= LEAF_SIZE {
             let mut bounds = entries[0].bounds.clone();
             let mut max_extent = &entries[0].extent;
+            let mut min_extent = max_extent;
             for entry in &entries[1..] {
                 bounds.include(&entry.bounds);
                 max_extent = max_extent.max(&entry.extent);
+                min_extent = min_extent.min(&entry.extent);
             }
             return Self {
                 bounds,
                 max_extent: max_extent.clone(),
+                min_extent: min_extent.clone(),
                 split: None,
             };
         }
@@ -151,9 +155,11 @@ impl Node {
         let mut bounds = low.bounds.clone();
         bounds.include(&high.bounds);
         let max_extent = (&low.max_extent).max(&high.max_extent).clone();
+        let min_extent = (&low.min_extent).min(&high.min_extent).clone();
         Self {
             bounds,
             max_extent,
+            min_extent,
             split: Some(Split { middle, low, high }),
         }
     }
@@ -171,6 +177,19 @@ impl Node {
             return;
         }
         let inside = inside || area.contains(&self.bounds);
+        if inside && self.min_extent >= *pixel {
+            if modified.is_empty() {
+                found.extend(entries.iter().map(|entry| entry.index));
+            } else {
+                found.extend(
+                    entries
+                        .iter()
+                        .map(|entry| entry.index)
+                        .filter(|index| !modified.contains(index)),
+                );
+            }
+            return;
+        }
         if let Some(split) = &self.split {
             let (low, high) = entries.split_at(split.middle);
             split.low.query(low, area, pixel, modified, found, inside);
