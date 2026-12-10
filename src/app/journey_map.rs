@@ -377,13 +377,14 @@ fn place(tiles: Vec<MapTile>, board: &Board, viewport: Rect) -> io::Result<(Vec<
                 (f64::from(tile.position.x) + 0.5) * side,
                 (f64::from(tile.position.z) + 0.5) * side,
             );
-            Item::Image(ImageBlock::new(
+            let mut image = ImageBlock::new(
                 center.offset(&shift),
                 Zoom::default(),
                 Vec2::splat(REGION_SIDE as f32),
                 tile.raster,
-            ))
-            .with_group(group)
+            );
+            image.pixelated = true;
+            Item::Image(image).with_group(group)
         })
         .collect();
     Ok((items, camera))
@@ -425,6 +426,9 @@ mod tests {
         assert_eq!(second.min, WorldPoint::from_units(512.0, 1024.0));
         assert_eq!(items[0].group_id(), items[1].group_id());
         assert!(items[0].group_id().is_some());
+        let pixels_are_sharp =
+            |item: &Item| matches!(item.content(), Item::Image(image) if image.pixelated);
+        assert!(items.iter().all(pixels_are_sharp));
         assert_eq!(
             app.document.active().camera.center,
             WorldPoint::from_units(0.0, 1024.0)
@@ -441,6 +445,17 @@ mod tests {
         assert!(app.document.active().items().is_empty());
         assert!(app.edits.redo(&mut app.document));
         assert!(app.document.active().items() == reopened.active().items());
+
+        assert!(app.edits.set_image_sampling(&mut app.document, 0..2, false));
+        assert!(
+            app.document
+                .active()
+                .items()
+                .iter()
+                .all(|item| !pixels_are_sharp(item))
+        );
+        assert!(app.edits.undo(&mut app.document));
+        assert!(app.document.active().items().iter().all(pixels_are_sharp));
 
         app.insert_journey_map(&ctx, tiles()).unwrap();
         let items = app.document.active().items();

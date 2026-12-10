@@ -36,11 +36,15 @@ const RETAIN_FRAMES: u64 = 30;
 const MAX_IDLE_TEXTURE_BYTES: usize = 64 * 1024 * 1024;
 const IMAGE_TEXTURE_OPTIONS: TextureOptions =
     TextureOptions::LINEAR.with_mipmap_mode(Some(TextureFilter::Linear));
+const PIXEL_TEXTURE_OPTIONS: TextureOptions = TextureOptions {
+    magnification: TextureFilter::Nearest,
+    ..IMAGE_TEXTURE_OPTIONS
+};
 
 #[derive(Default)]
 struct ImagePreviews {
     frame: u64,
-    images: HashMap<usize, ImagePreview>,
+    images: HashMap<(usize, bool), ImagePreview>,
 }
 
 impl CacheTrait for ImagePreviews {
@@ -144,7 +148,7 @@ impl RasterImage {
         let size = size * (area.size() / size).min_elem();
         let side = size.max_elem() * painter.pixels_per_point();
         if area.intersects(painter.clip_rect())
-            && let Ok(Some(texture)) = self.preview(painter, f64::from(side))
+            && let Ok(Some(texture)) = self.preview(painter, f64::from(side), false)
         {
             painter.image(
                 texture.id(),
@@ -167,7 +171,12 @@ impl RasterImage {
         );
     }
 
-    fn preview(&self, painter: &Painter, physical_side: f64) -> Result<Option<TextureHandle>, ()> {
+    fn preview(
+        &self,
+        painter: &Painter,
+        physical_side: f64,
+        pixelated: bool,
+    ) -> Result<Option<TextureHandle>, ()> {
         let ctx = painter.ctx();
         let gpu_limit = ctx.input(|input| input.max_texture_side) as u32;
         let longest = self.pixels[0].max(self.pixels[1]);
@@ -177,7 +186,12 @@ impl RasterImage {
             .checked_next_power_of_two()
             .unwrap_or(u32::MAX)
             .min(max_side);
-        let key = self.png.as_ptr() as usize;
+        let key = (self.png.as_ptr() as usize, pixelated);
+        let options = if pixelated {
+            PIXEL_TEXTURE_OPTIONS
+        } else {
+            IMAGE_TEXTURE_OPTIONS
+        };
         let mut view = ctx
             .memory_mut(|memory| memory.caches.cache::<ImagePreviews>().images.remove(&key))
             .unwrap_or_else(|| ImagePreview {
@@ -195,12 +209,12 @@ impl RasterImage {
         let recent_side = view.requested_side.max(view.previous_side);
         // Mipmaps let the current GPU texture cover the neighbouring lower zooms.
         match view.texture.as_ref().map(|(shown, _)| *shown) {
-            None => view.update(self, ctx, side, base_side, gpu_limit),
+            None => view.update(self, ctx, side, base_side, gpu_limit, options),
             Some(shown) if shown < side || shown > gpu_limit => {
-                view.update(self, ctx, side, base_side, gpu_limit);
+                view.update(self, ctx, side, base_side, gpu_limit, options);
             }
             Some(shown) if shown > recent_side.saturating_mul(2) => {
-                view.update(self, ctx, recent_side, base_side, gpu_limit);
+                view.update(self, ctx, recent_side, base_side, gpu_limit, options);
             }
             Some(_) => {}
         }
@@ -247,6 +261,7 @@ impl ImagePreview {
         side: u32,
         base_side: u32,
         gpu_limit: u32,
+        options: TextureOptions,
     ) {
         let mut base = None;
         if base_side <= gpu_limit && (side == base_side || self.texture.is_none()) {
@@ -265,17 +280,23 @@ impl ImagePreview {
         };
 
         if let Some(Ok(image)) = target.cloned() {
-            if self.upload(ctx, side, image) {
+            if self.upload(ctx, side, image, options) {
                 self.detail = None;
             }
         } else if self.texture.is_none()
             && let Some(Ok(image)) = base
         {
-            self.upload(ctx, base_side, Arc::clone(image));
+            self.upload(ctx, base_side, Arc::clone(image), options);
         }
     }
 
-    fn upload(&mut self, ctx: &egui::Context, side: u32, image: Arc<ColorImage>) -> bool {
+    fn upload(
+        &mut self,
+        ctx: &egui::Context,
+        side: u32,
+        image: Arc<ColorImage>,
+        options: TextureOptions,
+    ) -> bool {
         const FRAME_UPLOAD_BYTES: usize = 8 * 1024 * 1024;
         let pass = ctx.cumulative_pass_nr();
         // The extra mip levels occupy at most as much as the base level.
@@ -296,10 +317,7 @@ impl ImagePreview {
             ctx.request_repaint();
             return false;
         }
-        self.texture = Some((
-            side,
-            ctx.load_texture("image du tableau", image, IMAGE_TEXTURE_OPTIONS),
-        ));
+        self.texture = Some((side, ctx.load_texture("image du tableau", image, options)));
         self.texture_bytes = bytes;
         true
     }
@@ -325,6 +343,8 @@ pub struct ImageBlock {
     pub scale: Zoom,
     pub size: Vec2,
     pub rotation: f32,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) pixelated: bool,
     raster: RasterImage,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     svg: Option<SvgPage>,
@@ -337,6 +357,7 @@ impl ImageBlock {
             scale,
             size,
             rotation: 0.0,
+            pixelated: false,
             raster,
             svg: None,
         }
@@ -405,7 +426,10 @@ impl ImageBlock {
         {
             return ItemGeometry::footprints(vec![hit]);
         }
-        let preview = self.raster.preview(painter, physical_side);
+        if self.pixelated && self.paint_visible_pixels(painter, camera, viewport, &corners) {
+            return ItemGeometry::footprints(vec![hit]);
+        }
+        let preview = self.raster.preview(painter, physical_side, self.pixelated);
         if let Ok(Some(texture)) = preview {
             let mut mesh = Mesh::with_texture(texture.id());
             mesh.indices
@@ -427,9 +451,47 @@ impl ImageBlock {
         }
         ItemGeometry::footprints(vec![hit])
     }
+
+    fn paint_visible_pixels(
+        &self,
+        painter: &Painter,
+        camera: &Camera,
+        viewport: Rect,
+        corners: &[WorldPoint; 4],
+    ) -> bool {
+        let [width, height] = self.raster.pixels;
+        // The base preview keeps JourneyMap tiles at their original resolution.
+        // Power-of-two dimensions give exact binary fractions for pixel edges.
+        if !(width.is_power_of_two()
+            && height.is_power_of_two()
+            && width.max(height) <= PREVIEW_SIDE)
+        {
+            return false;
+        }
+        let pixel = self.size / self.raster.pixel_size();
+        let screen_pixel = camera
+            .zoom
+            .units_on_screen(self.scale, f64::from(pixel.min_elem()));
+        if screen_pixel < f64::from(2.0 * viewport.size().max_elem()) {
+            return false;
+        }
+        let Some(Ok(image)) =
+            self.raster
+                .preview
+                .request(&self.raster.png, PREVIEW_SIDE, painter.ctx())
+        else {
+            return false;
+        };
+        super::image_pixels::paint(painter, camera, viewport, corners, image);
+        true
+    }
 }
 
-fn projected_polygon(corners: &[WorldPoint; 4], camera: &Camera, viewport: Rect) -> Vec<Vertex> {
+pub(super) fn projected_polygon(
+    corners: &[WorldPoint; 4],
+    camera: &Camera,
+    viewport: Rect,
+) -> Vec<Vertex> {
     let uv = [Pos2::ZERO, pos2(1.0, 0.0), pos2(1.0, 1.0), pos2(0.0, 1.0)];
     let projector = camera.projector(viewport);
     let projected = corners.each_ref().map(|point| projector.project(point));
@@ -611,12 +673,12 @@ mod tests {
         };
         wait_for(&|| raster.preview.is_ready());
 
-        let frame = |side| {
+        let frame = |side, pixelated| {
             let mut view = None;
             let output = ctx.run(RawInput::default(), |ctx| {
                 let painter = Painter::new(ctx.clone(), LayerId::background(), viewport);
                 view = raster
-                    .preview(&painter, side)
+                    .preview(&painter, side, pixelated)
                     .unwrap()
                     .map(|texture| (texture.id(), texture.size()));
             });
@@ -629,28 +691,34 @@ mod tests {
             (id, size, options)
         };
 
-        let (first, size, uploaded) = frame(300.0);
+        let (first, size, uploaded) = frame(300.0, false);
         assert_eq!(size, [512, 256]);
         assert_eq!(uploaded, Some(IMAGE_TEXTURE_OPTIONS));
         let empty = ctx.run(RawInput::default(), |_| {});
         assert!(!empty.textures_delta.free.contains(&first));
-        assert_eq!(frame(400.0), (first, [512, 256], None));
+        let (pixel_texture, size, uploaded) = frame(300.0, true);
+        assert_eq!(size, [512, 256]);
+        assert_eq!(uploaded, Some(PIXEL_TEXTURE_OPTIONS));
+        assert_ne!(pixel_texture, first);
+        assert_eq!(frame(300.0, false), (first, [512, 256], None));
+        assert_eq!(frame(400.0, false), (first, [512, 256], None));
 
         // At this zoom the next resolution is prepared before it is requested.
         wait_for(&|| {
             ctx.memory_mut(|memory| {
-                memory.caches.cache::<ImagePreviews>().images[&(raster.png.as_ptr() as usize)]
+                memory.caches.cache::<ImagePreviews>().images
+                    [&(raster.png.as_ptr() as usize, false)]
                     .detail
                     .as_ref()
                     .is_some_and(|(side, preview)| *side == 1024 && preview.is_ready())
             })
         });
-        let (detailed, size, uploaded) = frame(600.0);
+        let (detailed, size, uploaded) = frame(600.0, false);
         assert_eq!(size, [1024, 512]);
         assert_eq!(uploaded, Some(IMAGE_TEXTURE_OPTIONS));
 
         for side in [500.0, 600.0, 500.0, 900.0, 500.0, 600.0] {
-            assert_eq!(frame(side), (detailed, [1024, 512], None));
+            assert_eq!(frame(side, false), (detailed, [1024, 512], None));
         }
 
         let mut freed = false;
@@ -662,7 +730,7 @@ mod tests {
                 .contains(&detailed);
         }
         assert!(freed);
-        assert_eq!(frame(300.0).1, [512, 256]);
+        assert_eq!(frame(300.0, false).1, [512, 256]);
     }
 
     #[test]

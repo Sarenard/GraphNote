@@ -88,6 +88,8 @@ Dans **Fichier → Importer une carte Minecraft…**, choisissez une instance Pr
 
 Choisissez le monde et la vue à importer. La vue de jour, la vue topographique, la vue de nuit et les couches souterraines sont proposées lorsqu’elles sont présentes dans le cache. NotesGraph place les tuiles à leurs positions relatives, en laissant les zones inexplorées vides. Sur un tableau vide, un bloc Minecraft correspond à une unité du tableau et les axes X et Z deviennent les axes horizontal et vertical. Sur un tableau déjà rempli, la carte est placée à droite du contenu. Les tuiles sont intégrées à la sauvegarde et **Ctrl+Z** annule l’import en une fois.
 
+Les nouvelles cartes affichent des pixels nets au zoom. Pour appliquer ce réglage à une carte déjà importée, faites un clic droit sur la carte et choisissez **Pixels nets**. Le niveau de détail du cache GTNH correspond à un pixel par bloc.
+
 ## Code source
 
 Les fichiers `mod.rs` déclarent les modules et leurs réexports.

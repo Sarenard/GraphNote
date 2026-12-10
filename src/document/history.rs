@@ -344,6 +344,39 @@ impl EditHistory {
         true
     }
 
+    pub(crate) fn set_image_sampling(
+        &mut self,
+        document: &mut Document,
+        indices: impl Iterator<Item = usize>,
+        pixelated: bool,
+    ) -> bool {
+        let items = document.active().items();
+        let entries = indices
+            .filter_map(|index| {
+                let item = &items[index];
+                let Item::Image(image) = item.content() else {
+                    return None;
+                };
+                if image.is_pdf_page() || image.pixelated == pixelated {
+                    return None;
+                }
+                let mut image = image.clone();
+                image.pixelated = pixelated;
+                Some((index, Item::Image(image).with_placement_of(item)))
+            })
+            .collect::<Vec<_>>();
+        if entries.is_empty() {
+            return false;
+        }
+        let title = if pixelated {
+            "Pixels nets"
+        } else {
+            "Lissage des images"
+        };
+        self.apply(document, title, Change::ReplaceItems(entries));
+        true
+    }
+
     pub(crate) fn replace_with_parts(
         &mut self,
         document: &mut Document,

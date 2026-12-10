@@ -1,6 +1,9 @@
 use egui::{Response, Ui};
 
-use crate::board::{camera::Camera, items::ItemGeometry};
+use crate::board::{
+    camera::Camera,
+    items::{Item, ItemGeometry},
+};
 
 use super::{
     NotesGraph,
@@ -12,6 +15,7 @@ enum Action {
     Group,
     Ungroup,
     Transform,
+    Pixelated(bool),
 }
 
 impl NotesGraph {
@@ -93,10 +97,40 @@ impl NotesGraph {
                     ui.close();
                 }
             }
+            let mut images =
+                self.selection
+                    .indices()
+                    .filter_map(|index| match items[index].content() {
+                        Item::Image(image) if !image.is_pdf_page() => Some(image.pixelated),
+                        _ => None,
+                    });
+            if let Some(first) = images.next() {
+                let pixelated = first && images.all(|state| state);
+                let label = if pixelated {
+                    "Lisser les images"
+                } else {
+                    "Pixels nets"
+                };
+                if ui.button(label).clicked() {
+                    action = Some(Action::Pixelated(!pixelated));
+                    ui.close();
+                }
+            }
         });
         if let Some(action) = action {
             let board = self.document.active();
             let id = match action {
+                Action::Pixelated(pixelated) => {
+                    if self.edits.set_image_sampling(
+                        &mut self.document,
+                        self.selection.indices(),
+                        pixelated,
+                    ) {
+                        self.storage.changed();
+                        ui.ctx().request_repaint();
+                    }
+                    return;
+                }
                 Action::Transform => {
                     self.selection.transform_mode = !self.selection.transform_mode;
                     ui.ctx().request_repaint();

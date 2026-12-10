@@ -5,6 +5,7 @@ mod fill;
 mod fragment;
 mod geometry;
 mod image;
+mod image_pixels;
 mod image_previews;
 mod item;
 mod note;
