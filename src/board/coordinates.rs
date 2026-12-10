@@ -396,7 +396,6 @@ impl WorldPoint {
         y: Coordinate::ZERO,
     };
 
-    #[cfg(test)]
     pub fn from_units(x: f64, y: f64) -> Self {
         Self {
             x: Coordinate::from_float(x),

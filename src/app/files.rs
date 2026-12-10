@@ -8,6 +8,7 @@ use super::{
     NotesGraph,
     file_loading::Destination,
     file_picker::{FilePicker, Pick, PickerMode},
+    journey_map::JourneyMapImport,
     pdf::PdfImport,
 };
 
@@ -17,6 +18,7 @@ pub(super) enum FileAction {
     Open,
     Save,
     SaveAs,
+    ImportJourneyMap,
 }
 
 impl FileAction {
@@ -26,17 +28,19 @@ impl FileAction {
             Self::Open => "Ouvrir…",
             Self::Save => "Enregistrer",
             Self::SaveAs => "Enregistrer sous…",
+            Self::ImportJourneyMap => "Importer une carte Minecraft…",
         }
     }
 
-    pub(super) fn shortcut(self) -> egui::KeyboardShortcut {
+    pub(super) fn shortcut(self) -> Option<egui::KeyboardShortcut> {
         let command = Modifiers::COMMAND;
-        match self {
+        Some(match self {
             Self::New => egui::KeyboardShortcut::new(command, Key::N),
             Self::Open => egui::KeyboardShortcut::new(command, Key::O),
             Self::Save => egui::KeyboardShortcut::new(command, Key::S),
             Self::SaveAs => egui::KeyboardShortcut::new(command | Modifiers::SHIFT, Key::S),
-        }
+            Self::ImportJourneyMap => return None,
+        })
     }
 }
 
@@ -77,6 +81,11 @@ impl NotesGraph {
                 return Ok(());
             }
             FileAction::SaveAs => PickerMode::SaveAs,
+            FileAction::ImportJourneyMap => {
+                self.journey_map_import = Some(JourneyMapImport::start(ctx));
+                ctx.request_repaint();
+                return Ok(());
+            }
         };
         self.file_picker = Some(FilePicker::new(mode, self.storage.path()));
         Ok(())

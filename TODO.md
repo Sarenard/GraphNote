@@ -4,6 +4,8 @@ OPTIMISE OPTIMISE OPTIMISE. Laisse ce truc dans les TODO, mais ne le run qu'une 
 
 # Fait
 
+Importer les cartes Minecraft en vue de dessus à partir des tuiles JourneyMap de l’instance GTNH.
+
 Afficher les branches de l’historique dans un arbre graphique disposé automatiquement et permettre de renommer ses révisions.
 
 Ajouter un historique d’annulation et de rétablissement en arbre, parcourable depuis le menu Édition.

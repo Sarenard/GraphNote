@@ -82,6 +82,12 @@ Un fichier `.notesgraph` contient du JSON versionné compressé avec gzip. Sa ta
 
 Les fichiers de la première version s’ouvrent comme des fichiers à tableau unique et adoptent le nouveau format à la prochaine sauvegarde. Un lien externe utilise le chemin du fichier cible. Si vous déplacez ce fichier, modifiez la destination du lien avec l’outil **Lien**.
 
+### Cartes Minecraft
+
+Dans **Fichier → Importer une carte Minecraft…**, choisissez une instance PrismLauncher équipée de JourneyMap. Les instances détectées sont proposées automatiquement. Vous pouvez aussi saisir le chemin d’une instance ou de son dossier `journeymap`.
+
+Choisissez le monde et la vue à importer. La vue de jour, la vue topographique, la vue de nuit et les couches souterraines sont proposées lorsqu’elles sont présentes dans le cache. NotesGraph place les tuiles à leurs positions relatives, en laissant les zones inexplorées vides. Sur un tableau vide, un bloc Minecraft correspond à une unité du tableau et les axes X et Z deviennent les axes horizontal et vertical. Sur un tableau déjà rempli, la carte est placée à droite du contenu. Les tuiles sont intégrées à la sauvegarde et **Ctrl+Z** annule l’import en une fois.
+
 ## Code source
 
 Les fichiers `mod.rs` déclarent les modules et leurs réexports.

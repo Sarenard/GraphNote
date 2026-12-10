@@ -6,6 +6,7 @@ Les fichiers `mod.rs` déclarent les modules et leurs réexports. `src/main.rs` 
 
 | Fichiers dans `src/app/` | Rôle |
 | --- | --- |
+| `background.rs` | Exécution des lectures et rendus d’import en arrière-plan. |
 | `application.rs` | État de l’application et ordre de rendu des panneaux et dialogues. |
 | `toolbar.rs`, `tool.rs`, `theme.rs` | Commandes, choix de l’outil, de l’encre et du mode de texte sans boîte, zoom à droite et palette de l’interface. |
 | `size_control.rs` | Glissement proportionnel et saisie directe des tailles du stylo, du texte, des notes et des images. |
@@ -28,6 +29,7 @@ Les fichiers `mod.rs` déclarent les modules et leurs réexports. `src/main.rs` 
 | `native_file_picker.rs` | Dialogue d’ouverture du bureau Linux via le portail XDG. |
 | `pdf.rs`, `pdf_source.rs`, `pdf_layout.rs` | Dialogue d’import, lecture et rendu des pages avec Poppler, disposition des images sur le tableau. |
 | `pdf_custom.rs` | Disposition personnalisée des PDF par glisser-déposer avec miniatures. |
+| `journey_map.rs`, `journey_map_source.rs` | Import de cartes Minecraft, détection des instances PrismLauncher et placement des tuiles JourneyMap par monde et couche. |
 
 ## Coordonnées et rendu
 

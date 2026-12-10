@@ -1,4 +1,5 @@
 mod application;
+mod background;
 mod bucket;
 mod canvas;
 pub(crate) mod desktop;
@@ -13,6 +14,8 @@ mod history_graph;
 mod history_panel;
 mod image_editor;
 mod inline_note;
+mod journey_map;
+mod journey_map_source;
 mod link_editor;
 mod native_clipboard;
 #[cfg(target_os = "linux")]

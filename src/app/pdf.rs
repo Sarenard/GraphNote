@@ -1,18 +1,14 @@
 use std::{
     io,
     path::PathBuf,
-    sync::{
-        Arc,
-        mpsc::{self, Receiver, TryRecvError},
-    },
-    thread,
+    sync::{Arc, mpsc::Receiver},
     time::Duration,
 };
 
 use egui::{self, Context, Id, Modal, vec2};
 
 use super::{
-    NotesGraph,
+    NotesGraph, background,
     pdf_custom::CustomLayout,
     pdf_layout::{self, PageRow},
     pdf_source::{self, PdfInfo, PdfPage, RenderProgress},
@@ -55,7 +51,8 @@ pub(super) struct ImportOptions {
 impl PdfImport {
     pub(super) fn start(ctx: &Context, path: PathBuf) -> io::Result<Self> {
         let source = path.clone();
-        let receiver = work(ctx, move || pdf_source::inspect(&source))?;
+        let receiver =
+            background::start(ctx, "notesgraph-pdf", move || pdf_source::inspect(&source))?;
         Ok(Self::Inspecting(path, receiver))
     }
 }
@@ -66,12 +63,14 @@ impl NotesGraph {
             return;
         };
         let result = match import {
-            PdfImport::Inspecting(path, worker) => match poll(&worker) {
-                Ok(Some(info)) => Ok(Some(PdfImport::Choosing(ImportOptions::new(path, info)))),
-                Ok(None) => Ok(progress(ctx, "Lecture du PDF…", None)
-                    .then_some(PdfImport::Inspecting(path, worker))),
-                Err(error) => Err(error),
-            },
+            PdfImport::Inspecting(path, worker) => {
+                match background::poll(&worker, "Import PDF interrompu.") {
+                    Ok(Some(info)) => Ok(Some(PdfImport::Choosing(ImportOptions::new(path, info)))),
+                    Ok(None) => Ok(progress(ctx, "Lecture du PDF…", None)
+                        .then_some(PdfImport::Inspecting(path, worker))),
+                    Err(error) => Err(error),
+                }
+            }
             PdfImport::Choosing(mut options) => match options.show(ctx) {
                 Choice::Pending => Ok(Some(PdfImport::Choosing(options))),
                 Choice::Cancel => Ok(None),
@@ -79,7 +78,7 @@ impl NotesGraph {
                     let pages = options.info.pages;
                     let progress = Arc::new(RenderProgress::default());
                     let rendering = Arc::clone(&progress);
-                    work(ctx, move || {
+                    background::start(ctx, "notesgraph-pdf", move || {
                         pdf_source::render(&options.path, pages, &rendering)
                     })
                     .map(|worker| {
@@ -94,19 +93,21 @@ impl NotesGraph {
                     })
                 }
             },
-            PdfImport::Rendering(rows, job) => match poll(&job.worker) {
-                Ok(Some(pages)) => {
-                    self.insert_pdf(rows, pages);
-                    Ok(None)
+            PdfImport::Rendering(rows, job) => {
+                match background::poll(&job.worker, "Import PDF interrompu.") {
+                    Ok(Some(pages)) => {
+                        self.insert_pdf(rows, pages);
+                        Ok(None)
+                    }
+                    Ok(None) => Ok(progress(
+                        ctx,
+                        "Rendu des pages du PDF…",
+                        Some((job.progress.completed(), job.pages)),
+                    )
+                    .then_some(PdfImport::Rendering(rows, job))),
+                    Err(error) => Err(error),
                 }
-                Ok(None) => Ok(progress(
-                    ctx,
-                    "Rendu des pages du PDF…",
-                    Some((job.progress.completed(), job.pages)),
-                )
-                .then_some(PdfImport::Rendering(rows, job))),
-                Err(error) => Err(error),
-            },
+            }
         };
         match result {
             Ok(next) => self.pdf_import = next,
@@ -236,27 +237,4 @@ fn progress(ctx: &Context, message: &str, pages: Option<(usize, usize)>) -> bool
         ui.button("Annuler").clicked()
     });
     !modal.inner && !modal.should_close()
-}
-
-pub(super) fn work<T: Send + 'static>(
-    ctx: &Context,
-    action: impl FnOnce() -> io::Result<T> + Send + 'static,
-) -> io::Result<Receiver<io::Result<T>>> {
-    let (send, receive) = mpsc::channel();
-    let ctx = ctx.clone();
-    thread::Builder::new()
-        .name("notesgraph-pdf".into())
-        .spawn(move || {
-            let _ = send.send(action());
-            ctx.request_repaint();
-        })?;
-    Ok(receive)
-}
-
-fn poll<T>(worker: &Receiver<io::Result<T>>) -> io::Result<Option<T>> {
-    match worker.try_recv() {
-        Ok(result) => result.map(Some),
-        Err(TryRecvError::Empty) => Ok(None),
-        Err(TryRecvError::Disconnected) => Err(io::Error::other("Import PDF interrompu.")),
-    }
 }

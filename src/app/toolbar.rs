@@ -43,7 +43,11 @@ impl NotesGraph {
                     FileAction::Save,
                 ]
                 .into_iter()
-                .find(|action| input.consume_shortcut(&action.shortcut()));
+                .find(|action| {
+                    action
+                        .shortcut()
+                        .is_some_and(|shortcut| input.consume_shortcut(&shortcut))
+                });
                 edit_action = if input.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) {
                     Some(EditAction::Redo)
                 } else {
@@ -134,13 +138,14 @@ impl NotesGraph {
                                 FileAction::Open,
                                 FileAction::Save,
                                 FileAction::SaveAs,
+                                FileAction::ImportJourneyMap,
                             ] {
-                                let shortcut = ctx.format_shortcut(&choice.shortcut());
+                                let mut button = Button::new(choice.label());
+                                if let Some(shortcut) = choice.shortcut() {
+                                    button = button.shortcut_text(ctx.format_shortcut(&shortcut));
+                                }
                                 if ui
-                                    .add_enabled(
-                                        available,
-                                        Button::new(choice.label()).shortcut_text(shortcut),
-                                    )
+                                    .add_enabled(available, button)
                                     .clicked()
                                 {
                                     file_action = Some(choice);

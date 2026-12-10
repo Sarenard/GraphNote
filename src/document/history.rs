@@ -376,14 +376,19 @@ impl EditHistory {
     }
 
     pub fn append_items(&mut self, document: &mut Document, items: Vec<Item>) {
+        self.append_items_with_title(document, items, "Ajout d’objets");
+    }
+
+    pub(crate) fn append_items_with_title(
+        &mut self,
+        document: &mut Document,
+        items: Vec<Item>,
+        title: &'static str,
+    ) {
         if !items.is_empty() {
             let start = document.active().items.len();
             let entries = (start..).zip(items).collect();
-            self.apply(
-                document,
-                "Ajout d’objets",
-                Change::Items(ListEdit::Insert(entries)),
-            );
+            self.apply(document, title, Change::Items(ListEdit::Insert(entries)));
         }
     }
 

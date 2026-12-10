@@ -12,7 +12,7 @@ use egui::{Align2, FontId, Frame, ScrollArea, Sense, Stroke, Ui, Vec2, vec2};
 use crate::board::items::RasterImage;
 
 use super::{
-    pdf::work,
+    background,
     pdf_layout::{self, PageRow},
     pdf_source::{self, RenderProgress},
 };
@@ -138,12 +138,13 @@ impl CustomLayout {
             let path = path.to_path_buf();
             let progress = Arc::new(RenderProgress::default());
             let rendering = Arc::clone(&progress);
-            self.thumbnails = match work(ui.ctx(), move || {
-                pdf_source::thumbnails(&path, pages, &rendering)
-            }) {
-                Ok(worker) => Thumbnails::Loading(ThumbnailJob { worker, progress }),
-                Err(_) => Thumbnails::Failed,
-            };
+            self.thumbnails =
+                match background::start(ui.ctx(), "notesgraph-pdf-thumbnails", move || {
+                    pdf_source::thumbnails(&path, pages, &rendering)
+                }) {
+                    Ok(worker) => Thumbnails::Loading(ThumbnailJob { worker, progress }),
+                    Err(_) => Thumbnails::Failed,
+                };
         }
         if let Thumbnails::Loading(job) = &self.thumbnails {
             match job.worker.try_recv() {
