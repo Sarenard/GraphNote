@@ -260,13 +260,23 @@ impl ErasedItem {
 
     pub(super) fn split(self, painter: &Painter, group: Option<u64>) -> Vec<Item> {
         match fragment::remaining(&self.item, self.fragment.as_ref(), &self.cuts, painter) {
-            Some(parts) if parts.is_empty() || parts.len() > 1 || self.fragment.is_some() => {
-                let group = if parts.len() == 1 { group } else { None };
-                parts
+            Some(remainder) if remainder.parts.len() != 1 || self.fragment.is_some() => {
+                let group = if remainder.parts.len() == 1 {
+                    group
+                } else {
+                    None
+                };
+                let cuts = Arc::new(remainder.unresolved_cuts);
+                remainder
+                    .parts
                     .into_iter()
                     .map(|fragment| {
-                        let mut part = Self::new((*self.item).clone(), Vec::new());
-                        part.fragment = Some(fragment);
+                        let part = Self {
+                            item: self.item.clone(),
+                            cuts: Arc::clone(&cuts),
+                            fragment: Some(fragment),
+                            projection: None,
+                        };
                         Item::Erased(part).with_group(group)
                     })
                     .collect()

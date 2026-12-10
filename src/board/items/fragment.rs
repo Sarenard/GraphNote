@@ -181,12 +181,17 @@ impl Footprint {
     }
 }
 
+pub(super) struct Remainder {
+    pub(super) parts: Vec<Fragment>,
+    pub(super) unresolved_cuts: Vec<ErasePath>,
+}
+
 pub(super) fn remaining(
     item: &Item,
     fragment: Option<&Fragment>,
     cuts: &[ErasePath],
     painter: &Painter,
-) -> Option<Vec<Fragment>> {
+) -> Option<Remainder> {
     let anchor = item.anchor();
     let footprint = fragment.map_or_else(
         || Footprint::of(item, painter),
@@ -216,6 +221,7 @@ pub(super) fn remaining(
     let extent = normalize(&bounds.max, &bounds.min);
     let limits = extent.map(|side| [-0.01, side + 0.01]);
     let mut erasures = Vec::new();
+    let mut unresolved_cuts = Vec::new();
     for cut in cuts {
         let Some(local) = cut.local_bounds() else {
             continue;
@@ -227,19 +233,23 @@ pub(super) fn remaining(
         if !bounds.intersects(&absolute) {
             continue;
         }
+        if cut.covers(&bounds, anchor) {
+            return Some(Remainder {
+                parts: Vec::new(),
+                unresolved_cuts: Vec::new(),
+            });
+        }
         let radius = cut.radius.scaled(exponent);
         let points: Contour = cut
             .points
             .iter()
             .map(|point| normalize(point, &local_origin))
             .collect();
-        if cut.covers(&bounds, anchor) {
-            return Some(Vec::new());
-        }
         let Some(outlines) = rounded_stroke(points, radius) else {
-            // Keep the original high-precision cut when the outline spans
-            // more scales than the polygon operation can resolve.
-            return None;
+            // Keep the high-precision mask for cuts that the polygon
+            // operation cannot resolve at the scale of this object.
+            unresolved_cuts.push(cut.clone());
+            continue;
         };
         erasures.extend(outlines.into_iter().filter_map(|ring| {
             let ring = clip_ring(ring, limits);
@@ -272,8 +282,9 @@ pub(super) fn remaining(
         return None;
     }
     let shapes = subject.overlay_as::<i64>(&erasures, OverlayRule::Difference, FillRule::NonZero);
-    Some(
-        shapes
+    Some(Remainder {
+        unresolved_cuts,
+        parts: shapes
             .into_iter()
             .map(|rings| {
                 Fragment::new(
@@ -293,7 +304,7 @@ pub(super) fn remaining(
                 )
             })
             .collect(),
-    )
+    })
 }
 
 fn rounded_stroke(mut path: Contour, radius: f64) -> Option<Vec<Contour>> {
@@ -392,6 +403,16 @@ mod tests {
             assert!(!shape.contains(Pos2::new(-20.0, 0.0)));
             assert!(!shape.contains(Pos2::new(30.0, 0.0)));
 
+            let microscopic_cut = ErasePath::new(
+                &[WorldPoint::from_units(-30.0, -20.0)],
+                left.anchor(),
+                &Coordinate::from_float(1e-14),
+            );
+            let [left] = left
+                .erase_parts(vec![microscopic_cut], &painter)
+                .try_into()
+                .ok()
+                .unwrap();
             let top_bottom = left.erase_parts(vec![cut(&[[-60.0, 0.0], [10.0, 0.0]])], &painter);
             assert_eq!(top_bottom.len(), 2);
             let mut rotated = top_bottom[0]
