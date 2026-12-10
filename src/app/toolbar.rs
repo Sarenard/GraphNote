@@ -148,6 +148,14 @@ impl NotesGraph {
                             }
                         });
                         ui.menu_button("Édition", |ui| {
+                            if ui.add_enabled(
+                                available,
+                                Button::new("Historique…").selected(self.history_panel.open),
+                            ).clicked() {
+                                self.history_panel.open = !self.history_panel.open;
+                                ui.close();
+                            }
+                            ui.separator();
                             for choice in [
                                 EditAction::Undo,
                                 EditAction::Redo,

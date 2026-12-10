@@ -20,7 +20,8 @@ Les fichiers `mod.rs` déclarent les modules et leurs réexports. `src/main.rs` 
 | `editor.rs`, `image_editor.rs`, `link_editor.rs` | Dialogues d’édition des notes, images et liens. |
 | `inline_note.rs` | Saisie clavier et création de notes directement sur le tableau. |
 | `ocr.rs` | Capture d’une zone du tableau et reconnaissance par Tesseract. |
-| `editing.rs`, `native_clipboard.rs` | Raccourcis d’édition, annulation et échanges avec le presse-papiers système. |
+| `editing.rs`, `native_clipboard.rs` | Raccourcis d’édition, navigation entre révisions et échanges avec le presse-papiers système. |
+| `history_panel.rs` | Panneau de l’historique en arbre, défilement et sélection d’une révision. |
 | `files.rs`, `file_picker.rs`, `desktop.rs` | Ouverture et sauvegarde des fichiers, sélecteur intégré et association du lanceur Linux. |
 | `file_loading.rs` | Affichage pendant le chargement en arrière-plan au démarrage et lors des changements de fichier. |
 | `native_file_picker.rs` | Dialogue d’ouverture du bureau Linux via le portail XDG. |
@@ -51,5 +52,5 @@ Les fichiers `mod.rs` déclarent les modules et leurs réexports. `src/main.rs` 
 | `model.rs`, `board.rs` | Format versionné avec lecture JSON directe, hiérarchie des tableaux, contenu et rendu du tableau actif avec regroupement des maillages de stylo. |
 | `paint_cache.rs` | Réutilisation des maillages de stylo et des géométries d’interaction tant que la vue et le contenu du tableau ne changent pas. |
 | `storage.rs` | Verrouillage des fichiers, compression, sauvegarde automatique en arrière-plan, écriture atomique et validation du cache des fichiers récents. |
-| `history.rs`, `clipboard.rs` | Modifications réversibles et format des objets copiés. |
+| `history.rs`, `clipboard.rs` | Arbre des révisions réversibles et format des objets copiés. |
 | `visibility.rs` | Index spatial et filtrage par sous-arbre selon le champ et le seuil d’un pixel. |

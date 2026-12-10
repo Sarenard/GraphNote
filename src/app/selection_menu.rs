@@ -120,7 +120,7 @@ impl NotesGraph {
                     (item.group_id() != id).then(|| (index, item.clone().with_group(id)))
                 })
                 .collect();
-            if self.edits.replace_items(&mut self.document, changes) {
+            if self.edits.group_items(&mut self.document, changes) {
                 self.storage.changed();
                 ui.ctx().request_repaint();
             }

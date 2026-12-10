@@ -9,6 +9,7 @@ mod file_loading;
 mod file_picker;
 mod files;
 mod frame_stats;
+mod history_panel;
 mod image_editor;
 mod inline_note;
 mod link_editor;

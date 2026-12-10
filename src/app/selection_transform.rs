@@ -228,8 +228,7 @@ mod tests {
         let offset = handles.rotate - handles.pivot;
         let end = handles.pivot + vec2(-offset.y, offset.x);
         rotation.update(end, true, &camera, viewport, document.active_mut(), 0..2);
-        let id = document.active_id();
-        edits.transformed(id, rotation.originals.take().unwrap());
+        edits.transformed(&document, rotation.originals.take().unwrap());
         assert_eq!(
             document.active().items()[1].anchor(),
             &WorldPoint::from_units(0.0, 20.0)
@@ -240,7 +239,7 @@ mod tests {
             let end = handles.pivot + (handles.scale - handles.pivot) * multiplier;
             scaling.update(end, false, &camera, viewport, document.active_mut(), 0..2);
         }
-        edits.transformed(id, scaling.originals.take().unwrap());
+        edits.transformed(&document, scaling.originals.take().unwrap());
         assert_eq!(
             document.active().items()[1].anchor(),
             &WorldPoint::from_units(0.0, 40.0)

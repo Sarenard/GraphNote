@@ -18,6 +18,7 @@ use super::{
     file_loading::OpeningFile,
     file_picker::FilePicker,
     frame_stats::FrameStats,
+    history_panel::HistoryPanel,
     image_editor::ImageEditor,
     inline_note::InlineNote,
     link_editor::LinkEditor,
@@ -65,6 +66,7 @@ pub struct NotesGraph {
     pub(super) browser: Option<CanvasBrowser>,
     pub(super) history: Vec<CanvasTarget>,
     pub(super) edits: EditHistory,
+    pub(super) history_panel: HistoryPanel,
     pub(super) navigation: Option<Navigation>,
     pub(super) waypoints_visible: bool,
     pub(super) waypoint_editor: Option<WaypointEditor>,
@@ -84,6 +86,7 @@ impl NotesGraph {
         } else {
             Theme::Light
         });
+        let edits = EditHistory::new(document.active_id());
         let app = Self {
             #[cfg(target_os = "linux")]
             wayland_tablet: None,
@@ -116,7 +119,8 @@ impl NotesGraph {
             link_editor: None,
             browser: None,
             history: Vec::new(),
-            edits: EditHistory::default(),
+            edits,
+            history_panel: HistoryPanel::default(),
             navigation: None,
             waypoints_visible: true,
             waypoint_editor: None,
@@ -168,6 +172,7 @@ impl eframe::App for NotesGraph {
         self.show_status(ctx, palette);
         self.show_zoom_controls(ctx, palette);
         self.show_waypoints(ctx, palette);
+        self.show_history(ctx, palette);
         egui::CentralPanel::default()
             .frame(Frame::NONE)
             .show(ctx, |ui| self.show_canvas(ui, palette, menu_was_open));

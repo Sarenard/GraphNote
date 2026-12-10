@@ -34,13 +34,14 @@ Sous Linux, NotesGraph enregistre son lanceur et son icône dans le répertoire 
 | Retrouver un endroit | **Repères** → **+ Ajouter** enregistre la vue et le zoom. Cliquer sur le nom pour y revenir |
 | Replier ou déplier les repères | **›** dans le panneau, **‹** sur le bord droit, ou le bouton **Repères** dans la barre du haut |
 | Annuler ou rétablir une modification | **Ctrl+Z** ou **Ctrl+Y**, disponibles aussi dans **Édition** |
+| Revenir à une révision, y compris sur une autre branche | **Édition** → **Historique…**, puis cliquer sur la révision |
 | Transformer une zone en note éditable | **OCR**, puis encadrer le texte à reconnaître et valider la transcription |
 
 Sous Linux avec Wayland, la pointe du stylet sert à cliquer et à glisser. Les boutons latéraux font un clic droit. Maintenez l’un d’eux et déplacez le stylet pour déplacer la vue. Choisissez **Stylo** pour dessiner et réglez l’épaisseur dans la barre d’outils.
 
 Les stylos enregistrés mémorisent la couleur, son opacité et l’épaisseur. Ils sont disponibles dans tous les tableaux après redémarrage. Pour actualiser un stylo personnalisé, enregistrez les nouveaux réglages sous son nom et cliquez sur **Mettre à jour**.
 
-L’historique s’applique aux modifications du contenu et aux repères du fichier ouvert, y compris dans ses sous-tableaux. Un trait ou un déplacement groupé compte pour une action. Ouvrir un autre fichier ou relancer NotesGraph repart avec un historique vide.
+L’historique s’applique aux modifications du contenu et aux repères du fichier ouvert, y compris dans ses sous-tableaux. Un trait ou un déplacement groupé compte pour une action. Modifier le tableau après une annulation crée une branche. Le panneau affiche les branches et surligne la révision active. Cliquer sur une révision restaure cet état du fichier et le tableau associé. La sauvegarde automatique enregistre l’état courant. **Ctrl+Y** reprend la dernière branche empruntée depuis le point de bifurcation. Ouvrir un autre fichier ou relancer NotesGraph repart avec un historique vide.
 
 Les notes s’ajustent à la largeur et à la hauteur du texte. Les longues lignes reviennent automatiquement à la ligne. Dans l’éditeur, vous pouvez régler la taille du texte, les dimensions minimales de la carte et les alignements horizontal et vertical. Les couleurs du texte et du fond se règlent indépendamment avec le sélecteur ou les champs rouge, vert, bleu et alpha. Un alpha de 0 rend la couleur transparente, et **Auto** utilise la couleur du thème.
 

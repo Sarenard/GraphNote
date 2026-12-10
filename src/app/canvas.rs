@@ -84,15 +84,12 @@ impl NotesGraph {
                     .edit(ui, &camera, self.viewport, self.document.active_mut())
         {
             match edit {
-                SelectionEdit::Move(origins) => {
-                    self.edits.moved(self.document.active_id(), origins)
-                }
+                SelectionEdit::Move(origins) => self.edits.moved(&self.document, origins),
                 SelectionEdit::Transform(originals) => {
-                    self.edits.transformed(self.document.active_id(), originals);
+                    self.edits.transformed(&self.document, originals);
                 }
                 SelectionEdit::ResizeNote(index, original) => {
-                    self.edits
-                        .resized_note(self.document.active_id(), index, original);
+                    self.edits.resized_note(&self.document, index, original);
                 }
                 SelectionEdit::Delete(indices) => {
                     self.edits.delete_items(&mut self.document, indices)

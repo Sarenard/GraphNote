@@ -208,7 +208,7 @@ impl Drawing {
         Some(bounds)
     }
 
-    pub(super) fn is_arrow(&self) -> bool {
+    pub(crate) fn is_arrow(&self) -> bool {
         matches!(self.path.as_ref(), DrawingPath::Arrow { .. })
     }
 

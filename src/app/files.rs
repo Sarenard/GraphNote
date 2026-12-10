@@ -189,7 +189,8 @@ impl NotesGraph {
             self.recent_files.truncate(2);
         }
         self.storage = storage;
-        self.edits = EditHistory::default();
+        self.edits = EditHistory::new(self.document.active_id());
+        self.history_panel.reset();
         self.refresh_canvas(ctx);
     }
 

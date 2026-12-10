@@ -2,7 +2,7 @@ use eframe::egui::{self, Event, Key, Modifiers};
 
 use crate::{
     board::items::{ImageBlock, Item, NoteColor, NoteKind, NoteStyle, TextNote},
-    document::{clipboard, history::EditHistory},
+    document::{CanvasId, clipboard, history::EditHistory},
 };
 
 use super::{
@@ -146,17 +146,21 @@ impl NotesGraph {
                 return;
             }
         };
-        if !changed {
-            return;
+        if changed {
+            self.after_history_change(ctx, active);
         }
+    }
 
+    pub(super) fn after_history_change(&mut self, ctx: &egui::Context, previous_canvas: CanvasId) {
+        self.paste_job = None;
+        self.menu_text_paste = false;
         self.pen_anchor = None;
         self.history.retain(|location| {
             location.file.as_deref() != Some(self.storage.path())
                 || self.document.contains(location.id)
         });
         self.storage.changed();
-        if self.document.active_id() != active {
+        if self.document.active_id() != previous_canvas {
             self.refresh_canvas(ctx);
         } else {
             self.selection.clear();

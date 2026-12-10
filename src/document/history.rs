@@ -1,28 +1,44 @@
-use std::io;
+use std::{collections::HashMap, io};
 
 use crate::board::{
     camera::Zoom,
     coordinates::WorldPoint,
-    items::{Item, ItemPosition, NoteDimensions},
+    items::{Item, ItemPosition, NoteDimensions, NoteKind},
     link::{CanvasTarget, LinkBlock},
 };
 
-use super::{Board, CanvasId, Document, Waypoint};
+use super::{Board, CanvasId, Document, ROOT, Waypoint};
 
 pub enum LinkDestination {
     New(String),
     Existing(CanvasTarget),
 }
 
-#[derive(Default)]
+pub(crate) type RevisionId = usize;
+pub(crate) const INITIAL_REVISION: RevisionId = 0;
+
 pub struct EditHistory {
-    undo: Vec<Revision>,
-    redo: Vec<Revision>,
+    revisions: Vec<Revision>,
+    current: RevisionId,
+    canvas_names: HashMap<CanvasId, String>,
 }
 
 struct Revision {
+    parent: RevisionId,
+    depth: usize,
+    children: Vec<RevisionId>,
+    preferred_child: Option<RevisionId>,
     canvas: CanvasId,
-    change: Change,
+    title: &'static str,
+    // Traversing this edge swaps the operation with its inverse. Each branch
+    // stores only the data needed to cross its edges in the current state.
+    change: Option<Change>,
+}
+
+impl Default for EditHistory {
+    fn default() -> Self {
+        Self::new(ROOT)
+    }
 }
 
 enum Change {
@@ -223,15 +239,61 @@ impl Change {
 }
 
 impl EditHistory {
+    pub(crate) fn new(canvas: CanvasId) -> Self {
+        Self {
+            revisions: vec![Revision {
+                parent: INITIAL_REVISION,
+                depth: 0,
+                children: Vec::new(),
+                preferred_child: None,
+                canvas,
+                title: "État à l’ouverture",
+                change: None,
+            }],
+            current: INITIAL_REVISION,
+            canvas_names: HashMap::new(),
+        }
+    }
+
+    pub(crate) fn current(&self) -> RevisionId {
+        self.current
+    }
+
+    pub(crate) fn revision_count(&self) -> usize {
+        self.revisions.len()
+    }
+
+    pub(crate) fn children_of(&self, revision: RevisionId) -> &[RevisionId] {
+        &self.revisions[revision].children
+    }
+
+    pub(crate) fn describe(&self, revision: RevisionId) -> (&'static str, Option<&str>) {
+        let revision = &self.revisions[revision];
+        let name = self.canvas_names.get(&revision.canvas).map(String::as_str);
+        (revision.title, name)
+    }
+
     pub fn can_undo(&self) -> bool {
-        !self.undo.is_empty()
+        self.current != INITIAL_REVISION
     }
 
     pub fn can_redo(&self) -> bool {
-        !self.redo.is_empty()
+        self.revisions[self.current].preferred_child.is_some()
     }
 
     pub fn put_item(&mut self, document: &mut Document, index: Option<usize>, item: Item) -> bool {
+        let title = match (item.content(), index) {
+            (Item::Drawing(drawing), None) if drawing.is_arrow() => "Tracé d’une flèche",
+            (Item::Drawing(_), None) => "Trait de stylo",
+            (Item::Note(note), None) if note.kind == NoteKind::Latex => "Ajout d’une formule",
+            (Item::Note(_), None) => "Ajout d’une note",
+            (Item::Note(_), Some(_)) => "Modification d’une note",
+            (Item::Image(_), None) => "Ajout d’une image",
+            (Item::Image(_), Some(_)) => "Modification d’une image",
+            (Item::Fill(_), None) => "Remplissage",
+            (_, None) => "Ajout d’un objet",
+            (_, Some(_)) => "Modification d’un objet",
+        };
         let item = if let Some(index) = index {
             item.with_placement_of(&document.active().items[index])
         } else {
@@ -240,19 +302,30 @@ impl EditHistory {
         let Some(edit) = ListEdit::put(&document.active().items, index, item) else {
             return false;
         };
-        self.apply(document, Change::Items(edit));
+        self.apply(document, title, Change::Items(edit));
         true
     }
 
     pub fn delete_items(&mut self, document: &mut Document, indices: Vec<usize>) {
-        self.apply(document, Change::Items(ListEdit::Delete(indices)));
+        if !indices.is_empty() {
+            self.apply(
+                document,
+                "Suppression d’objets",
+                Change::Items(ListEdit::Delete(indices)),
+            );
+        }
     }
 
-    pub fn replace_items(&mut self, document: &mut Document, entries: Vec<(usize, Item)>) -> bool {
-        if entries.is_empty() {
+    pub fn group_items(&mut self, document: &mut Document, entries: Vec<(usize, Item)>) -> bool {
+        let Some((_, first)) = entries.first() else {
             return false;
-        }
-        self.apply(document, Change::ReplaceItems(entries));
+        };
+        let title = if first.group_id().is_some() {
+            "Groupement"
+        } else {
+            "Dégrouper"
+        };
+        self.apply(document, title, Change::ReplaceItems(entries));
         true
     }
 
@@ -261,48 +334,67 @@ impl EditHistory {
         document: &mut Document,
         entries: Vec<(usize, Vec<Item>)>,
     ) -> bool {
-        if entries.iter().all(|(_, parts)| parts.len() == 1) {
-            return self.replace_items(
-                document,
+        if entries.is_empty() {
+            return false;
+        }
+        let change = if entries.iter().all(|(_, parts)| parts.len() == 1) {
+            Change::ReplaceItems(
                 entries
                     .into_iter()
                     .map(|(index, mut parts)| (index, parts.pop().unwrap()))
                     .collect(),
-            );
-        }
-        let splices = entries
-            .into_iter()
-            .map(|(index, insert)| ItemSplice {
-                index,
-                remove: 1,
-                insert,
-            })
-            .collect();
-        self.apply(document, Change::SpliceItems(splices));
+            )
+        } else {
+            Change::SpliceItems(
+                entries
+                    .into_iter()
+                    .map(|(index, insert)| ItemSplice {
+                        index,
+                        remove: 1,
+                        insert,
+                    })
+                    .collect(),
+            )
+        };
+        self.apply(document, "Gomme par zone", change);
         true
     }
 
     pub fn append_items(&mut self, document: &mut Document, items: Vec<Item>) {
-        let start = document.active().items.len();
-        let entries = (start..).zip(items).collect();
-        self.apply(document, Change::Items(ListEdit::Insert(entries)));
+        if !items.is_empty() {
+            let start = document.active().items.len();
+            let entries = (start..).zip(items).collect();
+            self.apply(
+                document,
+                "Ajout d’objets",
+                Change::Items(ListEdit::Insert(entries)),
+            );
+        }
     }
 
-    pub fn moved(&mut self, canvas: CanvasId, origins: Vec<(usize, ItemPosition)>) {
-        self.record(canvas, Change::Move(origins));
+    pub fn moved(&mut self, document: &Document, origins: Vec<(usize, ItemPosition)>) {
+        self.record(document, "Déplacement d’objets", Change::Move(origins));
     }
 
     pub(crate) fn resized_note(
         &mut self,
-        canvas: CanvasId,
+        document: &Document,
         index: usize,
         original: NoteDimensions,
     ) {
-        self.record(canvas, Change::ResizeNote(index, original));
+        self.record(
+            document,
+            "Redimensionnement d’une note",
+            Change::ResizeNote(index, original),
+        );
     }
 
-    pub fn transformed(&mut self, canvas: CanvasId, originals: Vec<(usize, Item)>) {
-        self.record(canvas, Change::ReplaceItems(originals));
+    pub fn transformed(&mut self, document: &Document, originals: Vec<(usize, Item)>) {
+        self.record(
+            document,
+            "Transformation d’objets",
+            Change::ReplaceItems(originals),
+        );
     }
 
     pub fn put_waypoint(
@@ -314,12 +406,21 @@ impl EditHistory {
         let Some(edit) = ListEdit::put(&document.active().waypoints, index, waypoint) else {
             return false;
         };
-        self.apply(document, Change::Waypoint(edit));
+        let title = if index.is_some() {
+            "Modification d’un repère"
+        } else {
+            "Ajout d’un repère"
+        };
+        self.apply(document, title, Change::Waypoint(edit));
         true
     }
 
     pub fn delete_waypoint(&mut self, document: &mut Document, index: usize) {
-        self.apply(document, Change::Waypoint(ListEdit::Delete(vec![index])));
+        self.apply(
+            document,
+            "Suppression d’un repère",
+            Change::Waypoint(ListEdit::Delete(vec![index])),
+        );
     }
 
     pub fn put_link(
@@ -361,53 +462,117 @@ impl EditHistory {
         } else {
             Change::Items(inverse)
         };
-        self.record(document.active_id(), change);
+        let title = match (child, index) {
+            (Some(_), _) => "Création d’un sous-tableau",
+            (None, Some(_)) => "Modification d’un lien",
+            (None, None) => "Ajout d’un lien",
+        };
+        self.record(document, title, change);
         Ok(true)
     }
 
     pub fn undo(&mut self, document: &mut Document) -> bool {
-        Self::step(document, &mut self.undo, &mut self.redo)
-    }
-
-    pub fn redo(&mut self, document: &mut Document) -> bool {
-        Self::step(document, &mut self.redo, &mut self.undo)
-    }
-
-    fn step(document: &mut Document, from: &mut Vec<Revision>, to: &mut Vec<Revision>) -> bool {
-        let Some(Revision { canvas, change }) = from.pop() else {
+        if !self.can_undo() {
             return false;
-        };
-        document.activate(canvas).expect("tableau de la révision");
-        to.push(Revision {
-            canvas,
-            change: change.apply(document).without_previews(),
-        });
+        }
+        let revision = self.current;
+        let parent = self.revisions[revision].parent;
+        self.cross_edge(document, revision);
+        self.revisions[parent].preferred_child = Some(revision);
+        self.current = parent;
         true
     }
 
-    fn apply(&mut self, document: &mut Document, change: Change) {
-        let inverse = change.apply(document);
-        self.record(document.active_id(), inverse);
+    pub fn redo(&mut self, document: &mut Document) -> bool {
+        let Some(revision) = self.revisions[self.current].preferred_child else {
+            return false;
+        };
+        self.redo_to(document, revision);
+        true
     }
 
-    fn record(&mut self, canvas: CanvasId, inverse: Change) {
-        self.redo.clear();
-        self.undo.push(Revision {
+    pub(crate) fn checkout(&mut self, document: &mut Document, target: RevisionId) -> bool {
+        if target >= self.revisions.len() || target == self.current {
+            return false;
+        }
+        // Align both paths by depth, then find their shared ancestor.
+        let mut ancestor = self.current;
+        let mut next = target;
+        let mut forward = Vec::new();
+        while self.revisions[ancestor].depth > self.revisions[next].depth {
+            ancestor = self.revisions[ancestor].parent;
+        }
+        while self.revisions[next].depth > self.revisions[ancestor].depth {
+            forward.push(next);
+            next = self.revisions[next].parent;
+        }
+        while ancestor != next {
+            forward.push(next);
+            next = self.revisions[next].parent;
+            ancestor = self.revisions[ancestor].parent;
+        }
+        while self.current != ancestor {
+            self.undo(document);
+        }
+        for revision in forward.into_iter().rev() {
+            self.redo_to(document, revision);
+        }
+        document
+            .activate(self.revisions[target].canvas)
+            .expect("tableau de la révision");
+        true
+    }
+
+    fn redo_to(&mut self, document: &mut Document, revision: RevisionId) {
+        debug_assert_eq!(self.revisions[revision].parent, self.current);
+        self.cross_edge(document, revision);
+        self.revisions[self.current].preferred_child = Some(revision);
+        self.current = revision;
+    }
+
+    fn cross_edge(&mut self, document: &mut Document, revision: RevisionId) {
+        let revision = &mut self.revisions[revision];
+        document
+            .activate(revision.canvas)
+            .expect("tableau de la révision");
+        let change = revision.change.take().expect("modification de la révision");
+        revision.change = Some(change.apply(document).without_previews());
+    }
+
+    fn apply(&mut self, document: &mut Document, title: &'static str, change: Change) {
+        let inverse = change.apply(document);
+        self.record(document, title, inverse);
+    }
+
+    fn record(&mut self, document: &Document, title: &'static str, inverse: Change) {
+        let canvas = document.active_id();
+        self.canvas_names
+            .entry(canvas)
+            .or_insert_with(|| document.active().name.clone());
+        let id = self.revisions.len();
+        let parent = &mut self.revisions[self.current];
+        let depth = parent.depth + 1;
+        parent.children.push(id);
+        parent.preferred_child = Some(id);
+        self.revisions.push(Revision {
+            parent: self.current,
+            depth,
+            children: Vec::new(),
+            preferred_child: None,
             canvas,
-            change: inverse.without_previews(),
+            title,
+            change: Some(inverse.without_previews()),
         });
+        self.current = id;
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        board::{
-            camera::Camera,
-            items::{Drawing, DrawingPath, NoteKind, TextNote},
-        },
-        document::ROOT,
+    use crate::board::{
+        camera::Camera,
+        items::{Drawing, DrawingPath, NoteKind, TextNote},
     };
 
     fn note(text: &str) -> Item {
@@ -427,23 +592,41 @@ mod tests {
     }
 
     #[test]
-    fn undo_restores_batch_order_and_new_edits_clear_redo() {
+    fn branches_preserve_alternative_edits_and_redo_follows_the_last_branch() {
         let mut document = Document::default();
         document.active_mut().items = vec![note("a"), note("b"), note("c"), note("d")];
         let mut history = EditHistory::default();
 
         history.delete_items(&mut document, vec![0, 2]);
+        let deletion = history.current();
         assert_eq!(sources(&document), ["b", "d"]);
         assert!(history.undo(&mut document));
         assert_eq!(sources(&document), ["a", "b", "c", "d"]);
 
         assert!(!history.put_item(&mut document, Some(0), note("a")));
         assert!(history.redo(&mut document));
-        assert_eq!(sources(&document), ["b", "d"]);
+        assert_eq!(history.current(), deletion);
         assert!(history.undo(&mut document));
         assert!(history.put_item(&mut document, Some(0), note("édité")));
-        assert!(!history.redo(&mut document));
+        let replacement = history.current();
+        assert_eq!(
+            history.children_of(INITIAL_REVISION),
+            [deletion, replacement]
+        );
+        assert!(!history.can_redo());
         assert_eq!(sources(&document), ["édité", "b", "c", "d"]);
+
+        assert!(history.checkout(&mut document, deletion));
+        assert_eq!(sources(&document), ["b", "d"]);
+        assert!(history.undo(&mut document));
+        assert!(history.redo(&mut document));
+        assert_eq!(history.current(), deletion);
+
+        assert!(history.checkout(&mut document, replacement));
+        assert_eq!(sources(&document), ["édité", "b", "c", "d"]);
+        assert!(!history.checkout(&mut document, replacement));
+        assert!(!history.checkout(&mut document, usize::MAX));
+        assert_eq!(history.current(), replacement);
     }
 
     #[test]
@@ -464,7 +647,7 @@ mod tests {
         let mut document = Document::default();
         let mut history = EditHistory::default();
         history.append_items(&mut document, vec![note("a"), note("b"), note("c")]);
-        assert!(history.replace_items(
+        assert!(history.group_items(
             &mut document,
             vec![
                 (0, note("a").with_group(Some(1))),
@@ -533,7 +716,7 @@ mod tests {
         let after = serde_json::to_value(&document.active().items).unwrap();
 
         let mut history = EditHistory::default();
-        history.moved(ROOT, origins);
+        history.moved(&document, origins);
         assert!(history.undo(&mut document));
         assert_eq!(
             serde_json::to_value(&document.active().items).unwrap(),
@@ -585,6 +768,63 @@ mod tests {
         let mut reopened = Document::read(saved.as_slice()).unwrap();
         let next = reopened.add_child("Autre".into()).unwrap();
         assert!(next > chapter);
+    }
+
+    #[test]
+    fn checkout_restores_only_the_subtable_of_the_selected_branch() {
+        let mut document = Document::default();
+        let mut history = EditHistory::default();
+        let add_chapter = |history: &mut EditHistory, document: &mut Document, name: &str| {
+            assert!(
+                history
+                    .put_link(
+                        document,
+                        None,
+                        WorldPoint::ZERO,
+                        Zoom::default(),
+                        name.to_owned(),
+                        LinkDestination::New(name.to_owned()),
+                    )
+                    .unwrap()
+            );
+            let revision = history.current();
+            let child = document.choices()[1].id;
+            document.activate(child).unwrap();
+            assert!(history.put_item(document, None, note(name)));
+            (child, revision, history.current())
+        };
+
+        let (first_canvas, first_creation, first_note) =
+            add_chapter(&mut history, &mut document, "Première branche");
+        assert!(history.put_item(&mut document, None, note("Suite")));
+        let first_end = history.current();
+        assert!(history.checkout(&mut document, INITIAL_REVISION));
+        assert_eq!(document.active_id(), ROOT);
+        assert!(!document.contains(first_canvas));
+        let (second_canvas, _, second_note) =
+            add_chapter(&mut history, &mut document, "Deuxième branche");
+        assert!(second_canvas > first_canvas);
+        assert_eq!(history.describe(first_note).1, Some("Première branche"));
+
+        assert!(history.checkout(&mut document, first_end));
+        assert_eq!(document.active_id(), first_canvas);
+        assert_eq!(sources(&document), ["Première branche", "Suite"]);
+        assert!(!document.contains(second_canvas));
+        document.check().unwrap();
+
+        assert!(history.checkout(&mut document, first_creation));
+        assert_eq!(document.active_id(), ROOT);
+        assert!(document.contains(first_canvas));
+        assert_eq!(document.active().items.len(), 1);
+        assert!(history.redo(&mut document));
+        assert_eq!(history.current(), first_note);
+        assert_eq!(sources(&document), ["Première branche"]);
+
+        assert!(history.checkout(&mut document, second_note));
+        assert_eq!(document.active_id(), second_canvas);
+        assert_eq!(sources(&document), ["Deuxième branche"]);
+        assert!(!document.contains(first_canvas));
+        document.check().unwrap();
     }
 
     #[test]

@@ -4,6 +4,8 @@ OPTIMISE OPTIMISE OPTIMISE. Laisse ce truc dans les TODO, mais ne le run qu'une 
 
 # Fait
 
+Ajouter un historique d’annulation et de rétablissement en arbre, parcourable depuis le menu Édition.
+
 Réutiliser le maillage de la grille à vue fixe, filtrer plus vite les objets entièrement visibles et charger les tableaux sans construire d’arbre JSON intermédiaire.
 
 Fais en sorte que si jamais j'utilise la gomme dans un objet et que je fais un trou (genre rends le truc non connexe), ça le transforme en 2 objets distincts (notemment au niveau de la sélection). Et que si j'efface complètement un truc ça disparaisse effectivement, aussi.
