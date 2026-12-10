@@ -136,7 +136,7 @@ impl NoteStyle {
             && self.font_size > 0.0
             && [self.min_width, self.min_height]
                 .into_iter()
-                .all(|side| side.is_finite() && side >= self.min_side())
+                .all(|side| side.is_finite() && side >= 0.0)
     }
 }
 

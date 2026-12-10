@@ -297,10 +297,11 @@ impl NotesGraph {
         let response = response
             .on_hover_cursor(CursorIcon::ResizeVertical)
             .on_hover_text("Glissez vers le haut pour zoomer, vers le bas pour dézoomer");
-        let (origin, position, down, focused) = ui.input(|input| {
+        let (origin, position, motion, down, focused) = ui.input(|input| {
             (
                 input.pointer.press_origin(),
                 input.pointer.interact_pos(),
+                input.pointer.motion(),
                 input.pointer.primary_down(),
                 input.focused,
             )
@@ -309,12 +310,16 @@ impl NotesGraph {
             self.zoom_drag = origin.map(|point| point.y);
         }
         if let Some(previous) = self.zoom_drag {
-            if focused && let Some(position) = position {
-                let doublings = ((previous - position.y) / 100.0).clamp(-20.0, 20.0);
+            if focused {
+                let delta = motion.map_or_else(
+                    || position.map_or(0.0, |position| position.y - previous),
+                    |motion| motion.y,
+                );
+                let doublings = (-delta / 100.0).clamp(-20.0, 20.0);
                 if doublings != 0.0 {
                     self.zoom_at_center(doublings.exp2());
                 }
-                self.zoom_drag = Some(position.y);
+                self.zoom_drag = Some(position.map_or(previous, |position| position.y));
             }
             if !down || !focused {
                 self.zoom_drag = None;

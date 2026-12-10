@@ -9,7 +9,7 @@ use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
 
-use super::{NotesGraph, Tool};
+use super::{NotesGraph, Tool, size_control::POSITIVE_SIZE};
 
 pub(super) const DEFAULT_WIDTH: f32 = 2.6;
 
@@ -70,7 +70,7 @@ impl SavedPresets {
             || BUILT_INS
                 .iter()
                 .any(|(built_in, _)| same_name(built_in, name))
-            || !(0.5..=64.0).contains(&style.width)
+            || !POSITIVE_SIZE.contains(&style.width)
         {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -123,7 +123,7 @@ fn read_presets(path: &Path) -> io::Result<Vec<NamedPreset>> {
     let presets: Vec<NamedPreset> = serde_json::from_reader(BufReader::new(file))?;
     if presets
         .iter()
-        .any(|preset| preset.name.trim().is_empty() || !(0.5..=64.0).contains(&preset.style.width))
+        .any(|preset| preset.name.trim().is_empty() || !POSITIVE_SIZE.contains(&preset.style.width))
     {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,

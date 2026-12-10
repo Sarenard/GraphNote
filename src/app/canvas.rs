@@ -20,6 +20,7 @@ use super::{
     navigation::Navigation,
     ocr::Ocr,
     selection::{SelectionEdit, SelectionView, hit_test},
+    size_control::scale_size,
     theme::{ACCENT, Palette},
 };
 
@@ -399,8 +400,10 @@ impl NotesGraph {
                     && input.modifiers.ctrl
                     && input.raw_scroll_delta.y != 0.0
                 {
-                    let factor = (input.raw_scroll_delta.y * 0.002).exp();
-                    self.brush_width = (self.brush_width * factor).clamp(0.5, 64.0);
+                    self.brush_width = scale_size(
+                        self.brush_width,
+                        f64::from(input.raw_scroll_delta.y) * 0.002,
+                    );
                     return true;
                 }
                 let pinch: f32 = input

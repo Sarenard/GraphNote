@@ -13,6 +13,7 @@ use super::{
     eraser::EraserMode,
     file_loading::Destination,
     link_editor::show_choices,
+    size_control::{POSITIVE_SIZE, size_control},
     theme::{Palette, chrome},
     waypoints::{self, WaypointAction, WaypointEditor},
 };
@@ -60,15 +61,12 @@ impl NotesGraph {
                     self.show_ink_picker(ui, available, palette.ink);
                     self.show_pen_presets(ui, available);
                     if matches!(self.tool, Tool::Pen | Tool::Arrow) {
-                        ui.add_enabled(
-                            available,
-                            egui::DragValue::new(&mut self.brush_width)
-                                .range(0.5..=64.0)
-                                .speed(0.25)
-                                .fixed_decimals(1)
-                                .suffix(" px"),
-                        )
-                        .on_hover_text("Épaisseur du prochain trait à l’écran · Ctrl + molette");
+                        ui.add_enabled_ui(available, |ui| {
+                            size_control(ui, &mut self.brush_width, POSITIVE_SIZE, "", " px")
+                                .on_hover_text(
+                                    "Épaisseur du prochain trait à l’écran · Ctrl + molette",
+                                );
+                        });
                     }
                     if self.tool == Tool::Eraser {
                         ui.add_enabled_ui(available, |ui| {

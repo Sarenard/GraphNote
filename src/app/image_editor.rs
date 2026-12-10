@@ -2,7 +2,11 @@ use egui::{self, Context, DragValue, Id, Key, Modal, Modifiers, Vec2};
 
 use crate::board::items::{ImageBlock, Item};
 
-use super::{NotesGraph, editor::EditorAction};
+use super::{
+    NotesGraph,
+    editor::EditorAction,
+    size_control::{POSITIVE_SIZE, size_control},
+};
 
 pub(super) struct ImageEditor {
     index: usize,
@@ -13,7 +17,7 @@ pub(super) struct ImageEditor {
 }
 
 impl ImageEditor {
-    const MAX_DIMENSION: f64 = (f32::MAX / 4.0) as f64;
+    const MAX_DIMENSION: f32 = f32::MAX / 4.0;
 
     fn new(index: usize, image: &ImageBlock) -> Self {
         let dimensions = [f64::from(image.size.x), f64::from(image.size.y)];
@@ -26,6 +30,30 @@ impl ImageEditor {
         }
     }
 
+    fn show_dimension(&mut self, ui: &mut egui::Ui, axis: usize) {
+        let factor = if axis == 0 {
+            self.ratio.recip()
+        } else {
+            self.ratio
+        };
+        let minimum = *POSITIVE_SIZE.start();
+        let range = if self.keep_ratio {
+            ((f64::from(minimum) / factor) as f32).max(minimum)
+                ..=((f64::from(Self::MAX_DIMENSION) / factor) as f32).min(Self::MAX_DIMENSION)
+        } else {
+            minimum..=Self::MAX_DIMENSION
+        };
+        let mut size = self.dimensions[axis] as f32;
+        let previous = size;
+        size_control(ui, &mut size, range, "", " px");
+        if size != previous {
+            self.dimensions[axis] = f64::from(size);
+            if self.keep_ratio {
+                self.dimensions[1 - axis] = f64::from(size) * factor;
+            }
+        }
+    }
+
     fn show(&mut self, ctx: &Context) -> EditorAction {
         let confirm = ctx.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::Enter));
         let dialog = Modal::new(Id::new("image_editor")).show(ctx, |ui| {
@@ -34,15 +62,7 @@ impl ImageEditor {
             egui::Grid::new("image_dimensions").show(ui, |ui| {
                 ui.label("Largeur");
                 ui.horizontal(|ui| {
-                    let width = ui.add(
-                        DragValue::new(&mut self.dimensions[0])
-                            .range(f64::from(f32::MIN_POSITIVE)..=Self::MAX_DIMENSION)
-                            .max_decimals(2)
-                            .suffix(" px"),
-                    );
-                    if width.changed() && self.keep_ratio {
-                        self.dimensions[1] = self.dimensions[0] / self.ratio;
-                    }
+                    self.show_dimension(ui, 0);
                     if ui
                         .checkbox(&mut self.keep_ratio, "Garder les proportions")
                         .changed()
@@ -53,15 +73,7 @@ impl ImageEditor {
                 ui.end_row();
 
                 ui.label("Hauteur");
-                let height = ui.add(
-                    DragValue::new(&mut self.dimensions[1])
-                        .range(f64::from(f32::MIN_POSITIVE)..=Self::MAX_DIMENSION)
-                        .max_decimals(2)
-                        .suffix(" px"),
-                );
-                if height.changed() && self.keep_ratio {
-                    self.dimensions[0] = self.dimensions[1] * self.ratio;
-                }
+                self.show_dimension(ui, 1);
                 ui.end_row();
 
                 ui.label("Rotation");
@@ -82,7 +94,7 @@ impl ImageEditor {
             });
 
             let valid = self.dimensions.iter().all(|&value| {
-                (f64::from(f32::MIN_POSITIVE)..=Self::MAX_DIMENSION).contains(&value)
+                (*POSITIVE_SIZE.start()..=Self::MAX_DIMENSION).contains(&(value as f32))
             });
             ui.separator();
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
