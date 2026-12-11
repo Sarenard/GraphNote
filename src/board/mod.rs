@@ -1,6 +1,6 @@
 pub mod camera;
 pub mod coordinates;
-mod formula;
+pub(crate) mod formula;
 pub mod items;
 pub mod link;
 mod vector;

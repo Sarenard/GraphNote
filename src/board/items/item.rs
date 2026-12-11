@@ -172,7 +172,8 @@ impl Item {
             Self::Note(note) => {
                 !note.source.trim().is_empty()
                     && note.style.is_valid()
-                    && (note.kind != NoteKind::Latex || note.source.chars().count() <= 4096)
+                    && (note.kind != NoteKind::Latex
+                        || note.source.chars().count() <= crate::board::formula::MAX_SOURCE_CHARS)
             }
             Self::Drawing(drawing) => drawing.is_valid(),
             Self::Fill(fill) => fill.is_valid(),

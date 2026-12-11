@@ -75,14 +75,20 @@ impl NoteEditor {
         let confirm = consume_note_confirmation(ctx);
         let dialog = Modal::new(Id::new("note_editor")).show(ctx, |ui| {
             ui.set_width(410.0);
-            let formula = self.kind == NoteKind::Latex;
-            ui.heading(match (formula, self.index.is_some()) {
-                (false, false) => "Nouvelle note",
-                (false, true) => "Modifier la note",
-                (true, false) => "Nouvelle formule LaTeX",
-                (true, true) => "Modifier la formule LaTeX",
+            ui.heading(if self.index.is_some() {
+                "Modifier la note"
+            } else {
+                "Nouvelle note"
+            });
+            ui.horizontal(|ui| {
+                let plain = ui.selectable_value(&mut self.kind, NoteKind::Text, "Texte");
+                let latex = ui.selectable_value(&mut self.kind, NoteKind::Latex, "LaTeX");
+                if plain.changed() || latex.changed() {
+                    self.error = None;
+                }
             });
             ui.add_space(8.0);
+            let formula = self.kind == NoteKind::Latex;
             let mut field = TextEdit::multiline(&mut self.source)
                 .return_key(NOTE_NEWLINE)
                 .desired_width(f32::INFINITY)
@@ -90,7 +96,7 @@ impl NoteEditor {
             field = if formula {
                 field
                     .code_editor()
-                    .char_limit(4096)
+                    .char_limit(crate::board::formula::MAX_SOURCE_CHARS)
                     .hint_text(r"Coucou $1+1=2$ ou \frac{1}{2}")
             } else {
                 field.hint_text("Écrivez votre note…")
@@ -98,6 +104,12 @@ impl NoteEditor {
             let input = ui.add(field);
             if input.changed() {
                 self.error = None;
+            }
+            if formula
+                && !self.source.trim().is_empty()
+                && ui.button("Copier le code LaTeX").clicked()
+            {
+                ctx.copy_text(self.source.clone());
             }
             if let Some(error) = &self.error {
                 ui.colored_label(ui.visuals().error_fg_color, error);
