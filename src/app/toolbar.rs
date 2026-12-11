@@ -14,6 +14,7 @@ use super::{
     eraser::EraserMode,
     files::FileAction,
     history_graph::HistoryGraph,
+    settings::SettingsEditor,
     theme::{ACCENT, Palette, chrome},
 };
 
@@ -154,6 +155,11 @@ impl NotesGraph {
                             }
                         });
                         ui.menu_button("Édition", |ui| {
+                            if ui.add_enabled(available, Button::new("Paramètres…")).clicked() {
+                                self.settings = Some(SettingsEditor::new(self.preferences));
+                                ui.close();
+                            }
+                            ui.separator();
                             if ui
                                 .add_enabled(available, Button::new("Arbre de l’historique…"))
                                 .clicked()

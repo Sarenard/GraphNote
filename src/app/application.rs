@@ -30,6 +30,7 @@ use super::{
     pdf::PdfImport,
     pen_presets::PenPresets,
     selection::Selection,
+    settings::{Preferences, SettingsEditor},
     theme::Palette,
     tool::Tool,
     waypoints::WaypointEditor,
@@ -62,6 +63,8 @@ pub struct NotesGraph {
     pub(super) new_notes_without_box: bool,
     pub(super) brush_width: f32,
     pub(super) editor: Option<NoteEditor>,
+    pub(super) preferences: Preferences,
+    pub(super) settings: Option<SettingsEditor>,
     pub(super) inline_note: Option<InlineNote>,
     pub(super) image_editor: Option<ImageEditor>,
     pub(super) link_editor: Option<LinkEditor>,
@@ -118,6 +121,8 @@ impl NotesGraph {
             new_notes_without_box: true,
             brush_width: super::pen_presets::DEFAULT_WIDTH,
             editor: None,
+            preferences: Preferences::load(),
+            settings: None,
             inline_note: None,
             image_editor: None,
             link_editor: None,
@@ -184,6 +189,7 @@ impl eframe::App for NotesGraph {
             .show(ctx, |ui| self.show_canvas(ui, palette, menu_was_open));
         self.show_history_graph(ctx, palette);
         self.show_editor(ctx, palette);
+        self.show_settings(ctx);
         self.pen_presets.show_editor(ctx);
         self.show_image_editor(ctx);
         self.show_waypoint_editor(ctx);
@@ -219,7 +225,7 @@ impl eframe::App for NotesGraph {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         #[cfg(target_os = "linux")]
         drop(self.wayland_tablet.take());
-        self.finish_inline_note();
+        self.finish_inline_note(Palette::new(self.document.dark).ink);
         self.selection.cancel_move(self.document.active_mut());
         if !self.discard_changes
             && !self.storage.flush(&self.document)
@@ -249,6 +255,7 @@ impl NotesGraph {
 
     pub(super) fn modal_open(&self) -> bool {
         self.editor.is_some()
+            || self.settings.is_some()
             || self.history_graph.is_some()
             || self.pen_presets.is_editing()
             || self.image_editor.is_some()

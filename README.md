@@ -46,7 +46,9 @@ L’historique s’applique aux modifications du contenu et aux repères du fich
 
 Les notes s’ajustent à la largeur et à la hauteur du texte. Les longues lignes reviennent automatiquement à la ligne. Dans l’éditeur, vous pouvez régler la taille du texte, les dimensions minimales de la carte et les alignements horizontal et vertical. Les couleurs du texte et du fond se règlent indépendamment avec le sélecteur ou les champs rouge, vert, bleu et alpha. Un alpha de 0 rend la couleur transparente, et **Auto** utilise la couleur du thème.
 
-En mode **LaTeX**, saisissez par exemple `Coucou $1+1=2$` pour insérer une formule dans une phrase. Entourez une formule de `$$` pour lui donner sa propre ligne. Une formule seule peut être saisie directement.
+La saisie directe et le collage utilisent **Texte et LaTeX** par défaut. Pour changer ce choix, ouvrez **Édition → Paramètres… → Écriture par défaut**. Les outils **Texte** et **LaTeX** permettent de choisir le mode pour une note précise.
+
+Écrivez du texte avec `Coucou $1+1=2$` ou `Coucou \(1+1=2\)`. Pour une formule sur sa propre ligne, utilisez `\[ … \]`, `$$…$$` ou un environnement comme `align*`. Une formule seule peut être saisie directement, par exemple `\sqrt{\frac{x}{y}}`. L’éditeur d’une note LaTeX propose **Copier le code LaTeX** pour le réutiliser dans Overleaf. NotesGraph compose les formules avec les polices mathématiques de KaTeX et conserve leurs contours vectoriels au zoom.
 
 L’OCR utilise Tesseract installé sur la machine. Il privilégie les modèles français et anglais disponibles (`fra` et `eng`). Vous pouvez corriger le résultat avant de créer la note à côté de la zone sélectionnée. La précision dépend de la lisibilité du texte, en particulier pour l’écriture manuscrite.
 

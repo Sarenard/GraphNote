@@ -1,13 +1,16 @@
 use eframe::egui::{self, Event, Key, Modifiers};
 
 use crate::{
-    board::items::{ImageBlock, Item, NoteColor, NoteKind, NoteStyle, TextNote},
+    board::{
+        formula::has_latex_syntax,
+        items::{ImageBlock, Item, NoteColor, NoteKind, NoteStyle, TextNote},
+    },
     document::{CanvasId, clipboard, history::EditHistory},
 };
 
 use super::{
     NotesGraph, Tool,
-    editor::EditorAction,
+    editor::{EditorAction, NoteEditor},
     file_picker::{FilePicker, PickerMode},
     link_editor::LinkAction,
     native_clipboard::{PasteFallback, PasteJob, PasteLocation},
@@ -62,6 +65,16 @@ impl NotesGraph {
             color: self.ink.map(NoteColor::from_rgba),
             ..NoteStyle::for_insertion(self.new_notes_without_box)
         }
+    }
+
+    pub(super) fn insertion_note_kind(&self, source: &str) -> NoteKind {
+        self.tool.note_kind().unwrap_or_else(|| {
+            if self.preferences.writing == NoteKind::Latex && has_latex_syntax(source) {
+                NoteKind::Latex
+            } else {
+                NoteKind::Text
+            }
+        })
     }
 
     pub(super) fn show_link_editor(&mut self, ctx: &egui::Context) {
@@ -264,9 +277,19 @@ impl NotesGraph {
         ) {
             Ok(Some(items)) => items,
             Ok(None) if !text.trim().is_empty() => {
-                let mut note = TextNote::new(location.position, text, NoteKind::Text);
+                let kind = self.insertion_note_kind(&text);
+                let mut note = TextNote::new(location.position, text, kind);
                 note.scale = location.scale;
                 note.style = NoteStyle::for_insertion(self.new_notes_without_box);
+                if let Err(error) = note.prepare_formula(Palette::new(self.document.dark).ink) {
+                    let mut editor = NoteEditor::new(None, note.position, note.source, note.kind);
+                    editor.style = note.style;
+                    editor.scale = note.scale;
+                    editor.error = Some(error);
+                    self.editor = Some(editor);
+                    ctx.request_repaint();
+                    return;
+                }
                 vec![Item::Note(note)]
             }
             Ok(None) => return,

@@ -174,6 +174,18 @@ fn markers(source: &str) -> impl Iterator<Item = Marker<'_>> {
     })
 }
 
+pub(crate) fn has_latex_syntax(source: &str) -> bool {
+    markers(source).next().is_some()
+        || source
+            .as_bytes()
+            .windows(2)
+            .any(|pair| pair[0] == b'\\' && pair[1].is_ascii_alphabetic())
+        || source
+            .split_whitespace()
+            .next()
+            .is_some_and(|word| word.contains(['^', '_', '=']) && !word.contains(['/', '.']))
+}
+
 fn source_parts(source: &str) -> Result<Vec<SourcePart<'_>>, String> {
     let missing_close = "Il manque le délimiteur de fin de la formule.";
     let mut marks = markers(source).peekable();

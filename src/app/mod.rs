@@ -31,6 +31,7 @@ mod pen_presets;
 mod selection;
 mod selection_menu;
 mod selection_transform;
+mod settings;
 mod size_control;
 pub(crate) mod theme;
 mod tool;

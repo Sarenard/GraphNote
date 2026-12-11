@@ -19,7 +19,8 @@ Les fichiers `mod.rs` déclarent les modules et leurs réexports. `src/main.rs` 
 | `note_resize.rs` | Poignées des notes sélectionnées et redimensionnement de leur boîte. |
 | `navigation.rs`, `waypoints.rs` | Navigation entre tableaux, liste et éditeur des repères. |
 | `editor.rs`, `image_editor.rs`, `link_editor.rs` | Dialogues d’édition des notes, images et liens. |
-| `inline_note.rs` | Saisie clavier et création de notes directement sur le tableau. |
+| `inline_note.rs` | Saisie clavier, validation des formules et création de notes directement sur le tableau. |
+| `settings.rs` | Préférences utilisateur et choix du mode d’écriture par défaut. |
 | `ocr.rs` | Capture d’une zone du tableau et reconnaissance par Tesseract. |
 | `editing.rs`, `native_clipboard.rs` | Raccourcis d’édition, navigation entre révisions et échanges avec le presse-papiers système. |
 | `history_panel.rs` | Liste latérale des révisions, défilement et retour à une révision. |
@@ -36,7 +37,7 @@ Les fichiers `mod.rs` déclarent les modules et leurs réexports. `src/main.rs` 
 | Fichiers dans `src/board/` | Rôle |
 | --- | --- |
 | `coordinates.rs`, `camera.rs` | Coordonnées du tableau à précision étendue, projection écran, zoom et maillage de la grille de fond mis en cache. |
-| `formula.rs`, `vector.rs`, `vector_clip.rs` | Mise en forme LaTeX, contours du texte et découpage aux zooms extrêmes. |
+| `formula.rs`, `vector.rs`, `vector_clip.rs` | Composition mathématique vectorielle avec RaTeX, contours du texte et découpage aux zooms extrêmes. |
 | `vector_tiles.rs` | Réutilisation des textures des notes pendant le zoom et rendu détaillé de la zone visible en arrière-plan. |
 | `link.rs` | Bloc de lien et référence à un tableau local ou externe. |
 | `items/item.rs`, `items/geometry.rs` | Types d’objets, appartenance à un groupe et géométries pour la sélection, la gomme et le seau. |

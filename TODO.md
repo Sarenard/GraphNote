@@ -4,6 +4,10 @@ OPTIMISE OPTIMISE OPTIMISE. Laisse ce truc dans les TODO, mais ne le run qu'une 
 
 # Fait
 
+Écrire en LaTeX par défaut et pouvoir changer le mode d’écriture dans les paramètres.
+
+Améliorer le rendu vectoriel des formules LaTeX, notamment les racines, et accepter les délimiteurs copiés depuis Overleaf.
+
 Conserver les contours des pixels des cartes JourneyMap au zoom et permettre d’activer ce rendu sur les cartes déjà importées.
 
 Importer les cartes Minecraft en vue de dessus à partir des tuiles JourneyMap de l’instance GTNH.

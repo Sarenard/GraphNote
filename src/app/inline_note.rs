@@ -1,12 +1,12 @@
 use egui::{
-    Align, Event, FontId, Id, ImeEvent, Key, Layout, Margin, Modifiers, Rect, Response, ScrollArea,
-    TextBuffer, TextEdit, Ui, UiBuilder, Vec2, text::LayoutJob,
+    Align, Color32, Event, FontId, Id, ImeEvent, Key, Layout, Margin, Modifiers, Rect, Response,
+    ScrollArea, TextBuffer, TextEdit, Ui, UiBuilder, Vec2, text::LayoutJob,
 };
 
 use crate::board::{
     camera::{Camera, Zoom},
     coordinates::WorldPoint,
-    items::{Item, NoteKind, NoteStyle, TextNote},
+    items::{Item, NoteStyle, TextNote},
 };
 
 use super::{
@@ -20,6 +20,7 @@ pub(super) struct InlineNote {
     scale: Zoom,
     style: NoteStyle,
     source: String,
+    error: Option<String>,
 }
 
 fn field_id() -> Id {
@@ -74,6 +75,7 @@ impl NotesGraph {
             scale: camera.zoom,
             style,
             source: String::new(),
+            error: None,
         });
         self.selection.clear();
         ui.ctx()
@@ -140,36 +142,53 @@ impl NotesGraph {
                         .text_color(ink),
                 )
             });
+        if field.inner.changed() {
+            draft.error = None;
+            ui.ctx().request_repaint();
+        }
+        if let Some(error) = &draft.error {
+            editor.colored_label(editor.visuals().error_fg_color, error);
+        }
         let clicked_outside = field.inner.clicked_elsewhere()
             && !field
                 .inner_rect
                 .contains(ui.input(|input| input.pointer.interact_pos()).unwrap_or(at));
         if confirm || clicked_outside || field.inner.lost_focus() {
-            self.finish_inline_note();
-            ui.memory_mut(|memory| memory.surrender_focus(field_id()));
-            ui.ctx().request_repaint();
-        } else if field.inner.changed() {
+            if self.finish_inline_note(palette.ink) {
+                ui.memory_mut(|memory| memory.surrender_focus(field_id()));
+            } else {
+                ui.memory_mut(|memory| memory.request_focus(field_id()));
+            }
             ui.ctx().request_repaint();
         }
     }
 
-    pub(super) fn finish_inline_note(&mut self) {
-        let Some(draft) = self.inline_note.take() else {
-            return;
+    pub(super) fn finish_inline_note(&mut self, ink: Color32) -> bool {
+        let Some(draft) = &self.inline_note else {
+            return true;
         };
         if draft.source.trim().is_empty() {
-            return;
+            self.inline_note = None;
+            return true;
         }
-        let mut note = TextNote::new(draft.position, draft.source, NoteKind::Text);
+        let kind = self.insertion_note_kind(&draft.source);
+        let mut note = TextNote::new(draft.position.clone(), draft.source.clone(), kind);
         note.scale = draft.scale;
         note.style = draft.style;
+        if let Err(error) = note.prepare_formula(ink) {
+            self.inline_note.as_mut().expect("brouillon ouvert").error = Some(error);
+            return false;
+        }
+        self.inline_note = None;
         let index = self.document.active().items().len();
+        let boxed = !note.style.without_box;
         self.edits
             .put_item(&mut self.document, None, Item::Note(note));
         self.storage.changed();
-        if self.tool == Tool::Select && !draft.style.without_box {
+        if self.tool == Tool::Select && boxed {
             self.selection.select(index..index + 1);
         }
+        true
     }
 }
 
@@ -178,7 +197,10 @@ mod tests {
     use super::*;
     use egui::{Context, PointerButton, Pos2, RawInput};
 
-    use crate::document::{Document, storage::Storage};
+    use crate::{
+        board::items::NoteKind,
+        document::{Document, storage::Storage},
+    };
 
     #[test]
     fn typing_creates_an_inline_draft_and_saves_it_as_one_undoable_note() {
@@ -292,5 +314,50 @@ mod tests {
         };
         assert_eq!(note.source, "été");
         assert!(!note.style.without_box);
+
+        app.preferences.writing = NoteKind::Latex;
+        app.selection.clear();
+        run(
+            &mut app,
+            vec![Event::Text(r"\(\sqrt{".into())],
+            Modifiers::NONE,
+        );
+        run(
+            &mut app,
+            vec![key(Key::Enter, Modifiers::NONE)],
+            Modifiers::NONE,
+        );
+        let draft = app.inline_note.as_ref().unwrap();
+        assert_eq!(draft.source, r"\(\sqrt{");
+        assert!(draft.error.is_some());
+        assert_eq!(app.document.active().items().len(), 1);
+        run(&mut app, vec![Event::Text(r"x}\)".into())], Modifiers::NONE);
+        run(
+            &mut app,
+            vec![key(Key::Enter, Modifiers::NONE)],
+            Modifiers::NONE,
+        );
+        let Item::Note(note) = &app.document.active().items()[1] else {
+            panic!("formule attendue")
+        };
+        assert_eq!(note.source, r"\(\sqrt{x}\)");
+        assert!(note.kind == NoteKind::Latex && note.has_layout());
+
+        app.preferences.writing = NoteKind::Text;
+        app.selection.clear();
+        run(
+            &mut app,
+            vec![Event::Text(r"\sqrt{x}".into())],
+            Modifiers::NONE,
+        );
+        run(
+            &mut app,
+            vec![key(Key::Enter, Modifiers::NONE)],
+            Modifiers::NONE,
+        );
+        let Item::Note(note) = &app.document.active().items()[2] else {
+            panic!("texte attendu")
+        };
+        assert!(note.kind == NoteKind::Text);
     }
 }

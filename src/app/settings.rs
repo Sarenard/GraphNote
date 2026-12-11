@@ -1,0 +1,136 @@
+use std::{
+    fs,
+    io::{self, BufReader},
+    path::{Path, PathBuf},
+};
+
+use egui::{Context, Id, Modal};
+use serde::{Deserialize, Serialize};
+use tempfile::NamedTempFile;
+
+use crate::board::items::NoteKind;
+
+use super::NotesGraph;
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(default)]
+pub(super) struct Preferences {
+    pub writing: NoteKind,
+}
+
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            writing: NoteKind::Latex,
+        }
+    }
+}
+
+impl Preferences {
+    fn path() -> io::Result<PathBuf> {
+        Ok(dirs::config_dir()
+            .ok_or_else(|| io::Error::other("Dossier de configuration introuvable."))?
+            .join("NotesGraph")
+            .join("parametres.json"))
+    }
+
+    pub(super) fn load() -> Self {
+        Self::path()
+            .and_then(|path| Self::read(&path))
+            .unwrap_or_default()
+    }
+
+    fn read(path: &Path) -> io::Result<Self> {
+        match fs::File::open(path) {
+            Ok(file) => Ok(serde_json::from_reader(BufReader::new(file))?),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn write(self, path: &Path) -> io::Result<()> {
+        let folder = path.parent().expect("dossier des paramètres");
+        fs::create_dir_all(folder)?;
+        let mut output = NamedTempFile::new_in(folder)?;
+        serde_json::to_writer(output.as_file_mut(), &self)?;
+        output.as_file().sync_all()?;
+        output.persist(path)?;
+        Ok(())
+    }
+}
+
+pub(super) struct SettingsEditor {
+    draft: Preferences,
+    error: Option<String>,
+}
+
+impl SettingsEditor {
+    pub(super) fn new(preferences: Preferences) -> Self {
+        Self {
+            draft: preferences,
+            error: None,
+        }
+    }
+}
+
+impl NotesGraph {
+    pub(super) fn show_settings(&mut self, ctx: &Context) {
+        let Some(editor) = &mut self.settings else {
+            return;
+        };
+        let dialog = Modal::new(Id::new("notesgraph-settings")).show(ctx, |ui| {
+            ui.set_width(350.0);
+            ui.heading("Paramètres");
+            ui.label("Écriture par défaut");
+            ui.horizontal(|ui| {
+                ui.radio_value(&mut editor.draft.writing, NoteKind::Latex, "Texte et LaTeX");
+                ui.radio_value(&mut editor.draft.writing, NoteKind::Text, "Texte");
+            });
+            if editor.draft.writing == NoteKind::Latex {
+                ui.label(r"Écrivez du texte avec $…$ pour une formule, ou saisissez \sqrt{x} directement.");
+            }
+            if let Some(error) = &editor.error {
+                ui.colored_label(ui.visuals().error_fg_color, error);
+            }
+            ui.separator();
+            ui.horizontal(|ui| {
+                (ui.button("Enregistrer").clicked(), ui.button("Annuler").clicked())
+            }).inner
+        });
+        if dialog.inner.1 || dialog.should_close() {
+            self.settings = None;
+        } else if dialog.inner.0 {
+            match Preferences::path().and_then(|path| editor.draft.write(&path)) {
+                Ok(()) => {
+                    self.preferences = editor.draft;
+                    self.settings = None;
+                }
+                Err(error) => {
+                    editor.error =
+                        Some(format!("Enregistrement des paramètres impossible. {error}"))
+                }
+            }
+            ctx.request_repaint();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn latex_is_the_default_and_the_selected_preference_survives_reload() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("NotesGraph/parametres.json");
+        assert!(Preferences::read(&path).unwrap().writing == NoteKind::Latex);
+        Preferences {
+            writing: NoteKind::Text,
+        }
+        .write(&path)
+        .unwrap();
+        assert!(Preferences::read(&path).unwrap().writing == NoteKind::Text);
+        Preferences::default().write(&path).unwrap();
+        assert!(Preferences::read(&path).unwrap().writing == NoteKind::Latex);
+    }
+}
