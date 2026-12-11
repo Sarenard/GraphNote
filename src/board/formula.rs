@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use egui::{Color32, FontId, Galley, Vec2, epaint::text::FontsView};
 use ratex_layout::{LayoutOptions, layout, to_display_list, validate_layout};
@@ -12,6 +12,7 @@ struct Formula {
     tree: usvg::Tree,
     size: Vec2,
     baseline: f32,
+    legacy: bool,
 }
 
 const FONT_SIZE: f64 = 17.0;
@@ -60,13 +61,19 @@ impl Formula {
     }
 
     fn from_svg(svg: &str, baseline: f32) -> Result<Self, String> {
-        let tree = usvg::Tree::from_str(svg, &usvg::Options::default())
-            .map_err(|error| error.to_string())?;
+        // The renderers write a point-sized viewport. Keep it in the same units
+        // as the calculated baseline and the note's logical font size.
+        let options = usvg::Options {
+            dpi: 72.0,
+            ..Default::default()
+        };
+        let tree = usvg::Tree::from_str(svg, &options).map_err(|error| error.to_string())?;
         let size = Vec2::new(tree.size().width(), tree.size().height());
         Ok(Self {
             tree,
             size,
             baseline,
+            legacy: false,
         })
     }
 
@@ -90,7 +97,28 @@ impl Formula {
         let mut formula = Self::from_svg(&svg, 0.0)?;
         formula.baseline = formula.size.y
             * f32::from_bits((&math.height / &(&math.height + &math.depth)).to_ieee32_bits());
+        formula.legacy = true;
         Ok(formula)
+    }
+
+    fn digit_height(&self) -> Option<f32> {
+        static RATEX_DIGIT: OnceLock<Option<f32>> = OnceLock::new();
+        static LEGACY_DIGIT: OnceLock<Option<f32>> = OnceLock::new();
+        let reference = if self.legacy {
+            &LEGACY_DIGIT
+        } else {
+            &RATEX_DIGIT
+        };
+        *reference.get_or_init(|| {
+            let digit = if self.legacy {
+                Self::render_legacy("0", Color32::WHITE, false)
+            } else {
+                Self::render("0", Color32::WHITE, false)
+            }
+            .ok()?;
+            let height = digit.tree.root().abs_bounding_box().height();
+            (height > 0.0).then_some(height)
+        })
     }
 }
 
@@ -259,15 +287,31 @@ impl LatexNote {
             .map(Self)
     }
 
-    pub fn layout(&self, fonts: &mut FontsView<'_>, font: FontId, wrap: f32) -> FormulaLayout<'_> {
+    pub fn layout(
+        &self,
+        fonts: &mut FontsView<'_>,
+        outlines: &mut Outlines<'_>,
+        font: FontId,
+        wrap: f32,
+    ) -> FormulaLayout<'_> {
         let sample = fonts.layout_no_wrap("M".into(), font.clone(), Color32::WHITE);
         let line_height = sample.size().y;
+        let digit_height = outlines.glyph_height('0', font.size);
         let mut lines = vec![Line::default()];
         let mut after_display = false;
         for part in &self.0 {
             match part {
                 Part::Math(formula, display) => {
-                    let piece = Piece::Math(formula);
+                    // Measure a reference digit to preserve the proportions
+                    // of fractions, roots and scripts.
+                    let scale = if *display {
+                        1.0
+                    } else {
+                        digit_height
+                            .zip(formula.digit_height())
+                            .map_or(1.0, |(text, math)| text / math)
+                    };
+                    let piece = Piece::Math(formula, scale);
                     add_piece(&mut lines, piece, wrap, after_display || *display);
                     after_display = *display;
                 }
@@ -303,14 +347,14 @@ impl LatexNote {
 
 enum Piece<'a> {
     Text(Arc<Galley>),
-    Math(&'a Formula),
+    Math(&'a Formula, f32),
 }
 
 impl Piece<'_> {
     fn size(&self) -> Vec2 {
         match self {
             Self::Text(text) => text.size(),
-            Self::Math(formula) => formula.size,
+            Self::Math(formula, scale) => formula.size * *scale,
         }
     }
 
@@ -321,7 +365,7 @@ impl Piece<'_> {
                 .first()
                 .and_then(|row| row.glyphs.first())
                 .map_or(0.0, |glyph| glyph.pos.y),
-            Self::Math(formula) => formula.baseline,
+            Self::Math(formula, scale) => formula.baseline * scale,
         }
     }
 }
@@ -379,7 +423,7 @@ impl FormulaLayout<'_> {
                 let origin = Vec2::new(x, baseline - piece.baseline());
                 match piece {
                     Piece::Text(text) => art.add_text(&text, origin, font_size, ink, fonts),
-                    Piece::Math(formula) => art.add_svg(&formula.tree, origin),
+                    Piece::Math(formula, scale) => art.add_svg(&formula.tree, origin, scale),
                 }
                 x += size.x;
             }
@@ -392,6 +436,7 @@ impl FormulaLayout<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::board::vector::with_fonts;
 
     #[test]
     fn mixed_latex_preserves_text_equations_and_escaped_dollars() {
@@ -429,6 +474,59 @@ mod tests {
         assert!(LatexNote::render(&source, Color32::WHITE).is_ok());
         assert!(source_parts(r"avant \(x\]").is_err());
         assert!(LatexNote::render(r"\cancelto{0}{x}", Color32::WHITE).is_ok());
+    }
+
+    #[test]
+    fn inline_digits_match_prose_and_keep_the_same_baseline() {
+        let note = LatexNote::render("0 $0$", Color32::WHITE).unwrap();
+        with_fonts(|fonts, outlines| {
+            let font = FontId::proportional(FONT_SIZE as f32);
+            let layout = note.layout(fonts, outlines, font.clone(), f32::INFINITY);
+            let [line] = layout.lines.as_slice() else {
+                panic!("Le texte et la formule doivent tenir sur une ligne");
+            };
+            let [Piece::Text(prose), Piece::Math(formula, scale)] = line.pieces.as_slice() else {
+                panic!("La ligne doit contenir du texte puis une formule");
+            };
+            let reference = outlines.glyph_height('0', font.size).unwrap();
+            let math_ink_height = formula.tree.root().abs_bounding_box().height() * scale;
+            assert!((math_ink_height - reference).abs() < 0.05);
+            let mut prose_art = VectorArt::default();
+            prose_art.add_text(prose, Vec2::ZERO, font.size, Color32::WHITE, outlines);
+            let math_bounds = formula.tree.root().abs_bounding_box();
+            let baseline = formula.baseline;
+            let art = layout.vectorize(0.0, font.size, Color32::WHITE, outlines);
+            assert!(
+                (art.bounds().height() - prose_art.bounds().height()).abs() < 0.3,
+                "art={:?} prose={:?} math={math_bounds:?} baseline={baseline}",
+                art.bounds(),
+                prose_art.bounds(),
+            );
+        });
+    }
+
+    #[test]
+    fn inline_roots_can_expand_the_line_and_display_math_gets_its_own_line() {
+        let note = LatexNote::render(
+            r"Racine \(\sqrt{\frac{x}{y}}\)\[\sqrt{\frac{x}{y}}\]",
+            Color32::WHITE,
+        )
+        .unwrap();
+        with_fonts(|fonts, outlines| {
+            let font = FontId::proportional(FONT_SIZE as f32);
+            let layout = note.layout(fonts, outlines, font, f32::INFINITY);
+            let [inline, display] = layout.lines.as_slice() else {
+                panic!("La formule hors texte doit occuper sa propre ligne");
+            };
+            let [Piece::Text(_), inline_math @ Piece::Math(_, _)] = inline.pieces.as_slice() else {
+                panic!("Il manque la racine dans le texte");
+            };
+            let [Piece::Math(_, scale)] = display.pieces.as_slice() else {
+                panic!("Il manque la racine hors texte");
+            };
+            assert!(inline_math.size().y > layout.line_height);
+            assert_eq!(*scale, 1.0);
+        });
     }
 
     #[test]

@@ -4,6 +4,8 @@ OPTIMISE OPTIMISE OPTIMISE. Laisse ce truc dans les TODO, mais ne le run qu'une 
 
 # Fait
 
+Harmoniser la taille et la ligne de base du texte et des formules LaTeX dans une même phrase.
+
 Écrire en LaTeX par défaut et pouvoir changer le mode d’écriture dans les paramètres.
 
 Améliorer le rendu vectoriel des formules LaTeX, notamment les racines, et accepter les délimiteurs copiés depuis Overleaf.

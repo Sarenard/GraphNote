@@ -378,7 +378,7 @@ impl TextNote {
         let font = FontId::proportional(17.0);
         with_fonts(|fonts, outlines| {
             let (size, art) = if let Some(formula) = formula {
-                let layout = formula.layout(fonts, font.clone(), wrap);
+                let layout = formula.layout(fonts, outlines, font.clone(), wrap);
                 let size = layout.size;
                 (
                     size,

@@ -154,16 +154,18 @@ impl VectorArt {
         }
     }
 
-    pub fn add_svg(&mut self, tree: &usvg::Tree, origin: Vec2) {
-        self.add_svg_group(tree.root(), origin);
+    pub fn add_svg(&mut self, tree: &usvg::Tree, origin: Vec2, scale: f32) {
+        let placement =
+            tiny_skia::Transform::from_scale(scale, scale).post_translate(origin.x, origin.y);
+        self.add_svg_group(tree.root(), placement);
     }
 
-    fn add_svg_group(&mut self, group: &usvg::Group, origin: Vec2) {
+    fn add_svg_group(&mut self, group: &usvg::Group, placement: tiny_skia::Transform) {
         for node in group.children() {
             match node {
-                usvg::Node::Group(child) => self.add_svg_group(child, origin),
+                usvg::Node::Group(child) => self.add_svg_group(child, placement),
                 usvg::Node::Path(path) if path.is_visible() => {
-                    let transform = path.abs_transform().post_translate(origin.x, origin.y);
+                    let transform = path.abs_transform().post_concat(placement);
                     if let Some(fill) = path.fill()
                         && let usvg::Paint::Color(color) = fill.paint()
                     {
@@ -354,6 +356,11 @@ impl<'a> Outlines<'a> {
             faces,
             glyphs: HashMap::new(),
         }
+    }
+
+    pub(super) fn glyph_height(&mut self, ch: char, font_size: f32) -> Option<f32> {
+        let (path, scale, _) = self.glyph(ch)?;
+        Some(path.bounds().height() * scale * font_size)
     }
 
     fn glyph(&mut self, ch: char) -> Option<&GlyphOutline> {
