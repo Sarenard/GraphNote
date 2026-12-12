@@ -180,13 +180,7 @@ impl Board {
             max: camera.to_world(margin.max, viewport),
         };
         let pixel = camera.zoom.world_length(pixel);
-        let visible = self.visibility.visible(&self.items, &area, &pixel);
-        let is_fill = |index: &usize| matches!(self.items[*index].content(), Item::Fill(_));
-        let fill_count = visible.iter().filter(|index| is_fill(index)).count();
-        let mut visible = visible;
-        if fill_count != 0 {
-            visible.sort_by_key(|index| !is_fill(index));
-        }
+        let (visible, has_fills) = self.visibility.paint_order(&self.items, area, pixel);
         let hit_geometry = mode != PaintMode::Display;
         let projection = camera.projector(viewport);
         let mut geometry = Vec::new();
@@ -210,7 +204,8 @@ impl Board {
             }
         };
         for index in visible
-            .into_iter()
+            .iter()
+            .copied()
             .filter(|index| hidden.is_none_or(|hidden| !hidden.contains(index)))
         {
             let item = &mut self.items[index];
@@ -248,7 +243,7 @@ impl Board {
             }
         }
         flush(&mut batch, &mut steps);
-        if fill_count != 0 {
+        if has_fills {
             geometry.sort_unstable_by_key(|(index, _)| *index);
         }
         let geometry = Arc::new(geometry);

@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::{collections::HashSet, sync::Arc};
 
 use crate::board::{
     coordinates::{Coordinate, WorldBounds},
@@ -12,18 +12,59 @@ const MIN_REBUILD_THRESHOLD: usize = 128;
 pub(super) struct VisibilityIndex {
     indexed: Option<Box<IndexedScene>>,
     modified: HashSet<usize>,
+    paint_query: Option<PaintQuery>,
+}
+
+struct PaintQuery {
+    area: WorldBounds,
+    pixel: Coordinate,
+    len: usize,
+    order: Arc<Vec<usize>>,
+    has_fills: bool,
 }
 
 impl VisibilityIndex {
     pub(super) fn invalidate(&mut self) {
         self.indexed = None;
         self.modified.clear();
+        self.paint_query = None;
     }
 
     pub(super) fn item_changed(&mut self, index: usize) {
+        self.paint_query = None;
         if self.indexed.as_ref().is_some_and(|scene| index < scene.len) {
             self.modified.insert(index);
         }
+    }
+
+    pub(super) fn paint_order(
+        &mut self,
+        items: &[Item],
+        area: WorldBounds,
+        pixel: Coordinate,
+    ) -> (Arc<Vec<usize>>, bool) {
+        if let Some(query) = &self.paint_query
+            && query.len == items.len()
+            && query.area == area
+            && query.pixel == pixel
+        {
+            return (Arc::clone(&query.order), query.has_fills);
+        }
+        let is_fill = |index: &usize| matches!(items[*index].content(), Item::Fill(_));
+        let mut order = self.visible(items, &area, &pixel);
+        let has_fills = order.iter().any(is_fill);
+        if has_fills {
+            order.sort_by_key(|index| !is_fill(index));
+        }
+        let order = Arc::new(order);
+        self.paint_query = Some(PaintQuery {
+            area,
+            pixel,
+            len: items.len(),
+            order: Arc::clone(&order),
+            has_fills,
+        });
+        (order, has_fills)
     }
 
     pub(super) fn visible(
@@ -224,6 +265,31 @@ mod tests {
         );
         drawing.set_width(Coordinate::from_float(width));
         Item::Drawing(drawing)
+    }
+
+    #[test]
+    fn paint_order_is_reused_and_refreshed_after_edits_or_view_changes() {
+        let mut items = vec![dot(0.0, 2.0), dot(500.0, 2.0)];
+        let area = WorldBounds {
+            min: WorldPoint::from_units(-10.0, -10.0),
+            max: WorldPoint::from_units(10.0, 10.0),
+        };
+        let mut index = VisibilityIndex::default();
+        let one = Coordinate::from_float(1.0);
+        let (first, _) = index.paint_order(&items, area.clone(), one.clone());
+        let (same, _) = index.paint_order(&items, area.clone(), one.clone());
+        assert!(Arc::ptr_eq(&first, &same));
+        assert_eq!(*first, [0]);
+
+        items[1] = dot(2.0, 2.0);
+        index.item_changed(1);
+        let (edited, _) = index.paint_order(&items, area.clone(), one.clone());
+        assert_eq!(*edited, [0, 1]);
+        items.push(dot(-2.0, 2.0));
+        let (appended, _) = index.paint_order(&items, area.clone(), one);
+        assert_eq!(*appended, [0, 1, 2]);
+        let (zoomed, _) = index.paint_order(&items, area, Coordinate::from_float(3.0));
+        assert!(zoomed.is_empty());
     }
 
     #[test]

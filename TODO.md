@@ -4,6 +4,8 @@ OPTIMISE OPTIMISE OPTIMISE. Laisse ce truc dans les TODO, mais ne le run qu'une 
 
 # Fait
 
+Réutiliser la liste ordonnée des objets visibles à vue fixe, même sur les tableaux sans traits de stylo.
+
 Quand je scale une boite avec du texte (natif ou latex), faire en sorte que ça scale aussi automatiquement la taille du texte dedans.
 
 Avoir la meme façon de scale une image que le texte actuellement.
