@@ -43,6 +43,8 @@ pub struct Board {
     pub camera: Camera,
     #[serde(default, skip_serializing_if = "Background::is_grid")]
     pub background: Background,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub locked_dot_level: Option<i32>,
     pub(super) items: Vec<Item>,
     pub waypoints: Vec<Waypoint>,
     #[serde(skip)]
@@ -58,6 +60,7 @@ impl Board {
             parent: self.parent,
             camera: self.camera.clone(),
             background: self.background,
+            locked_dot_level: self.locked_dot_level,
             items: self
                 .items
                 .iter()

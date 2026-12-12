@@ -36,7 +36,7 @@ Les fichiers `mod.rs` déclarent les modules et leurs réexports. `src/main.rs` 
 
 | Fichiers dans `src/board/` | Rôle |
 | --- | --- |
-| `coordinates.rs`, `camera.rs` | Coordonnées du tableau à précision étendue, projection écran, zoom et maillage de la grille de fond mis en cache. |
+| `coordinates.rs`, `camera.rs` | Coordonnées du tableau à précision étendue, projection écran, zoom et maillage mis en cache de la grille de fond, adaptative ou verrouillée. |
 | `formula.rs`, `vector.rs`, `vector_clip.rs` | Composition mathématique vectorielle avec RaTeX, alignement des formules dans le texte, contours et découpage aux zooms extrêmes. |
 | `vector_tiles.rs` | Réutilisation des textures des notes pendant le zoom et rendu détaillé de la zone visible en arrière-plan. |
 | `link.rs` | Bloc de lien et référence à un tableau local ou externe. |

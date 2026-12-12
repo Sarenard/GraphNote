@@ -195,6 +195,19 @@ impl NotesGraph {
                                 }
                             }
                         });
+                        ui.menu_button("Advanced", |ui| {
+                            let board = self.document.active_mut();
+                            let mut locked = board.locked_dot_level.is_some();
+                            if ui
+                                .add_enabled(available, egui::Checkbox::new(&mut locked, "Lock dots"))
+                                .on_hover_text("Figer le niveau actuel de la grille de points pendant le zoom.")
+                                .changed()
+                            {
+                                board.locked_dot_level = locked.then(|| board.camera.dot_level());
+                                self.storage.changed();
+                                ui.close();
+                            }
+                        });
                     });
                 });
             });

@@ -4,6 +4,8 @@ OPTIMISE OPTIMISE OPTIMISE. Laisse ce truc dans les TODO, mais ne le run qu'une 
 
 # Fait
 
+Ajouter **Advanced → Lock dots** pour figer le niveau de la grille au zoom.
+
 Réutiliser la liste ordonnée des objets visibles à vue fixe, même sur les tableaux sans traits de stylo.
 
 Quand je scale une boite avec du texte (natif ou latex), faire en sorte que ça scale aussi automatiquement la taille du texte dedans.

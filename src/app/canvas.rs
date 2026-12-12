@@ -99,9 +99,13 @@ impl NotesGraph {
         }
         let mut palette = palette;
         match self.document.active().background {
-            Background::Grid => {
-                camera.paint_grid(&painter, self.viewport, palette.canvas, palette.dots)
-            }
+            Background::Grid => camera.paint_grid(
+                &painter,
+                self.viewport,
+                palette.canvas,
+                palette.dots,
+                self.document.active().locked_dot_level,
+            ),
             background => {
                 let dark = background == Background::Black;
                 palette = Palette::new(dark);

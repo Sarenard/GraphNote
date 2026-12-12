@@ -278,35 +278,70 @@ impl Camera {
         )
     }
 
+    pub fn dot_level(&self) -> i32 {
+        let grid_power = if self.zoom.fraction < 1.375 { 5 } else { 4 };
+        grid_power - self.zoom.exponent
+    }
+
+    fn dot_grid(&self, viewport: Rect, locked_level: Option<i32>) -> Option<(Pos2, f32, f32)> {
+        let locked = locked_level
+            .filter(|level| (4 - Zoom::MAX_EXPONENT..=5 + Zoom::MAX_EXPONENT).contains(level));
+        let level = locked.unwrap_or_else(|| self.dot_level());
+        let spacing =
+            (self.zoom.fraction * 2.0_f64.powi(level + self.zoom.exponent)).min(1e12) as f32;
+        if locked.is_some() {
+            // Fade a sub-resolution grid without substituting a sparser level.
+            // Also bound the mesh on large viewports.
+            let minimum = 6.0_f32.max((viewport.area() / 65_536.0).sqrt());
+            let opacity = ((spacing - minimum) / minimum).clamp(0.0, 1.0);
+            if opacity == 0.0 {
+                return None;
+            }
+            let start = self.to_world(viewport.min, viewport);
+            let step = Coordinate::from_float(1.0).shift(level);
+            let next_line = |coordinate: &Coordinate| {
+                let remainder = coordinate.remainder(level);
+                let offset = if remainder.positive() {
+                    &step - &remainder
+                } else {
+                    &Coordinate::ZERO - &remainder
+                };
+                self.zoom.screen_length(&offset)
+            };
+            let first = viewport.min + Vec2::new(next_line(&start.x), next_line(&start.y));
+            return Some((first, spacing, opacity));
+        }
+        let residual = WorldPoint {
+            x: self.center.x.remainder(level),
+            y: self.center.y.remainder(level),
+        };
+        let offset = viewport.center() - viewport.min - self.zoom.screen_delta(&residual);
+        let first =
+            viewport.min + Vec2::new(offset.x.rem_euclid(spacing), offset.y.rem_euclid(spacing));
+        Some((first, spacing, 1.0))
+    }
+
     pub fn paint_grid(
         &self,
         painter: &Painter,
         viewport: Rect,
         background: Color32,
         dots: Color32,
+        locked_level: Option<i32>,
     ) {
         painter.rect_filled(viewport, 0.0, background);
-        let grid_power = if self.zoom.fraction < 1.375 { 5 } else { 4 };
-        let world_power = grid_power - self.zoom.exponent;
-        let spacing = (self.zoom.fraction * 2.0_f64.powi(grid_power)) as f32;
-        let residual = WorldPoint {
-            x: self.center.x.remainder(world_power),
-            y: self.center.y.remainder(world_power),
-        };
-        let offset = viewport.center() - viewport.min - self.zoom.screen_delta(&residual);
-        let first =
-            viewport.min + Vec2::new(offset.x.rem_euclid(spacing), offset.y.rem_euclid(spacing));
-        let columns = ((viewport.right() - first.x) / spacing).floor() as i32;
-        let rows = ((viewport.bottom() - first.y) / spacing).floor() as i32;
-
-        if columns >= 0 && rows >= 0 {
+        if let Some((first, spacing, opacity)) = self.dot_grid(viewport, locked_level)
+            && viewport.contains(first)
+        {
+            let columns = ((viewport.right() - first.x) / spacing).floor() as i32;
+            let rows = ((viewport.bottom() - first.y) / spacing).floor() as i32;
             let texture = grid_dot(painter);
             let layout = GridLayout {
                 first,
                 spacing,
                 columns,
                 rows,
-                color: dots,
+                color: dots.gamma_multiply(opacity),
                 texture: texture.id(),
             };
             let key = egui::Id::new("notesgraph-grid-mesh");
@@ -505,6 +540,58 @@ mod tests {
         board::items::{Item, NoteKind, TextNote},
         document::Document,
     };
+
+    #[test]
+    fn locked_grid_keeps_the_same_world_spacing_and_origin_while_zooming() {
+        let viewport = Rect::from_min_size(Pos2::ZERO, Vec2::splat(200.0));
+        let anchor = viewport.center();
+        let mut camera = Camera::default();
+        let level = camera.dot_level();
+        assert_eq!(
+            camera.dot_grid(viewport, Some(level)),
+            camera.dot_grid(viewport, None)
+        );
+
+        camera.zoom_at(2.0, anchor, viewport);
+        let (first, spacing, _) = camera.dot_grid(viewport, Some(level)).unwrap();
+        assert_eq!(first, Pos2::new(36.0, 36.0));
+        assert_eq!(spacing, 64.0);
+        assert_eq!(camera.dot_grid(viewport, None).unwrap().1, 32.0);
+        camera.zoom_at(0.25, anchor, viewport);
+        assert_eq!(camera.dot_grid(viewport, Some(level)).unwrap().1, 16.0);
+        camera.zoom_at(0.25, anchor, viewport);
+        assert!(camera.dot_grid(viewport, Some(level)).is_none());
+
+        for _ in 0..1200 {
+            camera.zoom_at(2.0, anchor, viewport);
+        }
+        let (first, spacing, _) = camera.dot_grid(viewport, Some(level)).unwrap();
+        assert_eq!(first, anchor);
+        assert!(spacing > viewport.width());
+    }
+
+    #[test]
+    fn locked_grid_level_is_saved_with_the_board() {
+        let mut document = Document::default();
+        let old = serde_json::to_vec(&document).unwrap();
+        let level = document.active().camera.dot_level();
+        document.active_mut().locked_dot_level = Some(level);
+        let saved = serde_json::to_vec(&document).unwrap();
+        assert_eq!(
+            Document::read(saved.as_slice())
+                .unwrap()
+                .active()
+                .locked_dot_level,
+            Some(level)
+        );
+        assert_eq!(
+            Document::read(old.as_slice())
+                .unwrap()
+                .active()
+                .locked_dot_level,
+            None
+        );
+    }
 
     #[test]
     fn extreme_zoom_keeps_the_anchor_and_distinct_points_after_saving() {
