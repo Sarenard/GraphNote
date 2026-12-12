@@ -24,7 +24,7 @@ Les fichiers `mod.rs` déclarent les modules et leurs réexports. `src/main.rs` 
 | `ocr.rs` | Capture d’une zone du tableau et reconnaissance par Tesseract. |
 | `editing.rs`, `native_clipboard.rs` | Raccourcis d’édition, navigation entre révisions et échanges avec le presse-papiers système. |
 | `history_panel.rs` | Liste latérale des révisions, défilement et retour à une révision. |
-| `history_graph.rs` | Vue graphique de l’historique, disposition des branches et renommage des révisions. |
+| `history_graph.rs` | Vue graphique de l’historique, disposition des branches, renommage des révisions et confirmation de la suppression de l’historique. |
 | `files.rs`, `file_picker.rs`, `desktop.rs` | Ouverture et sauvegarde des fichiers, sélecteur intégré et association du lanceur Linux. |
 | `file_loading.rs` | Affichage pendant le chargement en arrière-plan au démarrage et lors des changements de fichier. |
 | `native_file_picker.rs` | Dialogue d’ouverture du bureau Linux via le portail XDG. |

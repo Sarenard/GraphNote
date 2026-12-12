@@ -1,4 +1,7 @@
-use std::{collections::HashMap, io};
+use std::{
+    collections::{HashMap, HashSet},
+    io,
+};
 
 use crate::board::{
     camera::Zoom,
@@ -384,6 +387,59 @@ impl EditHistory {
 
     pub(crate) fn children_of(&self, revision: RevisionId) -> &[RevisionId] {
         &self.revisions[revision].children
+    }
+
+    pub(crate) fn has_parallel_branches(&self) -> bool {
+        self.revisions
+            .iter()
+            .any(|revision| revision.children.len() > 1)
+    }
+
+    pub(crate) fn void_history(&mut self, canvas: CanvasId) {
+        *self = Self::new(canvas);
+    }
+
+    pub(crate) fn void_parallel_branches(&mut self) {
+        let current = self.current;
+        let mut tail = current;
+        while let Some(next) = self.revisions[tail].preferred_child {
+            tail = next;
+        }
+        let remaining = self.revisions[tail].depth + 1;
+        let mut keep = vec![false; self.revisions.len()];
+        loop {
+            keep[tail] = true;
+            if tail == INITIAL_REVISION {
+                break;
+            }
+            tail = self.revisions[tail].parent;
+        }
+
+        let old_revisions = std::mem::replace(&mut self.revisions, Vec::with_capacity(remaining));
+        let mut old_names = std::mem::take(&mut self.revision_names);
+        let mut canvases = HashSet::new();
+        for (old, mut revision) in old_revisions.into_iter().enumerate() {
+            if !keep[old] {
+                continue;
+            }
+            let id = self.revisions.len();
+            if let Some(name) = old_names.remove(&old) {
+                self.revision_names.insert(id, name);
+            }
+            if old == current {
+                self.current = id;
+            }
+            let next = (id + 1 < remaining).then_some(id + 1);
+            revision.parent = id.saturating_sub(1);
+            revision.depth = id;
+            revision.children.clear();
+            revision.children.extend(next);
+            revision.preferred_child = next;
+            canvases.insert(revision.canvas);
+            self.revisions.push(revision);
+        }
+        self.canvas_names
+            .retain(|canvas, _| canvases.contains(canvas));
     }
 
     pub(crate) fn describe(&self, revision: RevisionId) -> (&str, Option<&str>) {
@@ -818,6 +874,52 @@ mod tests {
         assert!(!history.checkout(&mut document, replacement));
         assert!(!history.checkout(&mut document, usize::MAX));
         assert_eq!(history.current(), replacement);
+    }
+
+    #[test]
+    fn void_commands_preserve_the_document_and_survive_reopening() {
+        let mut document = Document::default();
+        let mut history = EditHistory::default();
+        history.put_item(&mut document, None, note("Commun"));
+        history.put_item(&mut document, None, note("Autre branche"));
+        history.rename(history.current(), "À supprimer");
+        assert!(history.undo(&mut document));
+        history.put_item(&mut document, None, note("Branche active"));
+        history.rename(history.current(), "À garder");
+        history.put_item(&mut document, None, note("Suite"));
+        history.rename(history.current(), "Rétablissement");
+        assert!(history.undo(&mut document));
+
+        assert!(history.has_parallel_branches());
+        history.void_parallel_branches();
+        assert!(!history.has_parallel_branches());
+        let bytes = serde_json::to_vec(&document.with_history(Some(&history))).unwrap();
+        let mut document = Document::read(bytes.as_slice()).unwrap();
+        let mut history = document.take_history();
+        assert_eq!(history.revision_count(), 4);
+        assert_eq!(history.custom_name(history.current()), Some("À garder"));
+        assert_eq!(sources(&document), ["Commun", "Branche active"]);
+        assert!(history.redo(&mut document));
+        assert_eq!(
+            history.custom_name(history.current()),
+            Some("Rétablissement")
+        );
+        assert_eq!(sources(&document), ["Commun", "Branche active", "Suite"]);
+        assert!(history.undo(&mut document));
+        assert!(history.undo(&mut document));
+        assert_eq!(sources(&document), ["Commun"]);
+
+        history.void_history(document.active_id());
+        let bytes = serde_json::to_vec(&document.with_history(Some(&history))).unwrap();
+        let mut document = Document::read(bytes.as_slice()).unwrap();
+        let mut history = document.take_history();
+        assert_eq!(history.revision_count(), 1);
+        assert_eq!(sources(&document), ["Commun"]);
+        assert!(!history.undo(&mut document));
+        assert!(!history.redo(&mut document));
+        history.put_item(&mut document, None, note("Nouveau"));
+        assert!(history.undo(&mut document));
+        assert_eq!(sources(&document), ["Commun"]);
     }
 
     #[test]

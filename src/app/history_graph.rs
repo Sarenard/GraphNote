@@ -21,6 +21,7 @@ pub(super) struct HistoryGraph {
     selected: RevisionId,
     view: Option<View>,
     rename: Option<RenameDraft>,
+    pending_void: Option<VoidHistory>,
 }
 
 enum Action {
@@ -28,6 +29,13 @@ enum Action {
     Renamed,
     Close,
     Restore(RevisionId),
+    Void(VoidHistory),
+}
+
+#[derive(Clone, Copy)]
+enum VoidHistory {
+    All,
+    ParallelBranches,
 }
 
 struct RenameDraft {
@@ -42,6 +50,7 @@ impl HistoryGraph {
             selected: edits.current(),
             view: None,
             rename: None,
+            pending_void: None,
         }
     }
 
@@ -66,6 +75,22 @@ impl HistoryGraph {
             if closed {
                 return Action::Close;
             }
+            if let Some(choice) = self.pending_void {
+                ui.label(match choice {
+                    VoidHistory::All => "Supprimer définitivement toutes les révisions de ce fichier ? Son contenu actuel sera conservé.",
+                    VoidHistory::ParallelBranches => "Supprimer définitivement les branches alternatives ? La révision active, ses ancêtres et la suite accessible par Ctrl+Y seront conservés.",
+                });
+                return ui.horizontal(|ui| {
+                    if ui.button("Supprimer").clicked() {
+                        Action::Void(choice)
+                    } else {
+                        if ui.button("Annuler").clicked() {
+                            self.pending_void = None;
+                        }
+                        Action::Browse
+                    }
+                }).inner;
+            }
 
             let mut factor = 1.0;
             ui.horizontal_wrapped(|ui| {
@@ -83,6 +108,19 @@ impl HistoryGraph {
                 }
                 if ui.button("+").on_hover_text("Zoomer").clicked() {
                     factor = 1.0 / 0.75;
+                }
+                ui.separator();
+                if ui.add_enabled(
+                    edits.revision_count() > 1 || edits.custom_name(INITIAL_REVISION).is_some(),
+                    Button::new("void history"),
+                ).clicked() {
+                    self.pending_void = Some(VoidHistory::All);
+                }
+                if ui.add_enabled(
+                    edits.has_parallel_branches(),
+                    Button::new("void parallel branches"),
+                ).clicked() {
+                    self.pending_void = Some(VoidHistory::ParallelBranches);
                 }
             });
             let height = (size.y - 164.0).clamp(40.0, 790.0);
@@ -489,6 +527,17 @@ impl NotesGraph {
         match graph.show(ctx, &mut self.edits, palette) {
             Action::Browse => {}
             Action::Renamed => self.storage.changed(),
+            Action::Void(choice) => {
+                match choice {
+                    VoidHistory::All => self.edits.void_history(self.document.active_id()),
+                    VoidHistory::ParallelBranches => self.edits.void_parallel_branches(),
+                }
+                self.history_panel.reset();
+                self.history_graph = Some(HistoryGraph::new(&self.edits));
+                self.storage.changed();
+                self.storage.expedite_save();
+                ctx.request_repaint();
+            }
             Action::Close => self.history_graph = None,
             Action::Restore(revision) => {
                 self.history_graph = None;
@@ -589,7 +638,7 @@ mod tests {
     }
 
     #[test]
-    fn an_inactive_revision_can_be_named_from_the_graph_and_then_restored() {
+    fn the_graph_can_rename_restore_and_void_revisions() {
         let ctx = Context::default();
         let folder = tempfile::tempdir().unwrap();
         let document = Document::default();
@@ -667,5 +716,32 @@ mod tests {
         app.edits.rename(first, " ");
         assert_eq!(app.edits.custom_name(first), None);
         assert_eq!(app.edits.describe(first).0, "Ajout d’une note");
+
+        app.history_graph = Some(HistoryGraph::new(&app.edits));
+        frame(&mut app, Vec::new());
+        let shown = frame(&mut app, Vec::new());
+        click(&mut app, &shown, "void parallel branches");
+        frame(&mut app, Vec::new());
+        let confirm = frame(&mut app, Vec::new());
+        assert_eq!(app.edits.revision_count(), 3);
+        click(&mut app, &confirm, "Annuler");
+        frame(&mut app, Vec::new());
+        let shown = frame(&mut app, Vec::new());
+        click(&mut app, &shown, "void parallel branches");
+        frame(&mut app, Vec::new());
+        let confirm = frame(&mut app, Vec::new());
+        click(&mut app, &confirm, "Supprimer");
+        assert_eq!(app.edits.revision_count(), 2);
+
+        frame(&mut app, Vec::new());
+        let shown = frame(&mut app, Vec::new());
+        click(&mut app, &shown, "void history");
+        frame(&mut app, Vec::new());
+        let confirm = frame(&mut app, Vec::new());
+        click(&mut app, &confirm, "Supprimer");
+        assert_eq!(app.edits.revision_count(), 1);
+        assert!(
+            matches!(app.document.active().items(), [Item::Note(note)] if note.source == "Esquisse")
+        );
     }
 }

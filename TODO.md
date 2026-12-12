@@ -4,6 +4,8 @@ OPTIMISE OPTIMISE OPTIMISE. Laisse ce truc dans les TODO, mais ne le run qu'une 
 
 # Fait
 
+Ajouter **void history** et **void parallel branches** à la vue de l’historique.
+
 Sauvegarder l’arbre de l’historique des modifications avec le fichier du tableau.
 
 Ajouter **Advanced → snap to dot grid** pour accrocher le stylo aux points de la grille.
