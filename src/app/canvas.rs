@@ -88,8 +88,8 @@ impl NotesGraph {
                 SelectionEdit::Transform(originals) => {
                     self.edits.transformed(&self.document, originals);
                 }
-                SelectionEdit::ResizeNote(index, original) => {
-                    self.edits.resized_note(&self.document, index, original);
+                SelectionEdit::Resize(originals) => {
+                    self.edits.resized(&self.document, originals);
                 }
                 SelectionEdit::Delete(indices) => {
                     self.edits.delete_items(&mut self.document, indices)

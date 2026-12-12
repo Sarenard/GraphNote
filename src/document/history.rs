@@ -3,7 +3,7 @@ use std::{collections::HashMap, io};
 use crate::board::{
     camera::Zoom,
     coordinates::WorldPoint,
-    items::{Item, ItemPosition, NoteDimensions, NoteKind},
+    items::{Item, ItemPosition, NoteKind},
     link::{CanvasTarget, LinkBlock},
 };
 
@@ -47,7 +47,6 @@ enum Change {
     ReplaceItems(Vec<(usize, Item)>),
     SpliceItems(Vec<ItemSplice>),
     Move(Vec<(usize, ItemPosition)>),
-    ResizeNote(usize, NoteDimensions),
     Waypoint(ListEdit<Waypoint>),
     ChildLink {
         link: ListEdit<Item>,
@@ -187,12 +186,6 @@ impl Change {
             Self::Move(mut positions) => {
                 document.active_mut().swap_item_positions(&mut positions);
                 Self::Move(positions)
-            }
-            Self::ResizeNote(index, mut dimensions) => {
-                document
-                    .active_mut()
-                    .swap_note_dimensions(index, &mut dimensions);
-                Self::ResizeNote(index, dimensions)
             }
             Self::Waypoint(waypoint) => {
                 Self::Waypoint(waypoint.apply(&mut document.active_mut().waypoints))
@@ -429,17 +422,13 @@ impl EditHistory {
         self.record(document, "Déplacement d’objets", Change::Move(origins));
     }
 
-    pub(crate) fn resized_note(
-        &mut self,
-        document: &Document,
-        index: usize,
-        original: NoteDimensions,
-    ) {
-        self.record(
-            document,
-            "Redimensionnement d’une note",
-            Change::ResizeNote(index, original),
-        );
+    pub(crate) fn resized(&mut self, document: &Document, originals: Vec<(usize, Item)>) {
+        let title = match originals[0].1.content() {
+            Item::Note(_) => "Redimensionnement d’une note",
+            Item::Image(_) => "Redimensionnement d’une image",
+            _ => unreachable!("objet redimensionnable"),
+        };
+        self.record(document, title, Change::ReplaceItems(originals));
     }
 
     pub fn transformed(&mut self, document: &Document, originals: Vec<(usize, Item)>) {

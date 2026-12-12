@@ -9,13 +9,13 @@ use crate::{
     app::theme::ACCENT,
     board::{
         camera::Camera,
-        items::{Item, ItemGeometry, ItemPosition, NoteDimensions, NoteFrame},
+        items::{Item, ItemGeometry, ItemPosition, ResizeFrame},
     },
     document::Board,
 };
 
 use super::{
-    note_resize::{self, NoteResize},
+    resize::{self, ResizeDrag},
     selection_transform::{Handles, TransformDrag},
 };
 
@@ -41,13 +41,13 @@ enum Drag {
         hit: Option<usize>,
     },
     Transform(TransformDrag),
-    ResizeNote(NoteResize),
+    Resize(ResizeDrag),
 }
 
 pub enum SelectionEdit {
     Move(Vec<(usize, ItemPosition)>),
     Transform(Vec<(usize, Item)>),
-    ResizeNote(usize, NoteDimensions),
+    Resize(Vec<(usize, Item)>),
     Delete(Vec<usize>),
 }
 
@@ -132,7 +132,7 @@ impl Selection {
                     ..
                 })
             )
-        ) || matches!(&self.drag, Some(Drag::ResizeNote(resize)) if resize.changed())
+        ) || matches!(&self.drag, Some(Drag::Resize(resize)) if !resize.originals.is_empty())
     }
 
     pub fn cancel_move(&mut self, board: &mut Board) {
@@ -145,9 +145,7 @@ impl Selection {
                 originals: Some(mut originals),
                 ..
             })) => board.swap_items(&mut originals),
-            Some(Drag::ResizeNote(mut resize)) if resize.changed() => {
-                board.swap_note_dimensions(resize.index, &mut resize.original);
-            }
+            Some(Drag::Resize(mut resize)) => board.swap_items(&mut resize.originals),
             _ => {}
         }
     }
@@ -161,11 +159,11 @@ impl Selection {
     ) -> Option<SelectionEdit> {
         ui.input(|input| {
             if input.key_pressed(Key::Escape) {
-                let resizing_note = matches!(self.drag, Some(Drag::ResizeNote(_)));
+                let resizing = matches!(self.drag, Some(Drag::Resize(_)));
                 self.cancel_move(board);
                 if self.transform_mode {
                     self.transform_mode = false;
-                } else if !resizing_note {
+                } else if !resizing {
                     self.clear();
                 }
                 return None;
@@ -194,15 +192,15 @@ impl Selection {
                 return None;
             }
 
-            if let Some(Drag::ResizeNote(resize)) = &mut self.drag {
+            if let Some(Drag::Resize(resize)) = &mut self.drag {
                 if let Some(pointer) = input.pointer.interact_pos() {
                     resize.update(board, pointer);
                 }
                 if !input.pointer.button_down(PointerButton::Primary)
-                    && let Some(Drag::ResizeNote(resize)) = self.drag.take()
-                    && resize.changed()
+                    && let Some(Drag::Resize(resize)) = self.drag.take()
+                    && !resize.originals.is_empty()
                 {
-                    return Some(SelectionEdit::ResizeNote(resize.index, resize.original));
+                    return Some(SelectionEdit::Resize(resize.originals));
                 }
                 return None;
             }
@@ -328,7 +326,7 @@ impl Selection {
             }
         });
 
-        if let Some(Drag::ResizeNote(resize)) = &self.drag {
+        if let Some(Drag::Resize(resize)) = &self.drag {
             ui.ctx().set_cursor_icon(resize.cursor());
         } else if matches!(self.drag, Some(Drag::Move { .. } | Drag::Transform(_))) {
             ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
@@ -344,8 +342,8 @@ impl Selection {
                     .and_then(|handles| handles.hit(position))
             {
                 ui.ctx().set_cursor_icon(handle.cursor());
-            } else if let Some((_, frame)) = self.note_frame(&view)
-                && let Some(handle) = note_resize::hit(&frame, position)
+            } else if let Some((_, frame)) = self.resize_frame(&view)
+                && let Some(handle) = resize::hit(&frame, position)
             {
                 ui.ctx().set_cursor_icon(handle.cursor(frame.angle));
             }
@@ -369,10 +367,10 @@ impl Selection {
             )));
             return;
         }
-        if let Some((index, frame)) = self.note_frame(view)
-            && let Some(handle) = note_resize::hit(&frame, position)
+        if let Some((index, frame)) = self.resize_frame(view)
+            && let Some(handle) = resize::hit(&frame, position)
         {
-            self.drag = Some(Drag::ResizeNote(NoteResize::new(
+            self.drag = Some(Drag::Resize(ResizeDrag::new(
                 index, frame, handle, position,
             )));
             return;
@@ -405,14 +403,14 @@ impl Selection {
         })
     }
 
-    fn note_frame(&self, view: &SelectionView<'_>) -> Option<(usize, NoteFrame)> {
+    fn resize_frame(&self, view: &SelectionView<'_>) -> Option<(usize, ResizeFrame)> {
         if self.transform_mode || self.indices.len() != 1 {
             return None;
         }
         let index = self.indices().next()?;
         Some((
             index,
-            view.items[index].note_frame(view.camera, view.viewport)?,
+            view.items[index].resize_frame(view.camera, view.viewport)?,
         ))
     }
 
@@ -429,8 +427,8 @@ impl Selection {
             }
         } else {
             self.paint_outlines(painter, view, pixel, stroke, clip);
-            if let Some((_, frame)) = self.note_frame(view) {
-                note_resize::paint(painter, &frame);
+            if let Some((_, frame)) = self.resize_frame(view) {
+                resize::paint(painter, &frame);
             }
         }
         if let Some(Drag::Area { start, end, .. }) = self.drag

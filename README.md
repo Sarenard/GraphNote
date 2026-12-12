@@ -30,7 +30,8 @@ Sous Linux, NotesGraph enregistre son lanceur et son icône dans le répertoire 
 | Ajouter ou retirer un objet de la sélection | Maj + clic. **Suppr** efface la sélection |
 | Couper, copier ou coller | **Ctrl+X**, **Ctrl+C** ou **Ctrl+V**, y compris entre fichiers et fenêtres |
 | Coller une image du presse-papiers | **Ctrl+V** ou **Édition** → **Coller** sur le tableau |
-| Redimensionner ou tourner une image | Sélectionner l’image et cliquer sur **Modifier l’image…**, ou double-cliquer sur l’image |
+| Redimensionner une note ou une image | Sélectionner l’objet puis tirer la poignée du coin pour ajuster l’ensemble, ou une poignée de côté pour ajuster une seule dimension |
+| Régler les dimensions ou la rotation d’une image | Cliquer sur **Modifier l’image…**, ou double-cliquer sur l’image |
 | Retrouver un endroit | **Repères** → **+ Ajouter** enregistre la vue et le zoom. Cliquer sur le nom pour y revenir |
 | Replier ou déplier les repères | **›** dans le panneau, **‹** sur le bord droit, ou le bouton **Repères** dans la barre du haut |
 | Annuler ou rétablir une modification | **Ctrl+Z** ou **Ctrl+Y**, disponibles aussi dans **Édition** |

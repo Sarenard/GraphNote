@@ -18,7 +18,7 @@ pub use drawing::{Drawing, DrawingPath};
 pub use fill::FilledRegion;
 pub use geometry::ItemGeometry;
 pub use image::{ImageBlock, RasterImage};
+pub(crate) use item::ResizeFrame;
 pub use item::{Item, ItemPosition};
 pub use note::{Alignment, NoteColor, NoteKind, NoteStyle, TextNote};
-pub(crate) use note::{NoteDimensions, NoteFrame};
 pub use svg_page::SvgPage;

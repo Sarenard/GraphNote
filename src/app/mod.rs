@@ -21,13 +21,13 @@ mod native_clipboard;
 #[cfg(target_os = "linux")]
 mod native_file_picker;
 mod navigation;
-mod note_resize;
 mod ocr;
 mod pdf;
 mod pdf_custom;
 mod pdf_layout;
 mod pdf_source;
 mod pen_presets;
+mod resize;
 mod selection;
 mod selection_menu;
 mod selection_transform;

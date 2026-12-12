@@ -4,6 +4,10 @@ OPTIMISE OPTIMISE OPTIMISE. Laisse ce truc dans les TODO, mais ne le run qu'une 
 
 # Fait
 
+Quand je scale une boite avec du texte (natif ou latex), faire en sorte que ça scale aussi automatiquement la taille du texte dedans.
+
+Avoir la meme façon de scale une image que le texte actuellement.
+
 Harmoniser la taille et la ligne de base du texte et des formules LaTeX dans une même phrase.
 
 Écrire en LaTeX par défaut et pouvoir changer le mode d’écriture dans les paramètres.

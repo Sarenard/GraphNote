@@ -383,6 +383,15 @@ impl ImageBlock {
             && (-180.0..=180.0).contains(&self.rotation)
     }
 
+    pub(super) fn resize_edge(&mut self, axis: usize, size: f64) {
+        let next = size.clamp(f64::from(f32::MIN_POSITIVE), f64::from(f32::MAX / 4.0)) as f32;
+        let mut local = Vec2::ZERO;
+        local[axis] = (next - self.size[axis]) * 0.5;
+        let offset = Rot2::from_angle(self.rotation.to_radians()) * local;
+        self.position = self.position.offset(&self.scale.world_delta(offset));
+        self.size[axis] = next;
+    }
+
     pub(super) fn corners(&self) -> [WorldPoint; 4] {
         let half = self.size * 0.5;
         let turn = Rot2::from_angle(self.rotation.to_radians());

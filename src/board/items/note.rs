@@ -140,22 +140,6 @@ impl NoteStyle {
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
-pub(crate) struct NoteDimensions {
-    pub width: f32,
-    pub height: f32,
-    pub wrap_to_width: bool,
-}
-
-pub(crate) struct NoteFrame {
-    pub edge_points: [Pos2; 3],
-    pub size: [f64; 2],
-    pub dimensions: NoteDimensions,
-    pub min_side: f32,
-    pub screen_unit: f64,
-    pub angle: f64,
-}
-
 #[derive(serde::Deserialize, serde::Serialize)]
 pub struct TextNote {
     pub position: WorldPoint,
@@ -261,27 +245,6 @@ impl TextNote {
 
     pub fn has_layout(&self) -> bool {
         self.preview.is_some()
-    }
-
-    pub(crate) fn dimensions(&self) -> NoteDimensions {
-        NoteDimensions {
-            width: self.style.min_width,
-            height: self.style.min_height,
-            wrap_to_width: self.style.wrap_to_width,
-        }
-    }
-
-    pub(crate) fn swap_dimensions(&mut self, dimensions: &mut NoteDimensions) {
-        let previous = self.dimensions();
-        self.style.min_width = dimensions.width;
-        self.style.min_height = dimensions.height;
-        self.style.wrap_to_width = dimensions.wrap_to_width;
-        if self.style.wrap_to_width != previous.wrap_to_width
-            || self.style.min_width != previous.width
-        {
-            self.clear_preview();
-        }
-        *dimensions = previous;
     }
 
     pub(super) fn layout_size(&self) -> Option<[f64; 2]> {

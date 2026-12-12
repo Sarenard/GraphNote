@@ -1,7 +1,7 @@
-use egui::{Painter, Rect, Vec2};
+use egui::{Painter, Pos2, Rect, Vec2};
 
 use super::{
-    Drawing, FilledRegion, ImageBlock, ItemGeometry, NoteFrame, NoteKind, TextNote,
+    Drawing, FilledRegion, ImageBlock, ItemGeometry, NoteKind, TextNote,
     cutout::{CutPreview, ErasePath, ErasedItem, paint_cutouts},
     transform::{Placement, TransformedItem},
 };
@@ -307,47 +307,72 @@ impl Item {
         }
     }
 
-    pub(crate) fn note_frame(&self, camera: &Camera, viewport: Rect) -> Option<NoteFrame> {
+    pub(crate) fn resize_frame(&self, camera: &Camera, viewport: Rect) -> Option<ResizeFrame> {
         if matches!(self.ungrouped(), Self::Erased(item) if item.fragment_bounds().is_some()) {
             return None;
         }
-        let Self::Note(note) = self.content() else {
-            return None;
+        let (origin, zoom, size, rotation) = match self.content() {
+            Self::Note(note) => (note.position.clone(), note.scale, note.layout_size()?, 0.0),
+            Self::Image(image) => (
+                image.corners()[0].clone(),
+                image.scale,
+                [f64::from(image.size.x), f64::from(image.size.y)],
+                f64::from(image.rotation.to_radians()),
+            ),
+            _ => return None,
         };
-        let size = note.layout_size()?;
         let transformed = match self.placement_item() {
             Self::Transformed(item) => Some(item),
             _ => None,
         };
-        let (angle, scale) = transformed.map_or((0.0, 1.0), |item| {
-            (item.placement.angle, item.placement.scale)
+        let (angle, scale) = transformed.map_or((rotation, 1.0), |item| {
+            (rotation + item.placement.angle, item.placement.scale)
         });
-        let screen_unit = camera.zoom.units_on_screen(note.scale, scale);
+        let screen_unit = camera.zoom.units_on_screen(zoom, scale);
         if !screen_unit.is_finite() || screen_unit <= 0.0 {
             return None;
         }
+        let to_world = |point: WorldPoint| match transformed {
+            Some(item) => item.to_world(&point),
+            None => point,
+        };
         let projector = camera.projector(viewport);
         let [width, height] = size;
+        let (sin, cos) = rotation.sin_cos();
         let edge_points = [
             [width, height],
             [width, height * 0.5],
             [width * 0.5, height],
         ]
-        .map(|offset| {
-            let point = note.position.offset(&note.scale.world_delta_units(offset));
-            match transformed {
-                Some(item) => projector.project(&item.to_world(&point)),
-                None => projector.project(&point),
-            }
+        .map(|[x, y]| {
+            let offset = zoom.world_delta_units([x * cos - y * sin, x * sin + y * cos]);
+            projector.project(&to_world(origin.offset(&offset)))
         });
-        Some(NoteFrame {
+        Some(ResizeFrame {
             edge_points,
+            pivot: to_world(origin),
             size,
-            dimensions: note.dimensions(),
-            min_side: note.style.min_side(),
             screen_unit,
             angle,
         })
+    }
+
+    pub(crate) fn resized_edge(&self, axis: usize, size: f64) -> Self {
+        let mut item = self.clone();
+        match item.content_mut() {
+            Self::Note(note) => {
+                let size = size.clamp(f64::from(note.style.min_side()), f64::from(f32::MAX)) as f32;
+                if axis == 0 {
+                    note.style.min_width = size;
+                    note.style.wrap_to_width = true;
+                } else {
+                    note.style.min_height = size;
+                }
+            }
+            Self::Image(image) => image.resize_edge(axis, size),
+            _ => unreachable!("objet redimensionnable"),
+        }
+        item
     }
 
     pub fn anchor(&self) -> &WorldPoint {
@@ -397,6 +422,14 @@ impl Item {
             _ => unreachable!("position d’un autre type d’objet"),
         }
     }
+}
+
+pub(crate) struct ResizeFrame {
+    pub edge_points: [Pos2; 3],
+    pub pivot: WorldPoint,
+    pub size: [f64; 2],
+    pub screen_unit: f64,
+    pub angle: f64,
 }
 
 pub enum ItemPosition {
