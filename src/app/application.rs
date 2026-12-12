@@ -132,7 +132,7 @@ impl NotesGraph {
             history_panel: HistoryPanel::default(),
             history_graph: None,
             navigation: None,
-            waypoints_visible: true,
+            waypoints_visible: false,
             waypoint_editor: None,
             file_picker: None,
             pdf_import: None,
