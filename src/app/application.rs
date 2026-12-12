@@ -86,14 +86,14 @@ pub struct NotesGraph {
 }
 
 impl NotesGraph {
-    pub fn new(ctx: &egui::Context, storage: Storage, document: Document) -> Self {
+    pub fn new(ctx: &egui::Context, storage: Storage, mut document: Document) -> Self {
         document.preload_images();
         ctx.set_theme(if document.dark {
             Theme::Dark
         } else {
             Theme::Light
         });
-        let edits = EditHistory::new(document.active_id());
+        let edits = document.take_history();
         let app = Self {
             #[cfg(target_os = "linux")]
             wayland_tablet: None,
@@ -215,7 +215,8 @@ impl eframe::App for NotesGraph {
             ctx.request_repaint();
         }
         if !self.selection.is_moving() {
-            self.storage.autosave(ctx, &self.document);
+            self.storage
+                .autosave(ctx, &self.document, Some(&self.edits));
         }
         self.show_file_error(ctx);
         self.show_file_open(ctx);
@@ -228,7 +229,7 @@ impl eframe::App for NotesGraph {
         self.finish_inline_note(Palette::new(self.document.dark).ink);
         self.selection.cancel_move(self.document.active_mut());
         if !self.discard_changes
-            && !self.storage.flush(&self.document)
+            && !self.storage.flush(&self.document, Some(&self.edits))
             && let Some(error) = &self.storage.error
         {
             eprintln!("{error}");

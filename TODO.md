@@ -4,6 +4,8 @@ OPTIMISE OPTIMISE OPTIMISE. Laisse ce truc dans les TODO, mais ne le run qu'une 
 
 # Fait
 
+Sauvegarder l’arbre de l’historique des modifications avec le fichier du tableau.
+
 Ajouter **Advanced → snap to dot grid** pour accrocher le stylo aux points de la grille.
 
 Ajouter **Advanced → Lock dots** pour figer le niveau de la grille au zoom.

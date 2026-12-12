@@ -2,7 +2,7 @@ use std::{io, path::PathBuf};
 
 use eframe::egui::{self, Key, Modifiers};
 
-use crate::document::{Document, ROOT, history::EditHistory, storage::Storage};
+use crate::document::{Document, ROOT, storage::Storage};
 
 use super::{
     NotesGraph,
@@ -151,7 +151,12 @@ impl NotesGraph {
                     self.storage.changed();
                     self.flush_current()?;
                 } else {
-                    let storage = Storage::save_as(path, &self.document, replace)?;
+                    let storage = Storage::save_as_with_history(
+                        path,
+                        &self.document,
+                        Some(&self.edits),
+                        replace,
+                    )?;
                     for location in &mut self.history {
                         if location.file.as_deref() == Some(self.storage.path()) {
                             location.file = Some(storage.path().to_path_buf());
@@ -176,7 +181,7 @@ impl NotesGraph {
     }
 
     pub(super) fn flush_current(&mut self) -> io::Result<()> {
-        if self.storage.flush(&self.document) {
+        if self.storage.flush(&self.document, Some(&self.edits)) {
             Ok(())
         } else {
             Err(io::Error::other(
@@ -189,17 +194,18 @@ impl NotesGraph {
         &mut self,
         ctx: &egui::Context,
         storage: Storage,
-        document: Document,
+        mut document: Document,
     ) {
         document.preload_images();
-        let previous = std::mem::replace(&mut self.document, document);
+        let edits = document.take_history();
+        let mut previous = std::mem::replace(&mut self.document, document);
+        previous.saved_history = Some(std::mem::replace(&mut self.edits, edits));
         if let Some(cached) = self.storage.cache_document(previous) {
             self.recent_files.retain(|entry| entry.path != cached.path);
             self.recent_files.push_front(cached);
             self.recent_files.truncate(2);
         }
         self.storage = storage;
-        self.edits = EditHistory::new(self.document.active_id());
         self.history_panel.reset();
         self.history_graph = None;
         self.refresh_canvas(ctx);
@@ -229,7 +235,7 @@ impl NotesGraph {
                 return;
             }
             self.selection.cancel_move(self.document.active_mut());
-            if !self.storage.flush(&self.document) {
+            if !self.storage.flush(&self.document, Some(&self.edits)) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 self.close_warning = true;
             }

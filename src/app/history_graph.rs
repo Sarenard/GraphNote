@@ -25,6 +25,7 @@ pub(super) struct HistoryGraph {
 
 enum Action {
     Browse,
+    Renamed,
     Close,
     Restore(RevisionId),
 }
@@ -120,8 +121,11 @@ impl HistoryGraph {
                 })
                 .inner;
             if save {
-                edits.rename(revision, &draft.name);
+                let changed = edits.rename(revision, &draft.name);
                 self.rename = None;
+                if changed {
+                    return Action::Renamed;
+                }
             } else if cancel {
                 self.rename = None;
             }
@@ -484,6 +488,7 @@ impl NotesGraph {
         };
         match graph.show(ctx, &mut self.edits, palette) {
             Action::Browse => {}
+            Action::Renamed => self.storage.changed(),
             Action::Close => self.history_graph = None,
             Action::Restore(revision) => {
                 self.history_graph = None;
@@ -569,7 +574,7 @@ mod tests {
             .shapes
             .iter()
             .find_map(|clipped| match &clipped.shape {
-                Shape::Text(text) if text.galley.text() == "État à l’ouverture" => {
+                Shape::Text(text) if text.galley.text() == "État de départ" => {
                     Some(text.visual_bounding_rect().center())
                 }
                 _ => None,

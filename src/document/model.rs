@@ -11,10 +11,10 @@ use crate::board::{
     items::{Item, RasterImage},
 };
 
-use super::Board;
+use super::{Board, history::EditHistory};
 
 const FORMAT: &str = "notesgraph";
-const VERSION: u32 = 9;
+const VERSION: u32 = 10;
 
 pub type CanvasId = u64;
 pub const ROOT: CanvasId = 0;
@@ -31,8 +31,10 @@ pub struct Document {
     version: u32,
     pub dark: bool,
     active: CanvasId,
-    boards: BTreeMap<CanvasId, Board>,
-    last_canvas_id: CanvasId,
+    pub(super) boards: BTreeMap<CanvasId, Board>,
+    pub(super) last_canvas_id: CanvasId,
+    #[serde(skip)]
+    pub(crate) saved_history: Option<EditHistory>,
 }
 
 #[derive(Deserialize)]
@@ -44,6 +46,7 @@ struct SavedDocument {
     boards: Option<BTreeMap<CanvasId, Board>>,
     #[serde(default)]
     last_canvas_id: CanvasId,
+    history: Option<EditHistory>,
     camera: Option<Camera>,
     items: Option<Vec<Item>>,
     waypoints: Option<Vec<Waypoint>>,
@@ -63,6 +66,7 @@ impl Default for Document {
             dark: true,
             active: ROOT,
             last_canvas_id: ROOT,
+            saved_history: None,
             boards: BTreeMap::from([(
                 ROOT,
                 Board {
@@ -75,6 +79,30 @@ impl Default for Document {
 }
 
 impl Document {
+    pub(crate) fn take_history(&mut self) -> EditHistory {
+        self.saved_history
+            .take()
+            .unwrap_or_else(|| EditHistory::new(self.active))
+    }
+
+    pub(super) fn with_history<'a>(
+        &'a self,
+        history: Option<&'a EditHistory>,
+    ) -> impl Serialize + 'a {
+        #[derive(Serialize)]
+        struct Saved<'a> {
+            #[serde(flatten)]
+            document: &'a Document,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            history: Option<&'a EditHistory>,
+        }
+
+        Saved {
+            document: self,
+            history: history.or(self.saved_history.as_ref()),
+        }
+    }
+
     pub fn preload_images(&self) {
         RasterImage::preload(
             std::iter::once(self.active())
@@ -103,6 +131,7 @@ impl Document {
                 .map(|(&id, board)| (id, board.snapshot()))
                 .collect(),
             last_canvas_id: self.last_canvas_id,
+            saved_history: None,
         }
     }
 
@@ -120,7 +149,7 @@ impl Document {
             return Err(io::Error::other("Format de tableau inconnu"));
         }
         let missing = |field| io::Error::other(format!("Champ manquant dans le tableau ({field})"));
-        let document = match saved.version {
+        let mut document = match saved.version {
             1 => {
                 let mut document = Self {
                     dark: saved.dark,
@@ -139,6 +168,7 @@ impl Document {
                 active: saved.active.ok_or_else(|| missing("active"))?,
                 boards: saved.boards.ok_or_else(|| missing("boards"))?,
                 last_canvas_id: saved.last_canvas_id,
+                saved_history: None,
             },
             version => {
                 return Err(io::Error::other(format!(
@@ -147,6 +177,10 @@ impl Document {
             }
         };
         document.check()?;
+        if let Some(mut history) = saved.history {
+            history.restore_tree(&document)?;
+            document.saved_history = Some(history);
+        }
         Ok(document)
     }
 

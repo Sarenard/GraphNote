@@ -186,7 +186,11 @@ impl OpeningFile {
         if self.loaded.is_none() {
             self.loaded = self.load.poll().transpose()?;
         }
-        if self.loaded.is_none() || !app.storage.ready_to_switch(ctx, &app.document)? {
+        if self.loaded.is_none()
+            || !app
+                .storage
+                .ready_to_switch(ctx, &app.document, &app.edits)?
+        {
             return Ok(false);
         }
 

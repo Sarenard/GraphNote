@@ -17,6 +17,7 @@ pub enum LinkDestination {
 pub(crate) type RevisionId = usize;
 pub(crate) const INITIAL_REVISION: RevisionId = 0;
 
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 pub struct EditHistory {
     revisions: Vec<Revision>,
     current: RevisionId,
@@ -24,13 +25,16 @@ pub struct EditHistory {
     revision_names: HashMap<RevisionId, String>,
 }
 
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 struct Revision {
     parent: RevisionId,
+    #[serde(skip)]
     depth: usize,
+    #[serde(skip)]
     children: Vec<RevisionId>,
     preferred_child: Option<RevisionId>,
     canvas: CanvasId,
-    title: &'static str,
+    title: String,
     // Traversing this edge swaps the operation with its inverse. Each branch
     // stores only the data needed to cross its edges in the current state.
     change: Option<Change>,
@@ -42,6 +46,7 @@ impl Default for EditHistory {
     }
 }
 
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 enum Change {
     Items(ListEdit<Item>),
     ReplaceItems(Vec<(usize, Item)>),
@@ -54,24 +59,53 @@ enum Change {
     },
 }
 
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 struct ItemSplice {
     index: usize,
     remove: usize,
     insert: Vec<Item>,
 }
 
+#[derive(serde::Deserialize, serde::Serialize)]
 enum ChildEdit {
     Remove(CanvasId),
     Restore(CanvasId, Box<Board>),
 }
 
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 enum ListEdit<T> {
     Insert(Vec<(usize, T)>),
     Delete(Vec<usize>),
     Replace(usize, T),
 }
 
+impl Clone for ChildEdit {
+    fn clone(&self) -> Self {
+        match self {
+            Self::Remove(id) => Self::Remove(*id),
+            Self::Restore(id, board) => Self::Restore(*id, Box::new(board.snapshot())),
+        }
+    }
+}
+
 impl<T: PartialEq> ListEdit<T> {
+    fn fits(&self, len: usize, valid: impl Fn(&T) -> bool) -> bool {
+        match self {
+            Self::Replace(index, item) => *index < len && valid(item),
+            Self::Insert(entries) => {
+                entries.windows(2).all(|pair| pair[0].0 < pair[1].0)
+                    && entries
+                        .iter()
+                        .enumerate()
+                        .all(|(offset, (index, item))| *index <= len + offset && valid(item))
+            }
+            Self::Delete(indices) => {
+                indices.windows(2).all(|pair| pair[0] < pair[1])
+                    && indices.last().is_none_or(|&index| index < len)
+            }
+        }
+    }
+
     fn put(items: &[T], index: Option<usize>, value: T) -> Option<Self> {
         match index {
             Some(index) if items[index] == value => None,
@@ -154,6 +188,58 @@ impl ListEdit<Item> {
 }
 
 impl Change {
+    fn fits(&self, document: &Document, canvas: CanvasId) -> bool {
+        let Some(board) = document.boards.get(&canvas) else {
+            return false;
+        };
+        let items = board.items();
+        match self {
+            Self::Items(edit) => edit.fits(items.len(), Item::is_valid),
+            Self::ReplaceItems(entries) => entries
+                .iter()
+                .all(|(index, item)| *index < items.len() && item.is_valid()),
+            Self::SpliceItems(splices) => {
+                let mut consumed = 0;
+                splices.iter().all(|splice| {
+                    let Some(end) = splice.index.checked_add(splice.remove) else {
+                        return false;
+                    };
+                    let fits = splice.index >= consumed && end <= items.len();
+                    consumed = end;
+                    fits && splice.insert.iter().all(Item::is_valid)
+                })
+            }
+            Self::Move(origins) => origins.iter().all(|(index, position)| {
+                items
+                    .get(*index)
+                    .is_some_and(|item| item.accepts_position(position))
+            }),
+            Self::Waypoint(edit) => edit.fits(board.waypoints.len(), |_| true),
+            Self::ChildLink { link, child } => {
+                link.fits(items.len(), Item::is_valid)
+                    && match child {
+                        ChildEdit::Remove(id) => {
+                            document
+                                .boards
+                                .get(id)
+                                .is_some_and(|board| board.parent == Some(canvas))
+                                && !document
+                                    .boards
+                                    .values()
+                                    .any(|board| board.parent == Some(*id))
+                        }
+                        ChildEdit::Restore(id, board) => {
+                            !document.contains(*id)
+                                && *id <= document.last_canvas_id
+                                && board.parent == Some(canvas)
+                                && !board.name.trim().is_empty()
+                                && board.items.iter().all(Item::is_valid)
+                        }
+                    }
+            }
+        }
+    }
+
     fn apply(self, document: &mut Document) -> Self {
         match self {
             Self::Items(items) => Self::Items(items.apply_items(document.active_mut())),
@@ -241,13 +327,51 @@ impl EditHistory {
                 children: Vec::new(),
                 preferred_child: None,
                 canvas,
-                title: "État à l’ouverture",
+                title: "État de départ".into(),
                 change: None,
             }],
             current: INITIAL_REVISION,
             canvas_names: HashMap::new(),
             revision_names: HashMap::new(),
         }
+    }
+
+    pub(super) fn restore_tree(&mut self, document: &Document) -> io::Result<()> {
+        let invalid = || io::Error::other("L’arbre de l’historique est invalide.");
+        let len = self.revisions.len();
+        if self.current >= len {
+            return Err(invalid());
+        }
+        let root = &self.revisions[INITIAL_REVISION];
+        if root.parent != INITIAL_REVISION || root.change.is_some() {
+            return Err(invalid());
+        }
+        for id in 1..len {
+            let parent = self.revisions[id].parent;
+            if parent >= id || self.revisions[id].change.is_none() {
+                return Err(invalid());
+            }
+            self.revisions[id].depth = self.revisions[parent].depth + 1;
+            self.revisions[parent].children.push(id);
+        }
+        let last_canvas_id = document
+            .last_canvas_id
+            .max(document.boards.last_key_value().map_or(ROOT, |(&id, _)| id));
+        for revision in &self.revisions {
+            if revision
+                .preferred_child
+                .is_some_and(|id| !revision.children.contains(&id))
+                || revision.canvas > last_canvas_id
+            {
+                return Err(invalid());
+            }
+        }
+        if !document.contains(self.revisions[self.current].canvas)
+            || self.revision_names.keys().any(|&id| id >= len)
+        {
+            return Err(invalid());
+        }
+        Ok(())
     }
 
     pub(crate) fn current(&self) -> RevisionId {
@@ -262,22 +386,25 @@ impl EditHistory {
         &self.revisions[revision].children
     }
 
-    pub(crate) fn describe(&self, revision: RevisionId) -> (&'static str, Option<&str>) {
+    pub(crate) fn describe(&self, revision: RevisionId) -> (&str, Option<&str>) {
         let revision = &self.revisions[revision];
         let name = self.canvas_names.get(&revision.canvas).map(String::as_str);
-        (revision.title, name)
+        (&revision.title, name)
     }
 
     pub(crate) fn custom_name(&self, revision: RevisionId) -> Option<&str> {
         self.revision_names.get(&revision).map(String::as_str)
     }
 
-    pub(crate) fn rename(&mut self, revision: RevisionId, name: &str) {
+    pub(crate) fn rename(&mut self, revision: RevisionId, name: &str) -> bool {
         let name = name.trim();
         if name.is_empty() || name == self.revisions[revision].title {
-            self.revision_names.remove(&revision);
+            self.revision_names.remove(&revision).is_some()
+        } else if self.custom_name(revision) == Some(name) {
+            false
         } else {
             self.revision_names.insert(revision, name.to_owned());
+            true
         }
     }
 
@@ -519,7 +646,9 @@ impl EditHistory {
         }
         let revision = self.current;
         let parent = self.revisions[revision].parent;
-        self.cross_edge(document, revision);
+        if !self.cross_edge(document, revision) {
+            return false;
+        }
         self.revisions[parent].preferred_child = Some(revision);
         self.current = parent;
         true
@@ -529,7 +658,10 @@ impl EditHistory {
         let Some(revision) = self.revisions[self.current].preferred_child else {
             return false;
         };
-        self.redo_to(document, revision);
+        if !self.cross_edge(document, revision) {
+            return false;
+        }
+        self.current = revision;
         true
     }
 
@@ -553,32 +685,49 @@ impl EditHistory {
             next = self.revisions[next].parent;
             ancestor = self.revisions[ancestor].parent;
         }
-        while self.current != ancestor {
-            self.undo(document);
+        let mut path = Vec::new();
+        let mut revision = self.current;
+        while revision != ancestor {
+            path.push(revision);
+            revision = self.revisions[revision].parent;
         }
-        for revision in forward.into_iter().rev() {
-            self.redo_to(document, revision);
+        path.extend(forward.into_iter().rev());
+
+        let original_canvas = document.active_id();
+        let mut applied = 0;
+        for &edge in &path {
+            if !self.cross_edge(document, edge) {
+                break;
+            }
+            applied += 1;
         }
-        document
-            .activate(self.revisions[target].canvas)
-            .expect("tableau de la révision");
+        if applied != path.len() || document.activate(self.revisions[target].canvas).is_err() {
+            for &edge in path[..applied].iter().rev() {
+                let restored = self.cross_edge(document, edge);
+                debug_assert!(restored, "inversion d’une révision déjà traversée");
+            }
+            let _ = document.activate(original_canvas);
+            return false;
+        }
+        for edge in path {
+            let parent = self.revisions[edge].parent;
+            self.revisions[parent].preferred_child = Some(edge);
+        }
+        self.current = target;
         true
     }
 
-    fn redo_to(&mut self, document: &mut Document, revision: RevisionId) {
-        debug_assert_eq!(self.revisions[revision].parent, self.current);
-        self.cross_edge(document, revision);
-        self.revisions[self.current].preferred_child = Some(revision);
-        self.current = revision;
-    }
-
-    fn cross_edge(&mut self, document: &mut Document, revision: RevisionId) {
+    fn cross_edge(&mut self, document: &mut Document, revision: RevisionId) -> bool {
         let revision = &mut self.revisions[revision];
-        document
-            .activate(revision.canvas)
-            .expect("tableau de la révision");
+        let Some(change) = &revision.change else {
+            return false;
+        };
+        if !change.fits(document, revision.canvas) || document.activate(revision.canvas).is_err() {
+            return false;
+        }
         let change = revision.change.take().expect("modification de la révision");
         revision.change = Some(change.apply(document).without_previews());
+        true
     }
 
     fn apply(&mut self, document: &mut Document, title: &'static str, change: Change) {
@@ -602,7 +751,7 @@ impl EditHistory {
             children: Vec::new(),
             preferred_child: None,
             canvas,
-            title,
+            title: title.into(),
             change: Some(inverse.without_previews()),
         });
         self.current = id;

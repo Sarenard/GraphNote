@@ -57,5 +57,5 @@ Les fichiers `mod.rs` déclarent les modules et leurs réexports. `src/main.rs` 
 | `model.rs`, `board.rs` | Format versionné avec lecture JSON directe, hiérarchie des tableaux, contenu et rendu du tableau actif avec regroupement des maillages de stylo. |
 | `paint_cache.rs` | Réutilisation des maillages de stylo et des géométries d’interaction tant que la vue et le contenu du tableau ne changent pas. |
 | `storage.rs` | Verrouillage des fichiers, compression, sauvegarde automatique en arrière-plan, écriture atomique et validation du cache des fichiers récents. |
-| `history.rs`, `clipboard.rs` | Arbre des révisions réversibles, noms personnalisés et format des objets copiés. |
+| `history.rs`, `clipboard.rs` | Arbre persistant des révisions réversibles, noms personnalisés et format des objets copiés. |
 | `visibility.rs` | Index spatial, filtrage selon le champ et le seuil d’un pixel, et réutilisation de l’ordre de rendu à vue fixe. |

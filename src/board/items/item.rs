@@ -406,6 +406,19 @@ impl Item {
         }
     }
 
+    pub(crate) fn accepts_position(&self, position: &ItemPosition) -> bool {
+        match self {
+            Self::Grouped { item, .. } => item.accepts_position(position),
+            Self::Erased(item) => item.item.accepts_position(position),
+            Self::Drawing(drawing) => match position {
+                ItemPosition::Stroke(points) => !drawing.is_arrow() && !points.is_empty(),
+                ItemPosition::Arrow(..) => drawing.is_arrow(),
+                ItemPosition::Point(_) => false,
+            },
+            _ => matches!(position, ItemPosition::Point(_)),
+        }
+    }
+
     pub fn swap_position(&mut self, position: &mut ItemPosition) {
         use std::mem::swap;
         match (self, position) {
@@ -432,6 +445,7 @@ pub(crate) struct ResizeFrame {
     pub angle: f64,
 }
 
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
 pub enum ItemPosition {
     Point(WorldPoint),
     Stroke(Vec<WorldPoint>),

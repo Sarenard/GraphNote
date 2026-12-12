@@ -11,7 +11,7 @@ use egui::Context;
 use fs2::FileExt;
 use tempfile::NamedTempFile;
 
-use super::Document;
+use super::{Document, history::EditHistory};
 
 pub const EXTENSION: &str = "notesgraph";
 const SAVE_DELAY: Duration = Duration::from_millis(400);
@@ -156,13 +156,23 @@ impl Storage {
     }
 
     pub fn save_as(path: PathBuf, document: &Document, replace: bool) -> io::Result<Self> {
+        Self::save_as_with_history(path, document, None, replace)
+    }
+
+    pub(crate) fn save_as_with_history(
+        path: PathBuf,
+        document: &Document,
+        history: Option<&EditHistory>,
+        replace: bool,
+    ) -> io::Result<Self> {
         let mut storage = Self::lock(path)?;
-        storage.revision = Self::write(storage.path(), document, replace).map_err(|error| {
-            io::Error::other(format!(
-                "Impossible d’enregistrer {}. {error}",
-                storage.path.display()
-            ))
-        })?;
+        storage.revision =
+            Self::write(storage.path(), document, history, replace).map_err(|error| {
+                io::Error::other(format!(
+                    "Impossible d’enregistrer {}. {error}",
+                    storage.path.display()
+                ))
+            })?;
         Ok(storage)
     }
 
@@ -238,8 +248,9 @@ impl Storage {
         &mut self,
         ctx: &Context,
         document: &Document,
+        history: &EditHistory,
     ) -> io::Result<bool> {
-        self.autosave(ctx, document);
+        self.autosave(ctx, document, Some(history));
         if self.saving.is_some() {
             return Ok(false);
         }
@@ -249,7 +260,7 @@ impl Storage {
         Ok(self.next_save.is_none())
     }
 
-    pub fn autosave(&mut self, ctx: &Context, document: &Document) {
+    pub fn autosave(&mut self, ctx: &Context, document: &Document, history: Option<&EditHistory>) {
         if let Some(saving) = &self.saving {
             let result = match saving.try_recv() {
                 Ok(result) => result,
@@ -267,7 +278,8 @@ impl Storage {
             ctx.request_repaint_after(deadline - now);
             return;
         }
-        let snapshot = document.snapshot();
+        let mut snapshot = document.snapshot();
+        snapshot.saved_history = history.or(document.saved_history.as_ref()).cloned();
         let path = self.path.clone();
         let repaint = ctx.clone();
         let (send, receive) = mpsc::channel();
@@ -275,7 +287,7 @@ impl Storage {
         match thread::Builder::new()
             .name("notesgraph-autosave".into())
             .spawn(move || {
-                let result = Self::write(&path, &snapshot, true);
+                let result = Self::write(&path, &snapshot, None, true);
                 let _ = send.send(result);
                 repaint.request_repaint();
             }) {
@@ -287,12 +299,12 @@ impl Storage {
         }
     }
 
-    pub fn flush(&mut self, document: &Document) -> bool {
+    pub fn flush(&mut self, document: &Document, history: Option<&EditHistory>) -> bool {
         if let Some(saving) = self.saving.take() {
             self.finish_save(saving.recv().unwrap_or_else(|_| Err(interrupted_save())));
         }
         if self.next_save.take().is_some() {
-            let result = Self::write(self.path(), document, true);
+            let result = Self::write(self.path(), document, history, true);
             self.finish_save(result);
         }
         self.error.is_none()
@@ -316,7 +328,12 @@ impl Storage {
         }
     }
 
-    fn write(path: &Path, document: &Document, replace: bool) -> io::Result<Option<FileRevision>> {
+    fn write(
+        path: &Path,
+        document: &Document,
+        history: Option<&EditHistory>,
+        replace: bool,
+    ) -> io::Result<Option<FileRevision>> {
         document.check()?;
         let directory = path
             .parent()
@@ -324,7 +341,7 @@ impl Storage {
         let mut temporary = NamedTempFile::new_in(directory)?;
         let output = std::io::BufWriter::new(temporary.as_file_mut());
         let mut compressed = flate2::write::GzEncoder::new(output, flate2::Compression::fast());
-        serde_json::to_writer(&mut compressed, document)?;
+        serde_json::to_writer(&mut compressed, &document.with_history(history))?;
         compressed.finish()?.into_inner()?;
         temporary.as_file().sync_all()?;
         let file = if replace {
@@ -369,9 +386,9 @@ mod tests {
     use crate::{
         board::{
             camera::{Camera, Zoom},
-            items::{Drawing, DrawingPath, Item},
+            items::{Drawing, DrawingPath, Item, NoteKind, TextNote},
         },
-        document::Waypoint,
+        document::{ROOT, Waypoint, history::LinkDestination},
     };
 
     #[test]
@@ -382,7 +399,7 @@ mod tests {
         let mut storage = Storage::save_as(path.clone(), &document, false).unwrap();
         document.active_mut().name = "Tableau enregistré".into();
         storage.changed();
-        assert!(storage.flush(&document));
+        assert!(storage.flush(&document, None));
 
         let original_name = document.active().name.as_ptr();
         let cached = storage.cache_document(document).unwrap();
@@ -399,6 +416,77 @@ mod tests {
     }
 
     #[test]
+    fn saves_restore_revision_names_branches_and_deleted_subboards() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("Historique.notesgraph");
+        let mut document = Document::default();
+        let mut history = document.take_history();
+        history
+            .put_link(
+                &mut document,
+                None,
+                WorldPoint::ZERO,
+                Zoom::default(),
+                "Cours".into(),
+                LinkDestination::New("Cours".into()),
+            )
+            .unwrap();
+        let child = document
+            .choices()
+            .into_iter()
+            .find(|board| board.id != ROOT)
+            .unwrap()
+            .id;
+        document.activate(child).unwrap();
+        history.put_item(
+            &mut document,
+            None,
+            Item::Note(TextNote::new(
+                WorldPoint::ZERO,
+                "Équation".into(),
+                NoteKind::Text,
+            )),
+        );
+        let branch = history.current();
+        history.rename(branch, "Copie du cours");
+        assert!(history.checkout(&mut document, 0));
+        history.put_item(
+            &mut document,
+            None,
+            Item::Note(TextNote::new(
+                WorldPoint::ZERO,
+                "Brouillon".into(),
+                NoteKind::Text,
+            )),
+        );
+        let current = history.current();
+        let mut storage =
+            Storage::save_as_with_history(path.clone(), &document, Some(&history), false).unwrap();
+        assert!(history.rename(current, "Version de travail"));
+        storage.next_save = Some(Instant::now());
+        storage.autosave(&Context::default(), &document, Some(&history));
+        assert!(storage.flush(&document, Some(&history)));
+        drop(storage);
+
+        let (_, mut reopened) = Storage::open_file(path, None).unwrap();
+        let mut history = reopened.take_history();
+        assert_eq!(history.current(), current);
+        assert_eq!(history.custom_name(current), Some("Version de travail"));
+        assert!(history.undo(&mut reopened));
+        assert!(history.redo(&mut reopened));
+        assert_eq!(history.current(), current);
+        assert!(!reopened.contains(child));
+        assert!(history.checkout(&mut reopened, branch));
+        assert_eq!(history.custom_name(branch), Some("Copie du cours"));
+        assert_eq!(reopened.active_id(), child);
+        assert!(
+            matches!(reopened.active().items(), [Item::Note(note)] if note.source == "Équation")
+        );
+        assert!(history.checkout(&mut reopened, current));
+        assert!(!reopened.contains(child));
+    }
+
+    #[test]
     fn a_background_snapshot_keeps_its_data_and_flush_writes_new_edits() {
         let directory = tempfile::tempdir().unwrap();
         let (mut storage, mut document) = Storage::open_in(directory.path().to_path_buf()).unwrap();
@@ -409,7 +497,7 @@ mod tests {
         )));
         storage.next_save = Some(Instant::now());
         let context = Context::default();
-        storage.autosave(&context, &document);
+        storage.autosave(&context, &document, None);
 
         let next = WorldPoint::from_units(50.0, 40.0);
         let Item::Drawing(drawing) = &mut document.active_mut().items[0] else {
@@ -424,7 +512,7 @@ mod tests {
             Storage::read_file(&path).unwrap().active().items[0].anchor(),
             &WorldPoint::ZERO,
         );
-        assert!(storage.flush(&document));
+        assert!(storage.flush(&document, None));
         assert_eq!(
             Storage::read_file(&path).unwrap().active().items[0].anchor(),
             &next,
@@ -454,7 +542,7 @@ mod tests {
             },
         });
         storage.changed();
-        assert!(storage.flush(&document));
+        assert!(storage.flush(&document, None));
         assert!(storage.path.metadata().unwrap().len() < 1024);
         assert!(Storage::open_in(directory.path().to_path_buf()).is_err());
         drop(storage);
