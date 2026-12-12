@@ -143,8 +143,13 @@ impl NotesGraph {
                 &camera,
             );
         }
-        if !modal_open && self.tool == Tool::Select && !self.selection.is_dragging() {
-            self.show_selection_menu(ui, &response, &geometry, &camera);
+        if !modal_open
+            && self.tool == Tool::Select
+            && !self.selection.is_dragging()
+            && self.show_selection_menu(ui, &response, &geometry, &camera)
+        {
+            // The painted geometry still uses the previous item indices.
+            return;
         }
         let selection_view = SelectionView {
             items: self.document.active().items(),

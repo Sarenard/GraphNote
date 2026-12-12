@@ -1,6 +1,7 @@
 use std::{
     collections::{HashMap, HashSet},
     io,
+    ops::Range,
 };
 
 use crate::board::{
@@ -54,6 +55,10 @@ enum Change {
     Items(ListEdit<Item>),
     ReplaceItems(Vec<(usize, Item)>),
     SpliceItems(Vec<ItemSplice>),
+    ReorderItems {
+        from: Vec<usize>,
+        to: Vec<usize>,
+    },
     Move(Vec<(usize, ItemPosition)>),
     Waypoint(ListEdit<Waypoint>),
     ChildLink {
@@ -212,6 +217,13 @@ impl Change {
                     fits && splice.insert.iter().all(Item::is_valid)
                 })
             }
+            Self::ReorderItems { from, to } => {
+                let valid = |indices: &[usize]| {
+                    indices.last().is_some_and(|&index| index < items.len())
+                        && indices.windows(2).all(|pair| pair[0] < pair[1])
+                };
+                from.len() == to.len() && valid(from) && valid(to)
+            }
             Self::Move(origins) => origins.iter().all(|(index, position)| {
                 items
                     .get(*index)
@@ -271,6 +283,22 @@ impl Change {
                 board.items.extend(existing);
                 board.invalidate_items();
                 Self::SpliceItems(inverse)
+            }
+            Self::ReorderItems { from, to } => {
+                let board = document.active_mut();
+                let ListEdit::Insert(removed) =
+                    ListEdit::Delete(from.clone()).apply(&mut board.items)
+                else {
+                    unreachable!("une suppression s’inverse en insertion");
+                };
+                let entries = to
+                    .iter()
+                    .copied()
+                    .zip(removed.into_iter().map(|(_, item)| item))
+                    .collect();
+                ListEdit::Insert(entries).apply(&mut board.items);
+                board.invalidate_items();
+                Self::ReorderItems { from: to, to: from }
             }
             Self::Move(mut positions) => {
                 document.active_mut().swap_item_positions(&mut positions);
@@ -551,6 +579,38 @@ impl EditHistory {
         };
         self.apply(document, title, Change::ReplaceItems(entries));
         true
+    }
+
+    pub(crate) fn reorder_items(
+        &mut self,
+        document: &mut Document,
+        indices: Vec<usize>,
+        front: bool,
+    ) -> Option<Range<usize>> {
+        let count = document.active().items().len();
+        let selected = indices.len();
+        let range = if front {
+            count - selected..count
+        } else {
+            0..selected
+        };
+        if indices.iter().copied().eq(range.clone()) {
+            return None;
+        }
+        let title = if front {
+            "Mettre au premier plan"
+        } else {
+            "Mettre à l’arrière-plan"
+        };
+        self.apply(
+            document,
+            title,
+            Change::ReorderItems {
+                from: indices,
+                to: range.clone().collect(),
+            },
+        );
+        Some(range)
     }
 
     pub(crate) fn replace_with_parts(

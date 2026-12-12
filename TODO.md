@@ -8,6 +8,8 @@ fais en sorte que la page des reperes soit cachée par défaut.
 
 Fais en sorte que le fichier qui s'ouvre quand j'ouvre l'appli soit le dernier qui était ouvert à la fermeture de l'appli.
 
+Rajouter une option quand je clic droit sur une image : bring to the back / bring to the front.
+
 Ajouter **void history** et **void parallel branches** à la vue de l’historique.
 
 Sauvegarder l’arbre de l’historique des modifications avec le fichier du tableau.
