@@ -1,6 +1,6 @@
 use eframe::egui::{
-    self, Align2, Color32, CursorIcon, Event, FontId, Key, PointerButton, Rect, Sense, Stroke, Ui,
-    Vec2,
+    self, Align2, Color32, CursorIcon, Event, FontId, Key, Painter, PointerButton, Rect, Sense,
+    Stroke, Ui, Vec2,
 };
 
 use crate::{
@@ -59,6 +59,34 @@ fn snap_to_axis(start: &WorldPoint, mut end: WorldPoint, zoom: Zoom) -> WorldPoi
     end
 }
 
+pub(super) fn paint_canvas_background(
+    painter: &Painter,
+    camera: &Camera,
+    viewport: Rect,
+    background: Background,
+    locked_dot_level: Option<i32>,
+    palette: Palette,
+) -> Palette {
+    if background.is_grid() {
+        camera.paint_grid(
+            painter,
+            viewport,
+            palette.canvas,
+            palette.dots,
+            locked_dot_level,
+        );
+        palette
+    } else {
+        let dark = background == Background::Black;
+        painter.rect_filled(
+            viewport,
+            0.0,
+            if dark { Color32::BLACK } else { Color32::WHITE },
+        );
+        Palette::new(dark)
+    }
+}
+
 impl NotesGraph {
     pub(super) fn show_canvas(&mut self, ui: &mut Ui, palette: Palette, menu_was_open: bool) {
         let (response, painter) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
@@ -97,22 +125,15 @@ impl NotesGraph {
             }
             self.storage.changed();
         }
-        let mut palette = palette;
-        match self.document.active().background {
-            Background::Grid => camera.paint_grid(
-                &painter,
-                self.viewport,
-                palette.canvas,
-                palette.dots,
-                self.document.active().locked_dot_level,
-            ),
-            background => {
-                let dark = background == Background::Black;
-                palette = Palette::new(dark);
-                let color = if dark { Color32::BLACK } else { Color32::WHITE };
-                painter.rect_filled(self.viewport, 0.0, color);
-            }
-        }
+        let board = self.document.active();
+        let palette = paint_canvas_background(
+            &painter,
+            &camera,
+            self.viewport,
+            board.background,
+            board.locked_dot_level,
+            palette,
+        );
 
         let mode = match self.tool {
             Tool::Select if self.selection.is_dragging() => PaintMode::Interactive,

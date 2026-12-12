@@ -20,6 +20,7 @@ pub(super) enum FileAction {
     Save,
     SaveAs,
     ImportJourneyMap,
+    Timelapse,
 }
 
 impl FileAction {
@@ -30,6 +31,7 @@ impl FileAction {
             Self::Save => "Enregistrer",
             Self::SaveAs => "Enregistrer sous…",
             Self::ImportJourneyMap => "Importer une carte Minecraft…",
+            Self::Timelapse => "Timelapse…",
         }
     }
 
@@ -40,7 +42,7 @@ impl FileAction {
             Self::Open => egui::KeyboardShortcut::new(command, Key::O),
             Self::Save => egui::KeyboardShortcut::new(command, Key::S),
             Self::SaveAs => egui::KeyboardShortcut::new(command | Modifiers::SHIFT, Key::S),
-            Self::ImportJourneyMap => return None,
+            Self::ImportJourneyMap | Self::Timelapse => return None,
         })
     }
 }
@@ -87,6 +89,10 @@ impl NotesGraph {
                 ctx.request_repaint();
                 return Ok(());
             }
+            FileAction::Timelapse => {
+                self.open_timelapse(ctx);
+                return Ok(());
+            }
         };
         self.file_picker = Some(FilePicker::new(mode, self.storage.path()));
         Ok(())
@@ -127,7 +133,11 @@ impl NotesGraph {
         if mode == PickerMode::Open && super::is_pdf(&path) {
             return self.import_pdf(ctx, path);
         }
-        let path = Storage::canonical_path(&path)?;
+        let path = if mode == PickerMode::Video {
+            path
+        } else {
+            Storage::canonical_path(&path)?
+        };
         match mode {
             PickerMode::Open => {
                 if path != self.storage.path() {
@@ -176,6 +186,7 @@ impl NotesGraph {
                     }
                 }
             }
+            PickerMode::Video => self.start_timelapse_export(ctx, path, replace)?,
         }
         Ok(())
     }

@@ -249,6 +249,9 @@ pub(super) fn paint(
             ctx.request_repaint_after(wait);
         }
     }
+    if !state.settled {
+        super::capture::wait_for_asset(ctx);
+    }
 }
 
 struct Job {

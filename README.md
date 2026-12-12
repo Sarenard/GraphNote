@@ -47,6 +47,10 @@ L’historique s’applique aux modifications du contenu et aux repères du fich
 
 Dans l’arbre, **void history** efface toutes les révisions du fichier et garde son contenu actuel. **void parallel branches** conserve la révision active, ses ancêtres et la suite accessible par **Ctrl+Y**. Les deux commandes demandent confirmation.
 
+**Fichier → Timelapse…** ouvre l’aperçu de l’historique du tableau actif. La barre avance d’un cran par modification sur la branche courante, y compris les révisions accessibles avec **Ctrl+Y**. Placez le curseur sur la modification voulue et cliquez sur **Début** ou **Fin** pour fixer la borne correspondante. Le cadrage reprend la vue du tableau à l’ouverture. Si des objets sont sélectionnés, vous pouvez cadrer la vidéo sur leur zone. Les nouvelles révisions affichent leur date en UTC. Les anciennes restent consultables avec la même barre.
+
+Choisissez la cadence et cliquez sur **Exporter en MP4…**. L’encodage utilise FFmpeg avec l’encodeur `libx264`. Le nombre d’images par seconde fixe la vitesse du timelapse, chaque modification occupant une image.
+
 Les notes s’ajustent à la largeur et à la hauteur du texte. Les longues lignes reviennent automatiquement à la ligne. Dans l’éditeur, vous pouvez régler la taille du texte, les dimensions minimales de la carte et les alignements horizontal et vertical. Les couleurs du texte et du fond se règlent indépendamment avec le sélecteur ou les champs rouge, vert, bleu et alpha. Un alpha de 0 rend la couleur transparente, et **Auto** utilise la couleur du thème.
 
 La saisie directe et le collage utilisent **Texte et LaTeX** par défaut. Pour changer ce choix, ouvrez **Édition → Paramètres… → Écriture par défaut**. Les outils **Texte** et **LaTeX** permettent de choisir le mode pour une note précise.

@@ -34,6 +34,9 @@ mod selection_transform;
 mod settings;
 mod size_control;
 pub(crate) mod theme;
+mod timelapse;
+mod timelapse_render;
+mod timelapse_video;
 mod tool;
 mod toolbar;
 #[cfg(target_os = "linux")]

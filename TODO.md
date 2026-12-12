@@ -4,6 +4,8 @@ OPTIMISE OPTIMISE OPTIMISE. Laisse ce truc dans les TODO, mais ne le run qu'une 
 
 # Fait
 
+Sauvegarder les timestamp d'ajout des éléments (sans faire lagguer), pour permettre quand on sélectionne un bout (ou carrément le canvas?) d'exporter une vidéo timelapse de la création de cet élément. (ou alors fais une fenetre où tu peux choisir le timestamp de début et de fin (quand je clique qq part sur la barre totale d'edit (qui respecte l'ordre mais pas le temps réel, fais en sorte que ça soit linéaire en edits) en cliquant (et ça render la frame en question à l'écran dans l'autre fenetre) et ça fait une vidéo à partir de ça)). En fait c'est gros donc si tu fais ça fait pas le pass d'opti, et fait le dans une branche "timelapse".
+
 fais en sorte que la page des reperes soit cachée par défaut.
 
 Fais en sorte que le fichier qui s'ouvre quand j'ouvre l'appli soit le dernier qui était ouvert à la fermeture de l'appli.

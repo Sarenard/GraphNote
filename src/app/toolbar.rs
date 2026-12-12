@@ -140,6 +140,7 @@ impl NotesGraph {
                                 FileAction::Save,
                                 FileAction::SaveAs,
                                 FileAction::ImportJourneyMap,
+                                FileAction::Timelapse,
                             ] {
                                 let mut button = Button::new(choice.label());
                                 if let Some(shortcut) = choice.shortcut() {

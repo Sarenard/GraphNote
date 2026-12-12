@@ -186,18 +186,21 @@ impl SvgPage {
             let wait = tile.ready_at.saturating_duration_since(Instant::now());
             if wait.is_zero() {
                 tile.submitted = true;
-                submit(RenderTile {
+                if !submit(RenderTile {
                     source: Arc::downgrade(&self.source),
                     tree: Arc::downgrade(&self.tree),
                     region: tile.region.clone(),
                     output: Arc::downgrade(&tile.pending),
                     ctx: ctx.clone(),
-                });
+                }) {
+                    let _ = tile.pending.set(None);
+                }
             } else {
                 ctx.request_repaint_after(wait);
             }
         }
         if tile.texture.is_none()
+            && tile.pending.get().is_some_and(Option::is_some)
             && let Some(Some(image)) = Arc::get_mut(&mut tile.pending).and_then(OnceLock::take)
         {
             tile.texture = Some(painter.ctx().load_texture(
@@ -215,6 +218,9 @@ impl SvgPage {
             );
             true
         } else {
+            if tile.pending.get().is_none_or(Option::is_some) {
+                crate::board::capture::wait_for_asset(ctx);
+            }
             false
         }
     }

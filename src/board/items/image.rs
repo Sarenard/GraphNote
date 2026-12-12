@@ -282,11 +282,18 @@ impl ImagePreview {
         if let Some(Ok(image)) = target.cloned() {
             if self.upload(ctx, side, image, options) {
                 self.detail = None;
+            } else {
+                crate::board::capture::wait_for_asset(ctx);
             }
-        } else if self.texture.is_none()
-            && let Some(Ok(image)) = base
-        {
-            self.upload(ctx, base_side, Arc::clone(image), options);
+        } else {
+            if target.is_none() {
+                crate::board::capture::wait_for_asset(ctx);
+            }
+            if self.texture.is_none()
+                && let Some(Ok(image)) = base
+            {
+                self.upload(ctx, base_side, Arc::clone(image), options);
+            }
         }
     }
 
@@ -484,11 +491,14 @@ impl ImageBlock {
         if screen_pixel < f64::from(2.0 * viewport.size().max_elem()) {
             return false;
         }
-        let Some(Ok(image)) =
-            self.raster
-                .preview
-                .request(&self.raster.png, PREVIEW_SIDE, painter.ctx())
-        else {
+        let preview = self
+            .raster
+            .preview
+            .request(&self.raster.png, PREVIEW_SIDE, painter.ctx());
+        let Some(Ok(image)) = preview else {
+            if preview.is_none() {
+                crate::board::capture::wait_for_asset(painter.ctx());
+            }
             return false;
         };
         super::image_pixels::paint(painter, camera, viewport, corners, image);

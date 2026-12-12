@@ -2,6 +2,7 @@ use std::{
     collections::{HashMap, HashSet},
     io,
     ops::Range,
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 use crate::board::{
@@ -39,6 +40,8 @@ struct Revision {
     preferred_child: Option<RevisionId>,
     canvas: CanvasId,
     title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    timestamp_ms: Option<u64>,
     // Traversing this edge swaps the operation with its inverse. Each branch
     // stores only the data needed to cross its edges in the current state.
     change: Option<Change>,
@@ -359,6 +362,7 @@ impl EditHistory {
                 preferred_child: None,
                 canvas,
                 title: "État de départ".into(),
+                timestamp_ms: None,
                 change: None,
             }],
             current: INITIAL_REVISION,
@@ -427,12 +431,18 @@ impl EditHistory {
         *self = Self::new(canvas);
     }
 
-    pub(crate) fn void_parallel_branches(&mut self) {
+    fn preferred_tip(&self) -> RevisionId {
         let current = self.current;
         let mut tail = current;
         while let Some(next) = self.revisions[tail].preferred_child {
             tail = next;
         }
+        tail
+    }
+
+    pub(crate) fn void_parallel_branches(&mut self) {
+        let current = self.current;
+        let mut tail = self.preferred_tip();
         let remaining = self.revisions[tail].depth + 1;
         let mut keep = vec![false; self.revisions.len()];
         loop {
@@ -474,6 +484,21 @@ impl EditHistory {
         let revision = &self.revisions[revision];
         let name = self.canvas_names.get(&revision.canvas).map(String::as_str);
         (&revision.title, name)
+    }
+
+    pub(super) fn timelapse_branch(&self) -> Vec<(RevisionId, CanvasId, Option<u64>)> {
+        let mut id = self.preferred_tip();
+        let mut branch = Vec::with_capacity(self.revisions[id].depth + 1);
+        loop {
+            let revision = &self.revisions[id];
+            branch.push((id, revision.canvas, revision.timestamp_ms));
+            if id == INITIAL_REVISION {
+                break;
+            }
+            id = revision.parent;
+        }
+        branch.reverse();
+        branch
     }
 
     pub(crate) fn custom_name(&self, revision: RevisionId) -> Option<&str> {
@@ -861,6 +886,10 @@ impl EditHistory {
         let depth = parent.depth + 1;
         parent.children.push(id);
         parent.preferred_child = Some(id);
+        let timestamp_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .ok()
+            .and_then(|duration| duration.as_millis().try_into().ok());
         self.revisions.push(Revision {
             parent: self.current,
             depth,
@@ -868,6 +897,7 @@ impl EditHistory {
             preferred_child: None,
             canvas,
             title: title.into(),
+            timestamp_ms,
             change: Some(inverse.without_previews()),
         });
         self.current = id;

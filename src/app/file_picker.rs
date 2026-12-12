@@ -16,6 +16,7 @@ pub enum PickerMode {
     Open,
     SaveAs,
     Link,
+    Video,
 }
 
 impl PickerMode {
@@ -25,6 +26,7 @@ impl PickerMode {
             Self::Open => "Ouvrir un tableau ou importer un PDF",
             Self::SaveAs => "Enregistrer sous",
             Self::Link => "Choisir un fichier de tableau",
+            Self::Video => "Exporter le timelapse",
         }
     }
 
@@ -34,25 +36,37 @@ impl PickerMode {
             Self::Open => "Ouvrir",
             Self::SaveAs => "Enregistrer",
             Self::Link => "Choisir",
+            Self::Video => "Exporter",
         }
     }
 
     fn creates_file(self) -> bool {
-        matches!(self, Self::New | Self::SaveAs)
+        matches!(self, Self::New | Self::SaveAs | Self::Video)
     }
 
     fn accepts(self, path: &Path) -> bool {
-        matches_extension(path) || (self == Self::Open && super::is_pdf(path))
+        path.extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| extension.eq_ignore_ascii_case(self.extension()))
+            || (self == Self::Open && super::is_pdf(path))
+    }
+
+    fn extension(self) -> &'static str {
+        if self == Self::Video {
+            "mp4"
+        } else {
+            EXTENSION
+        }
     }
 
     pub(super) fn check_extension(self, path: &Path) -> io::Result<()> {
         if self.accepts(path) {
             Ok(())
         } else {
-            Err(io::Error::other(if self == Self::Open {
-                "Utilisez l’extension .notesgraph ou .pdf."
-            } else {
-                "Utilisez l’extension .notesgraph."
+            Err(io::Error::other(match self {
+                Self::Open => "Utilisez l’extension .notesgraph ou .pdf.",
+                Self::Video => "Utilisez l’extension .mp4.",
+                _ => "Utilisez l’extension .notesgraph.",
             }))
         }
     }
@@ -106,6 +120,7 @@ impl FilePicker {
         let name = match mode {
             PickerMode::New => format!("Nouveau tableau.{EXTENSION}"),
             PickerMode::SaveAs => format!("Copie.{EXTENSION}"),
+            PickerMode::Video => "Timelapse.mp4".into(),
             _ => String::new(),
         };
         Self {
@@ -170,7 +185,7 @@ impl FilePicker {
             return Ok(Pick::Pending);
         }
         if self.mode.creates_file() && path.extension().is_none() {
-            path.set_extension(EXTENSION);
+            path.set_extension(self.mode.extension());
         }
         self.mode.check_extension(&path)?;
         if self.mode.creates_file() {
@@ -321,12 +336,6 @@ impl FilePicker {
             dialog.inner
         }
     }
-}
-
-fn matches_extension(path: &Path) -> bool {
-    path.extension()
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| extension.eq_ignore_ascii_case(EXTENSION))
 }
 
 fn containing_directory(path: &Path) -> &Path {

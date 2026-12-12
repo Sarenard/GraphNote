@@ -4,6 +4,7 @@ pub mod history;
 mod model;
 mod paint_cache;
 pub mod storage;
+pub(crate) mod timelapse;
 mod visibility;
 
 pub use board::Board;

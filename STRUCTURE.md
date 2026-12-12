@@ -25,6 +25,7 @@ Les fichiers `mod.rs` déclarent les modules et leurs réexports. `src/main.rs` 
 | `editing.rs`, `native_clipboard.rs` | Raccourcis d’édition, navigation entre révisions et échanges avec le presse-papiers système. |
 | `history_panel.rs` | Liste latérale des révisions, défilement et retour à une révision. |
 | `history_graph.rs` | Vue graphique de l’historique, disposition des branches, renommage des révisions et confirmation de la suppression de l’historique. |
+| `timelapse.rs`, `timelapse_render.rs`, `timelapse_video.rs` | Aperçu et choix de l’intervalle du timelapse, capture OpenGL hors écran et encodage MP4 en arrière-plan. |
 | `files.rs`, `file_picker.rs`, `desktop.rs` | Ouverture et sauvegarde des fichiers, sélecteur intégré et association du lanceur Linux. |
 | `file_loading.rs` | Affichage pendant le chargement en arrière-plan au démarrage et lors des changements de fichier. |
 | `native_file_picker.rs` | Dialogue d’ouverture du bureau Linux via le portail XDG. |
@@ -37,6 +38,7 @@ Les fichiers `mod.rs` déclarent les modules et leurs réexports. `src/main.rs` 
 | Fichiers dans `src/board/` | Rôle |
 | --- | --- |
 | `coordinates.rs`, `camera.rs` | Coordonnées du tableau à précision étendue, projection écran, zoom et maillage mis en cache de la grille de fond, adaptative ou verrouillée. |
+| `capture.rs` | Signalement des images et tuiles en cours de préparation pendant une capture hors écran. |
 | `formula.rs`, `vector.rs`, `vector_clip.rs` | Composition mathématique vectorielle avec RaTeX, alignement des formules dans le texte, contours et découpage aux zooms extrêmes. |
 | `vector_tiles.rs` | Réutilisation des textures des notes pendant le zoom et rendu détaillé de la zone visible en arrière-plan. |
 | `link.rs` | Bloc de lien et référence à un tableau local ou externe. |
@@ -58,4 +60,5 @@ Les fichiers `mod.rs` déclarent les modules et leurs réexports. `src/main.rs` 
 | `paint_cache.rs` | Réutilisation des maillages de stylo et des géométries d’interaction tant que la vue et le contenu du tableau ne changent pas. |
 | `storage.rs` | Verrouillage des fichiers, compression, sauvegarde automatique en arrière-plan, écriture atomique, validation du cache et réouverture du dernier fichier actif. |
 | `history.rs`, `clipboard.rs` | Arbre persistant des révisions réversibles, noms personnalisés et format des objets copiés. |
+| `timelapse.rs` | Lecture d’une branche de l’historique sur une copie du document et accès aux dates des révisions. |
 | `visibility.rs` | Index spatial, filtrage selon le champ et le seuil d’un pixel, et réutilisation de l’ordre de rendu à vue fixe. |

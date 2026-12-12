@@ -32,6 +32,7 @@ use super::{
     selection::Selection,
     settings::{Preferences, SettingsEditor},
     theme::Palette,
+    timelapse::TimelapseStudio,
     tool::Tool,
     waypoints::WaypointEditor,
 };
@@ -73,6 +74,7 @@ pub struct NotesGraph {
     pub(super) edits: EditHistory,
     pub(super) history_panel: HistoryPanel,
     pub(super) history_graph: Option<HistoryGraph>,
+    pub(super) timelapse: Option<TimelapseStudio>,
     pub(super) navigation: Option<Navigation>,
     pub(super) waypoints_visible: bool,
     pub(super) waypoint_editor: Option<WaypointEditor>,
@@ -131,6 +133,7 @@ impl NotesGraph {
             edits,
             history_panel: HistoryPanel::default(),
             history_graph: None,
+            timelapse: None,
             navigation: None,
             waypoints_visible: false,
             waypoint_editor: None,
@@ -188,6 +191,7 @@ impl eframe::App for NotesGraph {
             .frame(Frame::NONE)
             .show(ctx, |ui| self.show_canvas(ui, palette, menu_was_open));
         self.show_history_graph(ctx, palette);
+        self.show_timelapse(ctx, frame);
         self.show_editor(ctx, palette);
         self.show_settings(ctx);
         self.pen_presets.show_editor(ctx);
@@ -224,6 +228,7 @@ impl eframe::App for NotesGraph {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.timelapse = None;
         #[cfg(target_os = "linux")]
         drop(self.wayland_tablet.take());
         self.finish_inline_note(Palette::new(self.document.dark).ink);
@@ -261,6 +266,7 @@ impl NotesGraph {
         self.editor.is_some()
             || self.settings.is_some()
             || self.history_graph.is_some()
+            || self.timelapse.is_some()
             || self.pen_presets.is_editing()
             || self.image_editor.is_some()
             || self.link_editor.is_some()
