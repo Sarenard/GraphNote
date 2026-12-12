@@ -12,7 +12,7 @@ Les fichiers `mod.rs` déclarent les modules et leurs réexports. `src/main.rs` 
 | `size_control.rs` | Glissement proportionnel et saisie directe des tailles du stylo, du texte, des notes et des images. |
 | `pen_presets.rs` | Choix et enregistrement des réglages de stylo dans la configuration utilisateur. |
 | `frame_stats.rs` | Fréquence d’affichage et temps CPU par image dans la barre d’état. |
-| `canvas.rs` | Surface de travail, gestes du stylo et de la flèche, déplacement et zoom de la vue. |
+| `canvas.rs` | Surface de travail, gestes du stylo et de la flèche, accrochage du stylo à la grille, déplacement et zoom de la vue. |
 | `wayland_tablet.rs` | Réception des événements du stylet sous Wayland et conversion en événements de pointeur egui. |
 | `selection.rs`, `eraser.rs`, `bucket.rs` | Sélection, déplacements d’objets, gomme par objet ou par zone et remplissage des contours fermés. |
 | `selection_menu.rs`, `selection_transform.rs` | Menu contextuel de sélection, commandes de groupement et poignées de rotation et de mise à l’échelle. |

@@ -391,6 +391,27 @@ impl<'a> WorldBoundsRef<'a> {
 }
 
 impl WorldPoint {
+    pub(crate) fn snapped_to_grid(&self, level: i32) -> Self {
+        let half = Coordinate::from_float(1.0).shift(level - 1);
+        let step = half.clone().shift(1);
+        let negative_half = &Coordinate::ZERO - &half;
+        let snap = |value: &Coordinate| {
+            let remainder = value.remainder(level);
+            let base = value - &remainder;
+            if remainder >= half {
+                &base + &step
+            } else if remainder <= negative_half {
+                &base - &step
+            } else {
+                base
+            }
+        };
+        Self {
+            x: snap(&self.x),
+            y: snap(&self.y),
+        }
+    }
+
     pub const ZERO: Self = Self {
         x: Coordinate::ZERO,
         y: Coordinate::ZERO,

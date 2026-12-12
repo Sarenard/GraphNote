@@ -57,6 +57,8 @@ Le zoom conserve le point sous le pointeur et les coordonnées restent précises
 
 **Advanced → Lock dots** fige le niveau actuel de la grille pour ce tableau. Les points restent aux mêmes coordonnées pendant le zoom. Quand ils deviennent trop serrés au dézoom, ils s’estompent. Décochez l’option pour retrouver la grille adaptative.
 
+**Advanced → snap to dot grid** accroche le stylo aux points de la grille du tableau. L’option suit le niveau visible ou celui de **Lock dots**. Maintenez **Maj** et glissez pour tirer un segment droit entre deux points.
+
 Le texte et les formules restent définis par leurs contours. Au zoom, NotesGraph redessine ces contours à la résolution de l’écran. Au dézoom, il conserve la couverture des traits fins jusqu’à l’échelle du pixel.
 
 ## Relier des tableaux

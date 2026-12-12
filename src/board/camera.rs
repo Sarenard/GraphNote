@@ -278,18 +278,21 @@ impl Camera {
         )
     }
 
-    pub fn dot_level(&self) -> i32 {
+    pub fn dot_level(&self, locked_level: Option<i32>) -> i32 {
+        if let Some(level) = locked_level
+            .filter(|level| (4 - Zoom::MAX_EXPONENT..=5 + Zoom::MAX_EXPONENT).contains(level))
+        {
+            return level;
+        }
         let grid_power = if self.zoom.fraction < 1.375 { 5 } else { 4 };
         grid_power - self.zoom.exponent
     }
 
     fn dot_grid(&self, viewport: Rect, locked_level: Option<i32>) -> Option<(Pos2, f32, f32)> {
-        let locked = locked_level
-            .filter(|level| (4 - Zoom::MAX_EXPONENT..=5 + Zoom::MAX_EXPONENT).contains(level));
-        let level = locked.unwrap_or_else(|| self.dot_level());
+        let level = self.dot_level(locked_level);
         let spacing =
             (self.zoom.fraction * 2.0_f64.powi(level + self.zoom.exponent)).min(1e12) as f32;
-        if locked.is_some() {
+        if locked_level.is_some() {
             // Fade a sub-resolution grid without substituting a sparser level.
             // Also bound the mesh on large viewports.
             let minimum = 6.0_f32.max((viewport.area() / 65_536.0).sqrt());
@@ -546,7 +549,7 @@ mod tests {
         let viewport = Rect::from_min_size(Pos2::ZERO, Vec2::splat(200.0));
         let anchor = viewport.center();
         let mut camera = Camera::default();
-        let level = camera.dot_level();
+        let level = camera.dot_level(None);
         assert_eq!(
             camera.dot_grid(viewport, Some(level)),
             camera.dot_grid(viewport, None)
@@ -574,7 +577,7 @@ mod tests {
     fn locked_grid_level_is_saved_with_the_board() {
         let mut document = Document::default();
         let old = serde_json::to_vec(&document).unwrap();
-        let level = document.active().camera.dot_level();
+        let level = document.active().camera.dot_level(None);
         document.active_mut().locked_dot_level = Some(level);
         let saved = serde_json::to_vec(&document).unwrap();
         assert_eq!(

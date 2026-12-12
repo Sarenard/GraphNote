@@ -45,6 +45,8 @@ pub struct Board {
     pub background: Background,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub locked_dot_level: Option<i32>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub snap_to_dot_grid: bool,
     pub(super) items: Vec<Item>,
     pub waypoints: Vec<Waypoint>,
     #[serde(skip)]
@@ -61,6 +63,7 @@ impl Board {
             camera: self.camera.clone(),
             background: self.background,
             locked_dot_level: self.locked_dot_level,
+            snap_to_dot_grid: self.snap_to_dot_grid,
             items: self
                 .items
                 .iter()

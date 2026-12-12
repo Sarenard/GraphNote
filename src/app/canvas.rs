@@ -271,7 +271,16 @@ impl NotesGraph {
 
     fn handle_drawing(&mut self, ui: &Ui, response: &egui::Response, menu_was_open: bool) {
         response.clone().on_hover_cursor(CursorIcon::Crosshair);
-        let camera = self.document.active().camera.clone();
+        let board = self.document.active();
+        let camera = board.camera.clone();
+        let snap_level = (self.tool == Tool::Pen && board.snap_to_dot_grid)
+            .then(|| camera.dot_level(board.locked_dot_level));
+        let snap = |point: WorldPoint| match snap_level {
+            Some(level) => point.snapped_to_grid(level),
+            None => point,
+        };
+        let viewport = self.viewport;
+        let draw_point = |position| snap(camera.to_world(position, viewport));
         let mut close_menu = false;
         ui.input(|input| {
             if !input.focused || input.key_pressed(Key::Escape) {
@@ -288,7 +297,7 @@ impl NotesGraph {
                         pressed: true,
                         modifiers,
                     } if response.contains_pointer() && self.viewport.contains(pos) => {
-                        let point = camera.to_world(pos, self.viewport);
+                        let point = draw_point(pos);
                         self.drawing = Some(DrawingGesture {
                             straight: modifiers.shift,
                             dismisses_menu: menu_was_open,
@@ -312,7 +321,7 @@ impl NotesGraph {
                     }
                     Event::PointerMoved(pos) => {
                         if let Some(drawing) = &mut self.drawing {
-                            drawing.extend(camera.to_world(pos, self.viewport), camera.zoom);
+                            drawing.extend(draw_point(pos), camera.zoom);
                         }
                     }
                     Event::PointerButton {
@@ -326,12 +335,13 @@ impl NotesGraph {
                                 continue;
                             }
                             close_menu |= gesture.dismisses_menu;
-                            gesture.extend(camera.to_world(pos, self.viewport), camera.zoom);
+                            gesture.extend(draw_point(pos), camera.zoom);
                             if let DrawingPath::Freehand(points) = gesture.drawing.path_mut() {
                                 let end = points.last().expect("point de départ du stylo").clone();
                                 if gesture.straight
                                     && points.len() == 1
-                                    && let Some(anchor) = self.pen_anchor.take()
+                                    && (snap_level.is_none() || input.pointer.primary_clicked())
+                                    && let Some(anchor) = self.pen_anchor.take().map(snap)
                                     && anchor != end
                                 {
                                     points.insert(0, anchor);
@@ -521,6 +531,100 @@ mod tests {
                 WorldPoint::from_units(expected_x, expected_y)
             );
         }
+    }
+
+    #[test]
+    fn pen_snaps_samples_and_straight_line_endpoints_to_the_locked_grid() {
+        let directory = tempfile::tempdir().unwrap();
+        let document = Document::default();
+        let storage =
+            Storage::save_as(directory.path().join("Test.notesgraph"), &document, false).unwrap();
+        let ctx = egui::Context::default();
+        let mut app = NotesGraph::new(&ctx, storage, document);
+        app.tool = Tool::Pen;
+        let board = app.document.active_mut();
+        board.snap_to_dot_grid = true;
+        board.locked_dot_level = Some(board.camera.dot_level(None));
+        let screen = Rect::from_min_size(egui::Pos2::ZERO, Vec2::splat(500.0));
+        board.camera.zoom_at(2.0, screen.center(), screen);
+        let run = |app: &mut NotesGraph, events| {
+            let _ = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        app.show_canvas(ui, Palette::new(false), false);
+                    });
+                },
+            );
+        };
+        run(&mut app, vec![]);
+        let position = |x, y| {
+            app.document
+                .active()
+                .camera
+                .to_screen(&WorldPoint::from_units(x, y), app.viewport)
+        };
+        let stroke = |start, middle, end, modifiers| {
+            let button = |pos, pressed| Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers,
+            };
+            [
+                vec![Event::PointerMoved(start), button(start, true)],
+                vec![Event::PointerMoved(middle)],
+                vec![button(end, false)],
+            ]
+        };
+        let freehand = stroke(
+            position(-26.0, -13.0),
+            position(-1.0, 34.0),
+            position(35.0, -25.0),
+            egui::Modifiers::NONE,
+        );
+        let straight = stroke(
+            position(7.0, 29.0),
+            position(37.0, 90.0),
+            position(70.0, 33.0),
+            egui::Modifiers::SHIFT,
+        );
+        for events in freehand.into_iter().chain(straight) {
+            run(&mut app, events);
+        }
+        let paths = app
+            .document
+            .active()
+            .items()
+            .iter()
+            .map(|item| {
+                let Item::Drawing(drawing) = item else {
+                    panic!("trait de stylo attendu")
+                };
+                let DrawingPath::Freehand(points) = drawing.path() else {
+                    panic!("trait libre attendu")
+                };
+                points.as_slice()
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            paths,
+            [
+                &[
+                    WorldPoint::from_units(-32.0, 0.0),
+                    WorldPoint::from_units(0.0, 32.0),
+                    WorldPoint::from_units(32.0, -32.0)
+                ][..],
+                &[
+                    WorldPoint::from_units(0.0, 32.0),
+                    WorldPoint::from_units(64.0, 32.0)
+                ][..],
+            ]
+        );
     }
 
     #[test]

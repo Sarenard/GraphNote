@@ -203,7 +203,15 @@ impl NotesGraph {
                                 .on_hover_text("Figer le niveau actuel de la grille de points pendant le zoom.")
                                 .changed()
                             {
-                                board.locked_dot_level = locked.then(|| board.camera.dot_level());
+                                board.locked_dot_level = locked.then(|| board.camera.dot_level(None));
+                                self.storage.changed();
+                                ui.close();
+                            }
+                            if ui
+                                .add_enabled(available, egui::Checkbox::new(&mut board.snap_to_dot_grid, "snap to dot grid"))
+                                .on_hover_text("Accrocher le stylo aux points de la grille.")
+                                .changed()
+                            {
                                 self.storage.changed();
                                 ui.close();
                             }
