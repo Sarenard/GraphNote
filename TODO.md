@@ -6,6 +6,8 @@ OPTIMISE OPTIMISE OPTIMISE. Laisse ce truc dans les TODO, mais ne le run qu'une 
 
 fais en sorte que la page des reperes soit cachée par défaut.
 
+Fais en sorte que le fichier qui s'ouvre quand j'ouvre l'appli soit le dernier qui était ouvert à la fermeture de l'appli.
+
 Ajouter **void history** et **void parallel branches** à la vue de l’historique.
 
 Sauvegarder l’arbre de l’historique des modifications avec le fichier du tableau.

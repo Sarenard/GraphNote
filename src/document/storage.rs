@@ -1,4 +1,5 @@
 use std::{
+    ffi::OsString,
     fs::{self, File, Metadata, OpenOptions},
     io::{self, BufReader},
     path::{Path, PathBuf},
@@ -14,6 +15,7 @@ use tempfile::NamedTempFile;
 use super::{Document, history::EditHistory};
 
 pub const EXTENSION: &str = "notesgraph";
+const LAST_FILE: &str = "dernier-tableau.json";
 const SAVE_DELAY: Duration = Duration::from_millis(400);
 const RETRY_DELAY: Duration = Duration::from_secs(5);
 
@@ -62,16 +64,11 @@ impl FileRevision {
 
 impl Storage {
     pub fn open() -> io::Result<(Self, Document)> {
-        let directory = dirs::data_local_dir()
-            .ok_or_else(|| io::Error::other("Répertoire de données introuvable"))?
-            .join("NotesGraph");
-        Self::open_in(directory)
+        Self::open_in(Self::data_directory()?)
     }
 
     pub fn open_import(source: &Path) -> io::Result<(Self, Document)> {
-        let directory = dirs::data_local_dir()
-            .ok_or_else(|| io::Error::other("Répertoire de données introuvable"))?
-            .join("NotesGraph/Imports");
+        let directory = Self::data_directory()?.join("Imports");
         fs::create_dir_all(&directory)?;
         let import_dir = tempfile::Builder::new()
             .prefix("PDF-")
@@ -86,9 +83,24 @@ impl Storage {
         Ok((storage, Document::default()))
     }
 
+    fn data_directory() -> io::Result<PathBuf> {
+        Ok(dirs::data_local_dir()
+            .ok_or_else(|| io::Error::other("Répertoire de données introuvable"))?
+            .join("NotesGraph"))
+    }
+
     fn open_in(directory: PathBuf) -> io::Result<(Self, Document)> {
         fs::create_dir_all(&directory)?;
         let path = Self::canonical_path(&directory.join("Tableau.notesgraph"))?;
+        if let Ok(file) = File::open(directory.join(LAST_FILE))
+            && let Ok(last) = serde_json::from_reader::<_, OsString>(BufReader::new(file))
+            && Path::new(&last).is_absolute()
+            && let Ok(last) = Path::new(&last).canonicalize()
+            && last != path
+            && let Ok(opened) = Self::open_file(last, None)
+        {
+            return Ok(opened);
+        }
         let mut storage = Self::lock(path)?;
         let document = match storage.load(None) {
             Ok(document) => document,
@@ -96,6 +108,22 @@ impl Storage {
             Err(error) => return Err(error),
         };
         Ok((storage, document))
+    }
+
+    pub(crate) fn remember_last_file(&self) -> io::Result<()> {
+        self.remember_last_file_in(&Self::data_directory()?)
+    }
+
+    fn remember_last_file_in(&self, directory: &Path) -> io::Result<()> {
+        if self.import_dir.is_some() || !self.path.is_file() {
+            return Ok(());
+        }
+        fs::create_dir_all(directory)?;
+        let mut output = NamedTempFile::new_in(directory)?;
+        serde_json::to_writer(output.as_file_mut(), self.path.as_os_str())?;
+        output.as_file().sync_all()?;
+        output.persist(directory.join(LAST_FILE))?;
+        Ok(())
     }
 
     pub fn canonical_path(path: &Path) -> io::Result<PathBuf> {
@@ -390,6 +418,30 @@ mod tests {
         },
         document::{ROOT, Waypoint, history::LinkDestination},
     };
+
+    #[test]
+    fn startup_reopens_the_last_file_and_falls_back_if_it_is_unavailable() {
+        let directory = tempfile::tempdir().unwrap();
+        let data = directory.path().join("NotesGraph");
+        let path = directory.path().join("Cours.notesgraph");
+        let fallback = data.join("Tableau.notesgraph");
+        let mut document = Document::default();
+        document.active_mut().name = "Cours".into();
+        let storage = Storage::save_as(path.clone(), &document, false).unwrap();
+        storage.remember_last_file_in(&data).unwrap();
+        assert_eq!(Storage::open_in(data.clone()).unwrap().0.path(), fallback);
+        drop(storage);
+
+        let (storage, reopened) = Storage::open_in(data.clone()).unwrap();
+        assert_eq!(storage.path(), path);
+        assert_eq!(reopened.active().name, "Cours");
+        drop(storage);
+
+        fs::write(&path, "tableau illisible").unwrap();
+        assert_eq!(Storage::open_in(data.clone()).unwrap().0.path(), fallback);
+        fs::remove_file(path).unwrap();
+        assert_eq!(Storage::open_in(data).unwrap().0.path(), fallback);
+    }
 
     #[test]
     fn reopening_reuses_the_document_until_the_file_is_replaced() {

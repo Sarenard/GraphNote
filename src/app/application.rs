@@ -234,6 +234,9 @@ impl eframe::App for NotesGraph {
         {
             eprintln!("{error}");
         }
+        if let Err(error) = self.storage.remember_last_file() {
+            eprintln!("NotesGraph : impossible de mémoriser le dernier tableau. {error}");
+        }
     }
 }
 
