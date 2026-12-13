@@ -79,7 +79,7 @@ Utilisez **Retour** ou Alt + Flèche gauche pour revenir au tableau précédent,
 
 ## Fichiers de tableau
 
-**Fichier** permet de créer un tableau, d’ouvrir un fichier `.notesgraph`, d’enregistrer le tableau actif ou de l’enregistrer sous un autre nom. Les changements sont aussi enregistrés automatiquement dans le fichier actif, qui contient tous ses tableaux et sous-tableaux.
+**Fichier** permet de créer un tableau, d’ouvrir un fichier `.notesgraph`, d’enregistrer le tableau actif ou de l’enregistrer sous un autre nom. **Ctrl+S** lance aussitôt la sauvegarde en arrière-plan. Les changements sont aussi enregistrés automatiquement dans le fichier actif, qui contient tous ses tableaux et sous-tableaux.
 
 La création, l’ouverture et l’enregistrement d’un tableau, les liens externes et l’export MP4 utilisent les dialogues du bureau. Sous Linux, ils passent par le portail XDG. Sous KDE Plasma, le dialogue retrouve les emplacements de Dolphin.
 

@@ -79,7 +79,8 @@ impl NotesGraph {
         let mode = match action {
             FileAction::Save => {
                 self.storage.changed();
-                return self.flush_current();
+                self.storage.expedite_save();
+                return Ok(());
             }
             FileAction::New => PickerMode::New,
             FileAction::Open => PickerMode::Open,
@@ -305,5 +306,50 @@ impl NotesGraph {
         if dialog.inner.0 || dialog.should_close() {
             self.close_warning = false;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        thread,
+        time::{Duration, Instant},
+    };
+
+    #[test]
+    fn manual_save_queues_the_latest_edits_for_the_background_writer() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("Cours.notesgraph");
+        let mut document = Document::default();
+        document.active_mut().name = "Version initiale".into();
+        let storage = Storage::save_as(path.clone(), &document, false).unwrap();
+        let ctx = egui::Context::default();
+        let mut app = NotesGraph::new(&ctx, storage, document);
+
+        app.document.active_mut().name = "Première modification".into();
+        app.handle_file_action(&ctx, FileAction::Save).unwrap();
+        assert_eq!(
+            Storage::read_file(&path).unwrap().active().name,
+            "Version initiale"
+        );
+        app.storage.autosave(&ctx, &app.document, Some(&app.edits));
+        assert!(app.storage.is_saving());
+
+        app.document.active_mut().name = "Dernière modification".into();
+        app.handle_file_action(&ctx, FileAction::Save).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !app
+            .storage
+            .ready_to_switch(&ctx, &app.document, &app.edits)
+            .unwrap()
+        {
+            assert!(Instant::now() < deadline, "sauvegarde en arrière-plan");
+            thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(
+            Storage::read_file(&path).unwrap().active().name,
+            "Dernière modification"
+        );
     }
 }

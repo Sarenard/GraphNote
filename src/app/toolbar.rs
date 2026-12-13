@@ -278,6 +278,8 @@ impl NotesGraph {
                     if let Some(error) = &self.storage.error {
                         ui.colored_label(ui.visuals().error_fg_color, "Sauvegarde en échec")
                             .on_hover_text(error);
+                    } else if self.storage.is_saving() {
+                        ui.label(RichText::new("Enregistrement…").color(palette.muted));
                     }
                     if let Some(index) = self.selected_image()
                         && ui

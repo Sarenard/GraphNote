@@ -281,6 +281,10 @@ impl Storage {
         }
     }
 
+    pub(crate) fn is_saving(&self) -> bool {
+        self.saving.is_some()
+    }
+
     pub(crate) fn ready_to_switch(
         &mut self,
         ctx: &Context,
@@ -306,6 +310,7 @@ impl Storage {
             };
             self.saving = None;
             self.finish_save(result);
+            ctx.request_repaint();
         }
         let Some(deadline) = self.next_save else {
             return;
@@ -329,7 +334,10 @@ impl Storage {
                 let _ = send.send(result);
                 repaint.request_repaint();
             }) {
-            Ok(_) => self.saving = Some(receive),
+            Ok(_) => {
+                self.saving = Some(receive);
+                ctx.request_repaint();
+            }
             Err(error) => {
                 self.finish_save(Err(error));
                 ctx.request_repaint_after(RETRY_DELAY);
