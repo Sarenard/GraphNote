@@ -1,4 +1,7 @@
-use std::{io, path::PathBuf};
+use std::{
+    io,
+    path::{Path, PathBuf},
+};
 
 use eframe::egui::{self, Key, Modifiers};
 
@@ -79,10 +82,7 @@ impl NotesGraph {
                 return self.flush_current();
             }
             FileAction::New => PickerMode::New,
-            FileAction::Open => {
-                self.file_picker = Some(FilePicker::open(ctx, self.storage.path()));
-                return Ok(());
-            }
+            FileAction::Open => PickerMode::Open,
             FileAction::SaveAs => PickerMode::SaveAs,
             FileAction::ImportJourneyMap => {
                 self.journey_map_import = Some(JourneyMapImport::start(ctx));
@@ -94,29 +94,43 @@ impl NotesGraph {
                 return Ok(());
             }
         };
-        self.file_picker = Some(FilePicker::new(mode, self.storage.path()));
+        self.choose_file(ctx, mode)
+    }
+
+    pub(super) fn choose_file(&mut self, ctx: &egui::Context, mode: PickerMode) -> io::Result<()> {
+        let directory = self
+            .storage
+            .path()
+            .parent()
+            .unwrap_or_else(|| Path::new("."));
+        self.file_picker = Some(FilePicker::start(ctx, mode, directory)?);
         Ok(())
     }
 
     pub(super) fn show_file_picker(&mut self, ctx: &egui::Context) {
-        let Some(picker) = &mut self.file_picker else {
+        let Some(picker) = &self.file_picker else {
             return;
         };
-        match picker.show(ctx) {
-            Pick::Pending => return,
-            Pick::Cancel => self.file_picker = None,
-            Pick::Ready { path, replace } => {
-                let mode = picker.mode;
-                self.file_picker = None;
-                if let Err(error) = self.use_file(ctx, mode, path, replace) {
-                    if mode == PickerMode::Link
-                        && let Some(editor) = &mut self.link_editor
-                    {
-                        editor.error = Some(error.to_string());
-                    } else {
-                        self.file_error = Some(error.to_string());
-                    }
-                }
+        let mode = picker.mode;
+        let result = picker.poll();
+        if matches!(result, Ok(Pick::Pending)) {
+            return;
+        }
+        self.file_picker = None;
+        let result = result.and_then(|pick| {
+            if let Pick::Ready { path, replace } = pick {
+                self.use_file(ctx, mode, path, replace)
+            } else {
+                Ok(())
+            }
+        });
+        if let Err(error) = result {
+            if mode == PickerMode::Link
+                && let Some(editor) = &mut self.link_editor
+            {
+                editor.error = Some(error.to_string());
+            } else {
+                self.file_error = Some(error.to_string());
             }
         }
         ctx.request_repaint();
@@ -129,7 +143,6 @@ impl NotesGraph {
         path: PathBuf,
         replace: bool,
     ) -> io::Result<()> {
-        mode.check_extension(&path)?;
         if mode == PickerMode::Open && super::is_pdf(&path) {
             return self.import_pdf(ctx, path);
         }
@@ -187,6 +200,11 @@ impl NotesGraph {
                 }
             }
             PickerMode::Video => self.start_timelapse_export(ctx, path, replace)?,
+            PickerMode::JourneyMap => {
+                if let Some(import) = &mut self.journey_map_import {
+                    import.use_folder(ctx, path);
+                }
+            }
         }
         Ok(())
     }

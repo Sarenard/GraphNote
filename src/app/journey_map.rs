@@ -18,6 +18,7 @@ use crate::{
 
 use super::{
     NotesGraph, background,
+    file_picker::{FilePicker, PickerMode},
     journey_map_source::{self, MapTile, REGION_SIDE, ReadProgress, TileSource, WorldSource},
 };
 
@@ -37,7 +38,7 @@ enum Search {
 
 struct MapPicker {
     instances: Vec<PathBuf>,
-    path: String,
+    path: PathBuf,
     search: Search,
     world: usize,
     map: usize,
@@ -46,6 +47,7 @@ struct MapPicker {
 enum Choice {
     Pending,
     Cancel,
+    Browse,
     Import,
 }
 
@@ -58,9 +60,7 @@ struct ReadJob {
 impl JourneyMapImport {
     pub(super) fn start(ctx: &Context) -> Self {
         let instances = journey_map_source::prism_instances();
-        let path = instances
-            .first()
-            .map_or_else(String::new, |path| path.display().to_string());
+        let path = instances.first().cloned().unwrap_or_default();
         let mut picker = MapPicker {
             instances,
             path,
@@ -68,16 +68,23 @@ impl JourneyMapImport {
             world: 0,
             map: 0,
         };
-        if !picker.path.is_empty() {
+        if !picker.path.as_os_str().is_empty() {
             picker.scan(ctx);
         }
         Self(Phase::Choosing(picker))
+    }
+
+    pub(super) fn use_folder(&mut self, ctx: &Context, path: PathBuf) {
+        if let Phase::Choosing(picker) = &mut self.0 {
+            picker.path = path;
+            picker.scan(ctx);
+        }
     }
 }
 
 impl MapPicker {
     fn scan(&mut self, ctx: &Context) {
-        let path = PathBuf::from(self.path.trim());
+        let path = self.path.clone();
         self.search = match background::start(ctx, "notesgraph-journeymap-scan", move || {
             journey_map_source::scan(&path)
         }) {
@@ -108,7 +115,9 @@ impl MapPicker {
         let dialog = Modal::new(Id::new("journeymap-picker")).show(ctx, |ui| {
             ui.set_width(510.0);
             ui.heading("Importer une carte Minecraft");
-            self.show_source(ui);
+            if self.show_source(ui) {
+                return Choice::Browse;
+            }
             ui.separator();
 
             let mut can_import = false;
@@ -177,12 +186,12 @@ impl MapPicker {
         }
     }
 
-    fn show_source(&mut self, ui: &mut Ui) {
+    fn show_source(&mut self, ui: &mut Ui) -> bool {
         if !self.instances.is_empty() {
             let selected = self
                 .instances
                 .iter()
-                .find(|instance| instance.to_string_lossy() == self.path);
+                .find(|instance| **instance == self.path);
             let name = selected
                 .and_then(|instance| instance.file_name())
                 .map_or_else(
@@ -200,7 +209,7 @@ impl MapPicker {
                             let label = path.file_name().unwrap_or_default().to_string_lossy();
                             let current = selected == Some(path);
                             if ui.selectable_label(current, label).clicked() {
-                                chosen = Some(path.display().to_string());
+                                chosen = Some(path.clone());
                             }
                         }
                     });
@@ -212,18 +221,24 @@ impl MapPicker {
         }
 
         ui.label("Dossier de l’instance ou de JourneyMap");
-        let field = ui.add(TextEdit::singleline(&mut self.path).desired_width(f32::INFINITY));
+        let mut path = self.path.to_string_lossy().into_owned();
+        let field = ui.add(TextEdit::singleline(&mut path).desired_width(f32::INFINITY));
         if field.changed() {
+            self.path = PathBuf::from(path.trim());
             self.search = Search::Idle;
         }
         let enter = field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
-        let button = ui.add_enabled(
-            !self.path.trim().is_empty() && !matches!(self.search, Search::Scanning(_)),
-            Button::new("Chercher les cartes"),
-        );
-        if button.clicked() || (button.enabled() && enter) {
-            self.scan(ui.ctx());
-        }
+        ui.horizontal(|ui| {
+            let button = ui.add_enabled(
+                !self.path.as_os_str().is_empty() && !matches!(self.search, Search::Scanning(_)),
+                Button::new("Chercher les cartes"),
+            );
+            if button.clicked() || (button.enabled() && enter) {
+                self.scan(ui.ctx());
+            }
+            ui.button("Parcourir…").clicked()
+        })
+        .inner
     }
 
     fn take_tiles(self) -> Vec<TileSource> {
@@ -274,6 +289,9 @@ impl Drop for ReadJob {
 
 impl NotesGraph {
     pub(super) fn show_journey_map_import(&mut self, ctx: &Context) {
+        if self.file_picker.is_some() {
+            return;
+        }
         let Some(JourneyMapImport(phase)) = self.journey_map_import.take() else {
             return;
         };
@@ -281,6 +299,18 @@ impl NotesGraph {
             Phase::Choosing(mut picker) => match picker.show(ctx) {
                 Choice::Pending => Ok(Some(Phase::Choosing(picker))),
                 Choice::Cancel => Ok(None),
+                Choice::Browse => {
+                    let directory = if picker.path.is_dir() {
+                        picker.path.clone()
+                    } else {
+                        dirs::home_dir().unwrap_or_default()
+                    };
+                    match FilePicker::start(ctx, PickerMode::JourneyMap, &directory) {
+                        Ok(picker) => self.file_picker = Some(picker),
+                        Err(error) => self.file_error = Some(error.to_string()),
+                    }
+                    Ok(Some(Phase::Choosing(picker)))
+                }
                 Choice::Import => {
                     ReadJob::start(ctx, picker.take_tiles()).map(|job| Some(Phase::Reading(job)))
                 }

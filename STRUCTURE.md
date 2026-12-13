@@ -26,9 +26,9 @@ Les fichiers `mod.rs` déclarent les modules et leurs réexports. `src/main.rs` 
 | `history_panel.rs` | Liste latérale des révisions, défilement et retour à une révision. |
 | `history_graph.rs` | Vue graphique de l’historique, disposition des branches, renommage des révisions et confirmation de la suppression de l’historique. |
 | `timelapse.rs`, `timelapse_render.rs`, `timelapse_video.rs` | Aperçu et choix de l’intervalle du timelapse, capture OpenGL hors écran et encodage MP4 en arrière-plan. |
-| `files.rs`, `file_picker.rs`, `desktop.rs` | Ouverture et sauvegarde des fichiers, sélecteur intégré et association du lanceur Linux. |
+| `files.rs`, `file_picker.rs`, `desktop.rs` | Ouverture, sauvegarde et validation des destinations choisies, association du lanceur Linux. |
 | `file_loading.rs` | Affichage pendant le chargement en arrière-plan au démarrage et lors des changements de fichier. |
-| `native_file_picker.rs` | Dialogue d’ouverture du bureau Linux via le portail XDG. |
+| `native_file_picker.rs` | Dialogues d’ouverture, d’enregistrement et de choix de dossier du bureau, via le portail XDG sous Linux. |
 | `pdf.rs`, `pdf_source.rs`, `pdf_layout.rs` | Dialogue d’import, lecture et rendu des pages avec Poppler, disposition des images sur le tableau. |
 | `pdf_custom.rs` | Disposition personnalisée des PDF par glisser-déposer avec miniatures. |
 | `journey_map.rs`, `journey_map_source.rs` | Import de cartes Minecraft, détection des instances PrismLauncher et placement des tuiles JourneyMap par monde et couche. |

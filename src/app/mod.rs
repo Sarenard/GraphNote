@@ -18,7 +18,6 @@ mod journey_map;
 mod journey_map_source;
 mod link_editor;
 mod native_clipboard;
-#[cfg(target_os = "linux")]
 mod native_file_picker;
 mod navigation;
 mod ocr;

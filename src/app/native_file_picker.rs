@@ -1,100 +1,89 @@
 use std::{
     io,
     path::{Path, PathBuf},
-    sync::mpsc::{self, Receiver, TryRecvError},
-    thread,
 };
 
-use ashpd::{
-    Error,
-    desktop::{
-        ResponseError,
-        file_chooser::{FileFilter, OpenFileRequest},
-    },
-};
-use egui::Context;
+use super::file_picker::PickerMode;
 
-use super::file_picker::{Pick, PickerMode};
+#[cfg(target_os = "linux")]
+pub(super) fn choose(mode: PickerMode, directory: &Path) -> io::Result<Option<PathBuf>> {
+    use ashpd::{Error, desktop::ResponseError};
 
-pub(super) struct NativeOpen(Receiver<Result<Option<PathBuf>, Error>>);
-
-impl NativeOpen {
-    pub(super) fn start(ctx: &Context, directory: &Path) -> io::Result<Self> {
-        let directory = directory.to_path_buf();
-        let ctx = ctx.clone();
-        let (send, receive) = mpsc::channel();
-        thread::Builder::new()
-            .name("notesgraph-native-open".into())
-            .spawn(move || {
-                let result = futures_lite::future::block_on(pick_file(&directory));
-                let _ = send.send(result);
-                ctx.request_repaint();
-            })?;
-        Ok(Self(receive))
-    }
-
-    /// An unavailable portal falls back to the integrated chooser.
-    pub(super) fn poll(&self) -> Option<Pick> {
-        match self.0.try_recv() {
-            Ok(Ok(Some(path))) => Some(Pick::Ready {
-                path,
-                replace: false,
-            }),
-            Ok(Ok(None) | Err(Error::Response(ResponseError::Cancelled))) => Some(Pick::Cancel),
-            Err(TryRecvError::Empty) => Some(Pick::Pending),
-            Ok(Err(_)) | Err(TryRecvError::Disconnected) => None,
-        }
+    match futures_lite::future::block_on(portal_dialog(mode, directory)) {
+        Ok(path) => Ok(path),
+        // The GTK portal also sends Other when Escape dismisses its chooser.
+        Err(Error::Response(ResponseError::Cancelled | ResponseError::Other)) => Ok(None),
+        Err(error) => Err(io::Error::other(format!(
+            "Impossible d’utiliser le sélecteur de fichiers du bureau. {error}"
+        ))),
     }
 }
 
-async fn pick_file(directory: &Path) -> Result<Option<PathBuf>, Error> {
-    let filter = FileFilter::new("Tableaux NotesGraph et PDF")
-        .glob("*.[nN][oO][tT][eE][sS][gG][rR][aA][pP][hH]")
-        .glob("*.[pP][dD][fF]");
-    let request = OpenFileRequest::default()
-        .title(PickerMode::Open.title())
-        .modal(true)
-        .filter(filter)
-        .current_folder(directory)?
-        .send()
-        .await?;
-    request
-        .response()?
+#[cfg(target_os = "linux")]
+async fn portal_dialog(
+    mode: PickerMode,
+    directory: &Path,
+) -> Result<Option<PathBuf>, ashpd::Error> {
+    use ashpd::desktop::file_chooser::{FileFilter, SelectedFiles};
+
+    let (label, extensions) = mode.filter();
+    let mut filter = FileFilter::new(label);
+    for extension in extensions {
+        let mut glob = String::from("*.");
+        for letter in extension.chars() {
+            glob.extend(['[', letter, letter.to_ascii_uppercase(), ']']);
+        }
+        filter = filter.glob(&glob);
+    }
+
+    let response = if let Some(name) = mode.save_name() {
+        SelectedFiles::save_file()
+            .title(mode.title())
+            .accept_label(mode.label())
+            .modal(true)
+            .current_folder(directory)?
+            .current_name(name)
+            .filter(filter)
+            .send()
+            .await?
+            .response()?
+    } else {
+        let mut request = SelectedFiles::open_file()
+            .title(mode.title())
+            .accept_label(mode.label())
+            .modal(true)
+            .current_folder(directory)?;
+        if mode == PickerMode::JourneyMap {
+            request = request.directory(true);
+        } else {
+            request = request.filter(filter);
+        }
+        request.send().await?.response()?
+    };
+
+    response
         .uris()
         .first()
         .map(|uri| {
             uri.to_file_path().map_err(|()| {
-                Error::ParseError("Le sélecteur de fichiers a renvoyé une URI non locale.")
+                ashpd::Error::ParseError("Le sélecteur de fichiers a renvoyé une URI non locale.")
             })
         })
         .transpose()
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn cancellation_closes_the_picker_and_portal_errors_allow_fallback() {
-        let (send, receive) = mpsc::channel();
-        let picker = NativeOpen(receive);
-        assert!(matches!(picker.poll(), Some(Pick::Pending)));
-        send.send(Err(Error::Response(ResponseError::Cancelled)))
-            .unwrap();
-        assert!(matches!(picker.poll(), Some(Pick::Cancel)));
-        send.send(Err(Error::Response(ResponseError::Other)))
-            .unwrap();
-        assert!(picker.poll().is_none());
+#[cfg(not(target_os = "linux"))]
+pub(super) fn choose(mode: PickerMode, directory: &Path) -> io::Result<Option<PathBuf>> {
+    let dialog = rfd::FileDialog::new()
+        .set_title(mode.title())
+        .set_directory(directory);
+    if mode == PickerMode::JourneyMap {
+        return Ok(dialog.pick_folder());
     }
-
-    #[test]
-    fn local_selections_return_to_the_standard_open_path() {
-        let (send, receive) = mpsc::channel();
-        let path = PathBuf::from("/tmp/Cours avec espaces.PDF");
-        send.send(Ok(Some(path.clone()))).unwrap();
-        let pick = NativeOpen(receive).poll();
-        assert!(
-            matches!(pick, Some(Pick::Ready { path: selected, replace: false }) if selected == path)
-        );
-    }
+    let (label, extensions) = mode.filter();
+    let dialog = dialog.add_filter(label, extensions);
+    Ok(match mode.save_name() {
+        Some(name) => dialog.set_file_name(name).save_file(),
+        None => dialog.pick_file(),
+    })
 }

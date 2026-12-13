@@ -17,7 +17,7 @@ use crate::document::timelapse::Timelapse;
 
 use super::{
     NotesGraph,
-    file_picker::{FilePicker, PickerMode},
+    file_picker::PickerMode,
     theme::{ACCENT, Palette},
     timelapse_render::{Renderer, View, preview_image},
     timelapse_video::Video,
@@ -137,7 +137,9 @@ impl NotesGraph {
         let dialog = Modal::new(Id::new("notesgraph-timelapse")).show(ctx, |ui| studio.show(ui));
         match dialog.inner {
             Action::Export => {
-                self.file_picker = Some(FilePicker::new(PickerMode::Video, self.storage.path()));
+                if let Err(error) = self.choose_file(ctx, PickerMode::Video) {
+                    self.file_error = Some(error.to_string());
+                }
             }
             Action::CancelExport => {
                 studio.export = None;

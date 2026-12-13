@@ -11,7 +11,7 @@ use crate::{
 use super::{
     NotesGraph, Tool,
     editor::{EditorAction, NoteEditor},
-    file_picker::{FilePicker, PickerMode},
+    file_picker::PickerMode,
     link_editor::LinkAction,
     native_clipboard::{PasteFallback, PasteJob, PasteLocation},
     selection::Selection,
@@ -85,7 +85,12 @@ impl NotesGraph {
             LinkAction::Pending => {}
             LinkAction::Cancel => self.link_editor = None,
             LinkAction::Browse => {
-                self.file_picker = Some(FilePicker::new(PickerMode::Link, self.storage.path()));
+                if let Err(error) = self.choose_file(ctx, PickerMode::Link) {
+                    self.link_editor
+                        .as_mut()
+                        .expect("éditeur de lien ouvert")
+                        .error = Some(error.to_string());
+                }
                 ctx.request_repaint();
             }
             LinkAction::Save(destination, label) => {

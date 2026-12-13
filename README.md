@@ -79,9 +79,7 @@ Utilisez **Retour** ou Alt + Flèche gauche pour revenir au tableau précédent,
 
 **Fichier** permet de créer un tableau, d’ouvrir un fichier `.notesgraph`, d’enregistrer le tableau actif ou de l’enregistrer sous un autre nom. Les changements sont aussi enregistrés automatiquement dans le fichier actif, qui contient tous ses tableaux et sous-tableaux.
 
-Sous Linux, **Ouvrir…** et **Ctrl+O** utilisent le sélecteur de fichiers du bureau via le portail XDG. Sous KDE Plasma, le dialogue retrouve les emplacements de Dolphin. NotesGraph utilise son sélecteur intégré si le portail est indisponible.
-
-Dans le sélecteur intégré, double-cliquez sur un dossier pour l’ouvrir ou saisissez directement un chemin. Le remplacement d’un fichier existant demande une confirmation.
+La création, l’ouverture et l’enregistrement d’un tableau, les liens externes et l’export MP4 utilisent les dialogues du bureau. Sous Linux, ils passent par le portail XDG. Sous KDE Plasma, le dialogue retrouve les emplacements de Dolphin.
 
 **Fichier** → **Ouvrir…** accepte aussi les PDF. Importez leurs pages en SVG dans le tableau actif, à la verticale, en grille, par sections d’après les signets du document ou en choisissant les pages de chaque ligne. Dans la disposition personnalisée, glissez les miniatures pour réordonner les pages et les déplacer d’une ligne à l’autre. La barre de progression affiche le nombre de pages rendues. Vous pouvez annuler pendant le rendu ou annuler l’import complet une fois qu’il est terminé. Les pages SVG et leurs images intégrées restent dans le fichier du tableau si le PDF original est déplacé ou supprimé.
 
@@ -97,7 +95,7 @@ Les fichiers de la première version s’ouvrent comme des fichiers à tableau u
 
 ### Cartes Minecraft
 
-Dans **Fichier → Importer une carte Minecraft…**, choisissez une instance PrismLauncher équipée de JourneyMap. Les instances détectées sont proposées automatiquement. Vous pouvez aussi saisir le chemin d’une instance ou de son dossier `journeymap`.
+Dans **Fichier → Importer une carte Minecraft…**, choisissez une instance PrismLauncher équipée de JourneyMap. Les instances détectées sont proposées automatiquement. **Parcourir…** ouvre le sélecteur de dossiers du bureau. Vous pouvez aussi saisir le chemin d’une instance ou de son dossier `journeymap`.
 
 Choisissez le monde et la vue à importer. La vue de jour, la vue topographique, la vue de nuit et les couches souterraines sont proposées lorsqu’elles sont présentes dans le cache. NotesGraph place les tuiles à leurs positions relatives, en laissant les zones inexplorées vides. Sur un tableau vide, un bloc Minecraft correspond à une unité du tableau et les axes X et Z deviennent les axes horizontal et vertical. Sur un tableau déjà rempli, la carte est placée à droite du contenu. Les tuiles sont intégrées à la sauvegarde et **Ctrl+Z** annule l’import en une fois.
 
