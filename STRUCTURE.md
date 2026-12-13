@@ -25,7 +25,7 @@ Les fichiers `mod.rs` déclarent les modules et leurs réexports. `src/main.rs` 
 | `editing.rs`, `native_clipboard.rs` | Raccourcis d’édition, navigation entre révisions et échanges avec le presse-papiers système. |
 | `history_panel.rs` | Liste latérale des révisions, défilement et retour à une révision. |
 | `history_graph.rs` | Vue graphique de l’historique, disposition des branches, renommage des révisions et confirmation de la suppression de l’historique. |
-| `timelapse.rs`, `timelapse_render.rs`, `timelapse_video.rs` | Aperçu et choix de l’intervalle du timelapse, capture OpenGL hors écran et encodage MP4 en arrière-plan. |
+| `timelapse.rs`, `timelapse_crop.rs`, `timelapse_render.rs`, `timelapse_video.rs` | Aperçu, choix de l’intervalle et recadrage du timelapse, capture OpenGL hors écran et encodage MP4 en arrière-plan. |
 | `files.rs`, `file_picker.rs`, `desktop.rs` | Ouverture, sauvegarde et validation des destinations choisies, association du lanceur Linux. |
 | `file_loading.rs` | Affichage pendant le chargement en arrière-plan au démarrage et lors des changements de fichier. |
 | `native_file_picker.rs` | Dialogues d’ouverture, d’enregistrement et de choix de dossier du bureau, via le portail XDG sous Linux. |

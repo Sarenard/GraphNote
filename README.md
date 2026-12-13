@@ -47,7 +47,9 @@ L’historique s’applique aux modifications du contenu et aux repères du fich
 
 Dans l’arbre, **void history** efface toutes les révisions du fichier et garde son contenu actuel. **void parallel branches** conserve la révision active, ses ancêtres et la suite accessible par **Ctrl+Y**. Les deux commandes demandent confirmation.
 
-**Fichier → Timelapse…** ouvre l’aperçu de l’historique du tableau actif. La barre avance d’un cran par modification sur la branche courante, y compris les révisions accessibles avec **Ctrl+Y**. Placez le curseur sur la modification voulue et cliquez sur **Début** ou **Fin** pour fixer la borne correspondante. Le cadrage reprend la vue du tableau à l’ouverture. Si des objets sont sélectionnés, vous pouvez cadrer la vidéo sur leur zone. Les nouvelles révisions affichent leur date en UTC. Les anciennes restent consultables avec la même barre.
+**Fichier → Timelapse…** ouvre l’aperçu de l’historique du tableau actif. La barre avance d’un cran par modification sur la branche courante, y compris les révisions accessibles avec **Ctrl+Y**. Placez le curseur sur la modification voulue et cliquez sur **Début** ou **Fin** pour fixer la borne correspondante. Les nouvelles révisions affichent leur date en UTC. Les anciennes restent consultables avec la même barre.
+
+Cliquez sur **Recadrer…**, tracez un rectangle sur l’aperçu, puis cliquez sur **Appliquer le cadre**. Le même cadrage s’applique à toutes les images de l’export. **Vue entière** reprend la vue du tableau à l’ouverture. La zone des objets sélectionnés est aussi proposée lorsqu’une sélection est active à l’ouverture du timelapse.
 
 Choisissez la cadence et cliquez sur **Exporter en MP4…**. L’encodage utilise FFmpeg avec l’encodeur `libx264`. Le nombre d’images par seconde fixe la vitesse du timelapse, chaque modification occupant une image.
 

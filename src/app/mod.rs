@@ -34,6 +34,7 @@ mod settings;
 mod size_control;
 pub(crate) mod theme;
 mod timelapse;
+mod timelapse_crop;
 mod timelapse_render;
 mod timelapse_video;
 mod tool;

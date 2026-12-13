@@ -8,7 +8,7 @@ use std::{
 use eframe::{
     egui::{
         self, Context, Id, Key, Modal, Pos2, ProgressBar, Rect, Sense, TextureHandle,
-        TextureOptions, Ui, Vec2,
+        TextureOptions, Ui, Vec2, emath::RectTransform,
     },
     glow,
 };
@@ -19,6 +19,7 @@ use super::{
     NotesGraph,
     file_picker::PickerMode,
     theme::{ACCENT, Palette},
+    timelapse_crop::{CropEditor, UNIT_RECT},
     timelapse_render::{Renderer, View, preview_image},
     timelapse_video::Video,
 };
@@ -30,8 +31,9 @@ const RETRY_DELAY: Duration = Duration::from_millis(16);
 pub(super) struct TimelapseStudio {
     timeline: Timelapse,
     view: View,
-    selection_view: Option<View>,
-    crop: bool,
+    selection_area: Option<Rect>,
+    crop: Option<(Rect, View)>,
+    crop_editor: Option<CropEditor>,
     renderer: Option<Renderer>,
     waiting: Option<(usize, Instant)>,
     cursor: usize,
@@ -71,17 +73,19 @@ impl NotesGraph {
             })
             .expand(20.0)
             .intersect(viewport);
-        let selection_view = area
+        let selection_area = area
             .is_positive()
-            .then(|| View::new(board, palette, area, viewport));
+            .then(|| RectTransform::from_to(viewport, UNIT_RECT).transform_rect(area));
+        let view = View::new(board, palette, viewport);
         let timeline = Timelapse::new(&self.document, &self.edits);
         let cursor = timeline.current_step();
         let end = timeline.last_step();
         self.timelapse = Some(TimelapseStudio {
             timeline,
-            view: View::new(board, palette, viewport, viewport),
-            crop: selection_view.is_some(),
-            selection_view,
+            crop: selection_area.map(|area| (area, view.cropped(area))),
+            view,
+            selection_area,
+            crop_editor: None,
             renderer: None,
             waiting: None,
             cursor,
@@ -148,7 +152,11 @@ impl NotesGraph {
             }
             Action::Close => self.timelapse = None,
             Action::None if dialog.should_close() && studio.export.is_none() => {
-                self.timelapse = None
+                if studio.crop_editor.take().is_some() {
+                    studio.invalidate_preview(ctx);
+                } else {
+                    self.timelapse = None;
+                }
             }
             Action::None => {}
         }
@@ -164,10 +172,20 @@ enum Action {
 
 impl TimelapseStudio {
     fn active_view(&self) -> &View {
-        self.selection_view
-            .as_ref()
-            .filter(|_| self.crop)
-            .unwrap_or(&self.view)
+        if self.crop_editor.is_none()
+            && let Some((_, view)) = &self.crop
+        {
+            view
+        } else {
+            &self.view
+        }
+    }
+
+    fn invalidate_preview(&mut self, ctx: &Context) {
+        self.preview = None;
+        self.waiting = None;
+        self.error = None;
+        ctx.request_repaint();
     }
 
     fn update(&mut self, ctx: &Context, gl: &Arc<glow::Context>) -> io::Result<()> {
@@ -241,8 +259,10 @@ impl TimelapseStudio {
             ctx.request_repaint();
             return Ok(None);
         }
-        let view = if self.crop {
-            self.selection_view.as_ref().unwrap_or(&self.view)
+        let view = if self.crop_editor.is_none()
+            && let Some((_, view)) = &self.crop
+        {
+            view
         } else {
             &self.view
         };
@@ -280,25 +300,22 @@ impl TimelapseStudio {
         );
         let preview_size = image_size * (area / image_size).min_elem();
         ui.set_width(area.x);
-        ui.heading("Timelapse");
-        if self.selection_view.is_some() {
-            let was_crop = self.crop;
-            ui.add_enabled_ui(self.export.is_none(), |ui| {
-                ui.horizontal(|ui| {
-                    ui.selectable_value(&mut self.crop, false, "Vue du tableau");
-                    ui.selectable_value(&mut self.crop, true, "Zone de la sélection");
-                });
-            });
-            if self.crop != was_crop {
-                self.preview = None;
-                self.waiting = None;
-                self.error = None;
-                ui.ctx().request_repaint();
+        ui.horizontal_wrapped(|ui| {
+            ui.heading("Timelapse");
+            if self.crop_editor.is_some() {
+                ui.label("Glissez sur l’aperçu pour tracer le cadre.");
             }
-        }
+        });
         ui.vertical_centered(|ui| {
             if let Some((_, texture)) = &self.preview {
-                ui.image((texture.id(), preview_size));
+                let mut image = egui::Image::new((texture.id(), preview_size));
+                if self.crop_editor.is_some() {
+                    image = image.sense(Sense::drag());
+                }
+                let response = ui.add(image);
+                if let Some(editor) = &mut self.crop_editor {
+                    editor.show(ui, &response);
+                }
             } else {
                 let (rect, _) = ui.allocate_exact_size(preview_size, egui::Sense::hover());
                 if self.error.is_none() {
@@ -352,6 +369,27 @@ impl TimelapseStudio {
             self.waiting = None;
             ui.ctx().request_repaint();
         }
+        if let Some(editor) = &self.crop_editor {
+            let (apply, cancel) = ui
+                .horizontal(|ui| {
+                    let apply = ui
+                        .add_enabled(
+                            editor.area.is_some(),
+                            egui::Button::new("Appliquer le cadre"),
+                        )
+                        .clicked();
+                    (apply, ui.button("Annuler").clicked())
+                })
+                .inner;
+            if apply && let Some(area) = editor.area {
+                self.crop = Some((area, self.view.cropped(area)));
+            }
+            if apply || cancel {
+                self.crop_editor = None;
+                self.invalidate_preview(ui.ctx());
+            }
+            return Action::None;
+        }
         ui.horizontal_wrapped(|ui| {
             if ui
                 .button(format!("Début · {}", self.start))
@@ -389,10 +427,31 @@ impl TimelapseStudio {
                 .clicked()
             {
                 Action::Export
-            } else if ui.button("Fermer").clicked() {
-                Action::Close
             } else {
-                Action::None
+                if ui.button("Recadrer…").clicked() {
+                    self.crop_editor =
+                        Some(CropEditor::new(self.crop.as_ref().map(|(area, _)| *area)));
+                    self.invalidate_preview(ui.ctx());
+                }
+                if let Some(area) = self.selection_area
+                    && self
+                        .crop
+                        .as_ref()
+                        .is_none_or(|(current, _)| *current != area)
+                    && ui.button("Zone de la sélection").clicked()
+                {
+                    self.crop = Some((area, self.view.cropped(area)));
+                    self.invalidate_preview(ui.ctx());
+                }
+                if self.crop.is_some() && ui.button("Vue entière").clicked() {
+                    self.crop = None;
+                    self.invalidate_preview(ui.ctx());
+                }
+                if ui.button("Fermer").clicked() {
+                    Action::Close
+                } else {
+                    Action::None
+                }
             }
         })
         .inner

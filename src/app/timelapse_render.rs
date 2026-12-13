@@ -1,7 +1,7 @@
 use std::{io, sync::Arc};
 
 use eframe::{
-    egui::{ColorImage, Context, LayerId, Pos2, RawInput, Rect, Vec2},
+    egui::{ColorImage, Context, LayerId, Pos2, RawInput, Rect, Vec2, emath::RectTransform},
     egui_glow,
     glow::{self, HasContext},
 };
@@ -14,7 +14,7 @@ use crate::{
     document::{Board, PaintMode},
 };
 
-use super::{canvas::paint_canvas_background, theme::Palette};
+use super::{canvas::paint_canvas_background, theme::Palette, timelapse_crop::UNIT_RECT};
 
 pub(super) struct View {
     camera: Camera,
@@ -25,13 +25,8 @@ pub(super) struct View {
 }
 
 impl View {
-    pub fn new(board: &Board, palette: Palette, area: Rect, viewport: Rect) -> Self {
-        let fit = (Vec2::new(1280.0, 720.0) / area.size()).min_elem();
-        let dimensions = area.size() * fit;
-        let size = [dimensions.x, dimensions.y].map(|side| (side as u32 & !1).max(2));
-        let mut camera = board.camera.clone();
-        camera.center = camera.to_world(area.center(), viewport);
-        camera.zoom_at(fit, area.center(), area);
+    pub fn new(board: &Board, palette: Palette, viewport: Rect) -> Self {
+        let (camera, size) = frame(&board.camera, viewport, viewport);
         Self {
             camera,
             background: board.background,
@@ -41,12 +36,33 @@ impl View {
         }
     }
 
+    pub fn cropped(&self, normalized: Rect) -> Self {
+        let viewport = self.rect();
+        let area = RectTransform::from_to(UNIT_RECT, viewport).transform_rect(normalized);
+        let (camera, size) = frame(&self.camera, area, viewport);
+        Self {
+            camera,
+            size,
+            ..*self
+        }
+    }
+
     fn rect(&self) -> Rect {
         Rect::from_min_size(
             Pos2::ZERO,
             Vec2::new(self.size[0] as f32, self.size[1] as f32),
         )
     }
+}
+
+fn frame(camera: &Camera, area: Rect, viewport: Rect) -> (Camera, [u32; 2]) {
+    let fit = (Vec2::new(1280.0, 720.0) / area.size()).min_elem();
+    let dimensions = area.size() * fit;
+    let size = [dimensions.x, dimensions.y].map(|side| (side as u32 & !1).max(2));
+    let mut camera = camera.clone();
+    camera.center = camera.to_world(area.center(), viewport);
+    camera.zoom_at(fit, area.center(), area);
+    (camera, size)
 }
 
 pub(super) struct Renderer {
@@ -236,4 +252,25 @@ pub(super) fn preview_image(mut pixels: Vec<u8>, [width, height]: [u32; 2]) -> C
         first[top..top + stride].swap_with_slice(&mut second[..stride]);
     }
     ColorImage::from_rgba_unmultiplied([width as usize, height as usize], &pixels)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eframe::egui::pos2;
+
+    #[test]
+    fn crop_centers_and_scales_the_output_on_the_selected_world_area() {
+        let board = Board::default();
+        let viewport = Rect::from_min_size(pos2(24.0, 60.0), Vec2::new(1280.0, 720.0));
+        let view = View::new(&board, Palette::new(true), viewport);
+        let cropped = view.cropped(Rect::from_min_max(pos2(0.5, 0.25), pos2(0.75, 0.75)));
+        assert_eq!(cropped.size, [640, 720]);
+        let selected = view.camera.to_world(pos2(800.0, 360.0), view.rect());
+        assert_eq!(cropped.camera.center, selected);
+        assert_eq!(
+            cropped.camera.zoom.units_on_screen(view.camera.zoom, 1.0),
+            2.0
+        );
+    }
 }
