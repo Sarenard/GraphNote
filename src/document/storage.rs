@@ -23,6 +23,7 @@ pub struct Storage {
     path: PathBuf,
     lock: File,
     import_dir: Option<tempfile::TempDir>,
+    compress_saves: bool,
     next_save: Option<Instant>,
     saving: Option<Receiver<io::Result<Option<FileRevision>>>>,
     revision: Option<FileRevision>,
@@ -183,8 +184,9 @@ impl Storage {
         })
     }
 
+    #[cfg(test)]
     pub fn save_as(path: PathBuf, document: &Document, replace: bool) -> io::Result<Self> {
-        Self::save_as_with_history(path, document, None, replace)
+        Self::save_as_with_history(path, document, None, replace, false)
     }
 
     pub(crate) fn save_as_with_history(
@@ -192,16 +194,22 @@ impl Storage {
         document: &Document,
         history: Option<&EditHistory>,
         replace: bool,
+        compress_saves: bool,
     ) -> io::Result<Self> {
         let mut storage = Self::lock(path)?;
-        storage.revision =
-            Self::write(storage.path(), document, history, replace).map_err(|error| {
+        storage.set_save_compression(compress_saves);
+        storage.revision = Self::write(storage.path(), document, history, replace, compress_saves)
+            .map_err(|error| {
                 io::Error::other(format!(
                     "Impossible d’enregistrer {}. {error}",
                     storage.path.display()
                 ))
             })?;
         Ok(storage)
+    }
+
+    pub(crate) fn set_save_compression(&mut self, compress_saves: bool) {
+        self.compress_saves = compress_saves;
     }
 
     fn lock(path: PathBuf) -> io::Result<Self> {
@@ -228,6 +236,7 @@ impl Storage {
             path,
             lock,
             import_dir: None,
+            compress_saves: false,
             next_save: None,
             saving: None,
             revision: None,
@@ -309,13 +318,14 @@ impl Storage {
         let mut snapshot = document.snapshot();
         snapshot.saved_history = history.or(document.saved_history.as_ref()).cloned();
         let path = self.path.clone();
+        let compress_saves = self.compress_saves;
         let repaint = ctx.clone();
         let (send, receive) = mpsc::channel();
         self.next_save = None;
         match thread::Builder::new()
             .name("notesgraph-autosave".into())
             .spawn(move || {
-                let result = Self::write(&path, &snapshot, None, true);
+                let result = Self::write(&path, &snapshot, None, true, compress_saves);
                 let _ = send.send(result);
                 repaint.request_repaint();
             }) {
@@ -332,7 +342,7 @@ impl Storage {
             self.finish_save(saving.recv().unwrap_or_else(|_| Err(interrupted_save())));
         }
         if self.next_save.take().is_some() {
-            let result = Self::write(self.path(), document, history, true);
+            let result = Self::write(self.path(), document, history, true, self.compress_saves);
             self.finish_save(result);
         }
         self.error.is_none()
@@ -361,16 +371,23 @@ impl Storage {
         document: &Document,
         history: Option<&EditHistory>,
         replace: bool,
+        compress_saves: bool,
     ) -> io::Result<Option<FileRevision>> {
         document.check()?;
         let directory = path
             .parent()
             .ok_or_else(|| io::Error::other("Dossier parent introuvable"))?;
         let mut temporary = NamedTempFile::new_in(directory)?;
-        let output = std::io::BufWriter::new(temporary.as_file_mut());
-        let mut compressed = flate2::write::GzEncoder::new(output, flate2::Compression::fast());
-        serde_json::to_writer(&mut compressed, &document.with_history(history))?;
-        compressed.finish()?.into_inner()?;
+        let mut output = std::io::BufWriter::new(temporary.as_file_mut());
+        let saved = document.with_history(history);
+        if compress_saves {
+            let mut compressed = flate2::write::GzEncoder::new(output, flate2::Compression::fast());
+            serde_json::to_writer(&mut compressed, &saved)?;
+            output = compressed.finish()?;
+        } else {
+            serde_json::to_writer(&mut output, &saved)?;
+        }
+        output.into_inner()?;
         temporary.as_file().sync_all()?;
         let file = if replace {
             temporary.persist(path)?
@@ -418,6 +435,31 @@ mod tests {
         },
         document::{ROOT, Waypoint, history::LinkDestination},
     };
+
+    #[test]
+    fn new_saves_are_raw_by_default_and_gzip_is_optional() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("Compression.notesgraph");
+        let mut document = Document::default();
+        document.active_mut().name = "Cours".into();
+
+        let mut storage = Storage::save_as(path.clone(), &document, false).unwrap();
+        assert!(fs::read(&path).unwrap().starts_with(b"{"));
+
+        storage.set_save_compression(true);
+        storage.changed();
+        storage.expedite_save();
+        storage.autosave(&Context::default(), &document, None);
+        storage.set_save_compression(false);
+        assert!(storage.flush(&document, None));
+        assert!(fs::read(&path).unwrap().starts_with(&[0x1f, 0x8b]));
+        assert_eq!(Storage::read_file(&path).unwrap().active().name, "Cours");
+
+        storage.changed();
+        assert!(storage.flush(&document, None));
+        assert!(fs::read(&path).unwrap().starts_with(b"{"));
+        assert_eq!(Storage::read_file(&path).unwrap().active().name, "Cours");
+    }
 
     #[test]
     fn startup_reopens_the_last_file_and_falls_back_if_it_is_unavailable() {
@@ -513,7 +555,8 @@ mod tests {
         );
         let current = history.current();
         let mut storage =
-            Storage::save_as_with_history(path.clone(), &document, Some(&history), false).unwrap();
+            Storage::save_as_with_history(path.clone(), &document, Some(&history), false, true)
+                .unwrap();
         assert!(history.rename(current, "Version de travail"));
         storage.next_save = Some(Instant::now());
         storage.autosave(&Context::default(), &document, Some(&history));

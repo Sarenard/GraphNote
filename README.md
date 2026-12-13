@@ -91,7 +91,7 @@ Au démarrage, NotesGraph ouvre le fichier par défaut et retrouve le dernier ta
 
 La fenêtre s’affiche pendant la lecture du tableau. Les aperçus d’images et de PDF se chargent en arrière-plan. Pendant la session, NotesGraph garde les deux derniers fichiers quittés en mémoire et les relit si leur contenu sur disque a changé.
 
-Un fichier `.notesgraph` contient du JSON versionné compressé avec gzip. Sa taille dépend du nombre d’objets et de points dessinés. Les anciens fichiers JSON s’ouvrent directement et passent au format compressé à leur prochaine sauvegarde.
+Un fichier `.notesgraph` est enregistré par défaut en JSON versionné sans compression. Pour activer gzip lors des prochaines sauvegardes, cochez **Édition → Paramètres… → Compresser les sauvegardes avec gzip**. NotesGraph ouvre les tableaux enregistrés dans les deux formats.
 
 Les fichiers de la première version s’ouvrent comme des fichiers à tableau unique et adoptent le nouveau format à la prochaine sauvegarde. Un lien externe utilise le chemin du fichier cible. Si vous déplacez ce fichier, modifiez la destination du lien avec l’outil **Lien**.
 

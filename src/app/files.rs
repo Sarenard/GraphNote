@@ -163,7 +163,13 @@ impl NotesGraph {
                 }
                 self.flush_current()?;
                 let document = Document::default();
-                let storage = Storage::save_as(path, &document, false)?;
+                let storage = Storage::save_as_with_history(
+                    path,
+                    &document,
+                    None,
+                    false,
+                    self.preferences.compress_saves,
+                )?;
                 if self.storage.path().is_file() {
                     self.history.push(self.current_location());
                 }
@@ -179,6 +185,7 @@ impl NotesGraph {
                         &self.document,
                         Some(&self.edits),
                         replace,
+                        self.preferences.compress_saves,
                     )?;
                     for location in &mut self.history {
                         if location.file.as_deref() == Some(self.storage.path()) {
@@ -222,7 +229,7 @@ impl NotesGraph {
     pub(super) fn replace_file(
         &mut self,
         ctx: &egui::Context,
-        storage: Storage,
+        mut storage: Storage,
         mut document: Document,
     ) {
         document.preload_images();
@@ -234,6 +241,7 @@ impl NotesGraph {
             self.recent_files.push_front(cached);
             self.recent_files.truncate(2);
         }
+        storage.set_save_compression(self.preferences.compress_saves);
         self.storage = storage;
         self.history_panel.reset();
         self.history_graph = None;

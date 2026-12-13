@@ -20,7 +20,7 @@ Les fichiers `mod.rs` déclarent les modules et leurs réexports. `src/main.rs` 
 | `navigation.rs`, `waypoints.rs` | Navigation entre tableaux, liste et éditeur des repères. |
 | `editor.rs`, `image_editor.rs`, `link_editor.rs` | Dialogues d’édition des notes, images et liens. |
 | `inline_note.rs` | Saisie clavier, validation des formules et création de notes directement sur le tableau. |
-| `settings.rs` | Préférences utilisateur et choix du mode d’écriture par défaut. |
+| `settings.rs` | Préférences utilisateur, mode d’écriture par défaut et option de compression des sauvegardes. |
 | `ocr.rs` | Capture d’une zone du tableau et reconnaissance par Tesseract. |
 | `editing.rs`, `native_clipboard.rs` | Raccourcis d’édition, navigation entre révisions et échanges avec le presse-papiers système. |
 | `history_panel.rs` | Liste latérale des révisions, défilement et retour à une révision. |

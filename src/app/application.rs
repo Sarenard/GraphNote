@@ -88,7 +88,7 @@ pub struct NotesGraph {
 }
 
 impl NotesGraph {
-    pub fn new(ctx: &egui::Context, storage: Storage, mut document: Document) -> Self {
+    pub fn new(ctx: &egui::Context, mut storage: Storage, mut document: Document) -> Self {
         document.preload_images();
         ctx.set_theme(if document.dark {
             Theme::Dark
@@ -96,6 +96,8 @@ impl NotesGraph {
             Theme::Light
         });
         let edits = document.take_history();
+        let preferences = Preferences::load();
+        storage.set_save_compression(preferences.compress_saves);
         let app = Self {
             #[cfg(target_os = "linux")]
             wayland_tablet: None,
@@ -123,7 +125,7 @@ impl NotesGraph {
             new_notes_without_box: true,
             brush_width: super::pen_presets::DEFAULT_WIDTH,
             editor: None,
-            preferences: Preferences::load(),
+            preferences,
             settings: None,
             inline_note: None,
             image_editor: None,

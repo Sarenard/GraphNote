@@ -16,12 +16,14 @@ use super::NotesGraph;
 #[serde(default)]
 pub(super) struct Preferences {
     pub writing: NoteKind,
+    pub compress_saves: bool,
 }
 
 impl Default for Preferences {
     fn default() -> Self {
         Self {
             writing: NoteKind::Latex,
+            compress_saves: false,
         }
     }
 }
@@ -89,6 +91,8 @@ impl NotesGraph {
             if editor.draft.writing == NoteKind::Latex {
                 ui.label(r"Écrivez du texte avec $…$ pour une formule, ou saisissez \sqrt{x} directement.");
             }
+            ui.separator();
+            ui.checkbox(&mut editor.draft.compress_saves, "Compresser les sauvegardes avec gzip");
             if let Some(error) = &editor.error {
                 ui.colored_label(ui.visuals().error_fg_color, error);
             }
@@ -103,6 +107,8 @@ impl NotesGraph {
             match Preferences::path().and_then(|path| editor.draft.write(&path)) {
                 Ok(()) => {
                     self.preferences = editor.draft;
+                    self.storage
+                        .set_save_compression(self.preferences.compress_saves);
                     self.settings = None;
                 }
                 Err(error) => {
@@ -126,11 +132,25 @@ mod tests {
         assert!(Preferences::read(&path).unwrap().writing == NoteKind::Latex);
         Preferences {
             writing: NoteKind::Text,
+            ..Preferences::default()
         }
         .write(&path)
         .unwrap();
         assert!(Preferences::read(&path).unwrap().writing == NoteKind::Text);
         Preferences::default().write(&path).unwrap();
         assert!(Preferences::read(&path).unwrap().writing == NoteKind::Latex);
+    }
+
+    #[test]
+    fn compression_defaults_to_off_and_survives_reload_when_enabled() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("parametres.json");
+        fs::write(&path, r#"{"writing":"Text"}"#).unwrap();
+        let mut preferences = Preferences::read(&path).unwrap();
+        assert!(!preferences.compress_saves);
+        assert!(preferences.writing == NoteKind::Text);
+        preferences.compress_saves = true;
+        preferences.write(&path).unwrap();
+        assert!(Preferences::read(&path).unwrap().compress_saves);
     }
 }
