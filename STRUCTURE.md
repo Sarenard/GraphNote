@@ -2,6 +2,8 @@
 
 Les fichiers `mod.rs` déclarent les modules et leurs réexports. `src/main.rs` lance eframe et choisit entre le chargement du tableau initial et l’import d’un PDF reçu en argument. `assets/` contient l’icône du stylo et sa licence.
 
+`examples/asset_sidecar_poc.rs` est un convertisseur expérimental qui extrait et déduplique les PNG/SVG d’un JSON vers un manifeste et un dossier d’assets séparés ; l’application ne charge pas encore ce format.
+
 ## Interface et interactions
 
 | Fichiers dans `src/app/` | Rôle |
