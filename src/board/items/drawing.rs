@@ -390,7 +390,7 @@ impl Drawing {
             paths
                 .iter()
                 .flat_map(|points| screen_runs(points, camera, viewport, clip))
-                .map(|run| simplify_screen_run(run, 0.125 / pixels_per_point))
+                .map(|run| smooth_screen_run(simplify_screen_run(run, 0.125 / pixels_per_point)))
                 .collect()
         })
     }
@@ -474,7 +474,7 @@ impl Drawing {
             detail.push_front(StrokeDetail {
                 scale,
                 pixels_per_point,
-                offsets: simplify_screen_run(offsets, 0.16 / pixels_per_point),
+                offsets: smooth_screen_run(simplify_screen_run(offsets, 0.16 / pixels_per_point)),
                 mesh: None,
             });
         }
@@ -526,6 +526,29 @@ pub(super) fn simplify_screen_run(run: Vec<Pos2>, tolerance: f32) -> Vec<Pos2> {
         .zip(keep)
         .filter_map(|(point, keep)| keep.then_some(point))
         .collect()
+}
+
+fn smooth_screen_run(run: Vec<Pos2>) -> Vec<Pos2> {
+    if run.len() < 5 {
+        return run;
+    }
+    // A positive symmetric kernel damps high-frequency jitter without spline overshoot.
+    const WEIGHTS: [f32; 7] = [1.0, 6.0, 15.0, 20.0, 15.0, 6.0, 1.0];
+    let last = run.len() - 1;
+    let mut smooth = Vec::with_capacity(run.len());
+    smooth.push(run[0]);
+    for index in 1..last {
+        let mut x = 0.0;
+        let mut y = 0.0;
+        for (offset, weight) in (-3_isize..=3).zip(WEIGHTS) {
+            let sample = (index as isize + offset).clamp(0, last as isize) as usize;
+            x += run[sample].x * weight;
+            y += run[sample].y * weight;
+        }
+        smooth.push(Pos2::new(x / 64.0, y / 64.0));
+    }
+    smooth.push(run[last]);
+    smooth
 }
 
 pub(super) fn screen_runs(

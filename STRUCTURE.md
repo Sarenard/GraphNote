@@ -46,7 +46,7 @@ Les fichiers `mod.rs` déclarent les modules et leurs réexports. `src/main.rs` 
 | `items/transform.rs` | Placement des objets tournés ou redimensionnés et projection de leur géométrie. |
 | `items/cutout.rs` | Découpes persistantes, cache des masques par vue et aperçu incrémental de la gomme. |
 | `items/fragment.rs` | Découpe polygonale à la fin du geste de gomme, contours indépendants et projection de leurs masques. |
-| `items/drawing.rs`, `items/brush.rs`, `items/stroke_mesh.rs` | Données des traits, projection, caps et maillages. |
+| `items/drawing.rs`, `items/brush.rs`, `items/stroke_mesh.rs` | Données des traits, lissage anti-oscillation à l’écran, projection, caps et maillages. |
 | `items/note.rs`, `items/image.rs`, `items/fill.rs` | Données et rendu des notes, images PNG et régions remplies. `image.rs` gère aussi le cache des textures d’image. |
 | `items/svg_page.rs` | Pages PDF en SVG avec aperçu PNG préchargé, filtrage des contours et rendu détaillé quand la vue se stabilise. |
 | `items/image_pixels.rs` | Rendu des pixels visibles à précision étendue au zoom extrême. |
