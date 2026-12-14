@@ -771,8 +771,10 @@ mod tests {
             original.clone(),
         );
         let mut document = Document::default();
-        let mut history = document.take_history();
+        let mut history = EditHistory::default();
         assert!(history.put_item(&mut document, None, Item::Image(image)));
+        assert!(history.set_image_sampling(&mut document, std::iter::once(0), true));
+        assert!(history.set_image_sampling(&mut document, std::iter::once(0), false));
         drop(
             Storage::save_as_with_history(path.clone(), &document, Some(&history), false, false)
                 .unwrap(),
@@ -780,6 +782,14 @@ mod tests {
 
         let sidecar = asset_store::directory_for_document(&path).join("assets");
         assert_eq!(std::fs::read_dir(sidecar).unwrap().count(), 1);
+        let manifest: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let asset_references = manifest.to_string().matches("\"asset\"").count();
+        assert!(
+            asset_references >= 3,
+            "current image and both revisions use the sidecar"
+        );
+
         let (_, mut reopened) = Storage::open_file(path, None).unwrap();
         let mut reopened_history = reopened.take_history();
         let Item::Image(image) = &reopened.active().items()[0] else {
@@ -788,7 +798,13 @@ mod tests {
         assert!(matches!(image.raster.source, ImageSource::File { .. }));
         assert!(image.raster == original);
         assert!(reopened_history.undo(&mut reopened));
-        assert!(reopened.active().items().is_empty());
+        assert!(reopened_history.undo(&mut reopened));
+        let Item::Image(image) = &reopened.active().items()[0] else {
+            panic!("image expected after undoing revisions");
+        };
+        assert!(matches!(image.raster.source, ImageSource::File { .. }));
+        assert!(image.raster == original);
+        assert!(reopened_history.redo(&mut reopened));
         assert!(reopened_history.redo(&mut reopened));
         let Item::Image(image) = &reopened.active().items()[0] else {
             panic!("image item expected after redo");
