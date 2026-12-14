@@ -88,6 +88,29 @@ pub(super) fn paint_canvas_background(
 }
 
 impl NotesGraph {
+    pub(super) fn show_readonly_canvas(&mut self, ui: &mut Ui, palette: Palette) {
+        let (response, painter) = ui.allocate_painter(ui.available_size(), Sense::hover());
+        self.viewport = response.rect;
+        let camera = self.document.active().camera.clone();
+        let board = self.document.active();
+        let palette = paint_canvas_background(
+            &painter,
+            &camera,
+            self.viewport,
+            board.background,
+            board.locked_dot_level,
+            palette,
+        );
+        self.document.active_mut().paint_items(
+            &painter,
+            &camera,
+            self.viewport,
+            palette,
+            PaintMode::Batched,
+            None,
+        );
+    }
+
     pub(super) fn show_canvas(&mut self, ui: &mut Ui, palette: Palette, menu_was_open: bool) {
         let (response, painter) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
         self.viewport = response.rect;

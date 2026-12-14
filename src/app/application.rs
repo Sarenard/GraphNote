@@ -73,6 +73,7 @@ pub struct NotesGraph {
     pub(super) browser: Option<CanvasBrowser>,
     pub(super) history: Vec<CanvasTarget>,
     pub(super) edits: EditHistory,
+    pub(super) history_load_error: Option<String>,
     pub(super) history_panel: HistoryPanel,
     pub(super) history_graph: Option<HistoryGraph>,
     pub(super) timelapse: Option<TimelapseStudio>,
@@ -135,6 +136,7 @@ impl NotesGraph {
             browser: None,
             history: Vec::new(),
             edits,
+            history_load_error: None,
             history_panel: HistoryPanel::default(),
             history_graph: None,
             timelapse: None,
@@ -165,10 +167,50 @@ impl eframe::App for NotesGraph {
         if let Some(tablet) = &self.wayland_tablet {
             tablet.append_events(_ctx.zoom_factor(), input);
         }
-        self.paste_keys.observe(input, self.menu_text_paste);
+        if !self.storage.history_is_loading() && self.history_load_error.is_none() {
+            self.paste_keys.observe(input, self.menu_text_paste);
+        }
     }
 
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        if let Some(result) = self.storage.take_loaded_history() {
+            match result {
+                Ok(history) => self.edits = history,
+                Err(error) => self.history_load_error = Some(error.to_string()),
+            }
+        }
+        if self.storage.history_is_loading() || self.history_load_error.is_some() {
+            let palette = Palette::new(self.document.dark);
+            egui::CentralPanel::default()
+                .frame(Frame::NONE)
+                .show(ctx, |ui| self.show_readonly_canvas(ui, palette));
+            let dialog = egui::Modal::new(egui::Id::new("history_loading")).show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    if self.history_load_error.is_none() {
+                        ui.spinner();
+                        ui.label("Préparation de l’historique…");
+                    } else {
+                        ui.label(format!(
+                            "Impossible de charger l’historique : {}",
+                            self.history_load_error.as_deref().unwrap_or_default()
+                        ));
+                    }
+                });
+                if self.history_load_error.is_some() {
+                    ui.button("Fermer").clicked()
+                } else {
+                    false
+                }
+            });
+            if dialog.inner || dialog.should_close() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            if self.storage.history_is_loading() {
+                ctx.request_repaint_after(std::time::Duration::from_millis(40));
+            }
+            return;
+        }
+
         self.frame_stats.update(ctx, frame);
         self.poll_file_open(ctx);
         self.poll_ocr(ctx);
@@ -237,7 +279,15 @@ impl eframe::App for NotesGraph {
         drop(self.wayland_tablet.take());
         self.finish_inline_note(Palette::new(self.document.dark).ink);
         self.selection.cancel_move(self.document.active_mut());
+        if !self.discard_changes && self.history_load_error.is_none() {
+            match self.storage.wait_for_history() {
+                Ok(Some(history)) => self.edits = history,
+                Ok(None) => {}
+                Err(error) => self.history_load_error = Some(error.to_string()),
+            }
+        }
         if !self.discard_changes
+            && self.history_load_error.is_none()
             && !self.storage.flush(&self.document, Some(&self.edits))
             && let Some(error) = &self.storage.error
         {

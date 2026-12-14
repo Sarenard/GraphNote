@@ -14,7 +14,7 @@ use crate::board::{
 use super::{Board, history::EditHistory};
 
 const FORMAT: &str = "notesgraph";
-const VERSION: u32 = 13;
+const VERSION: u32 = 14;
 
 pub type CanvasId = u64;
 pub const ROOT: CanvasId = 0;
@@ -37,6 +37,8 @@ pub struct Document {
     pub(crate) saved_history: Option<EditHistory>,
     #[serde(skip)]
     pub(crate) migration_required: bool,
+    #[serde(skip)]
+    pub(crate) history_ref: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -48,7 +50,10 @@ struct SavedDocument {
     boards: Option<BTreeMap<CanvasId, Board>>,
     #[serde(default)]
     last_canvas_id: CanvasId,
+    #[serde(default)]
     history: Option<EditHistory>,
+    #[serde(default)]
+    history_ref: Option<String>,
     camera: Option<Camera>,
     items: Option<Vec<Item>>,
     waypoints: Option<Vec<Waypoint>>,
@@ -70,6 +75,7 @@ impl Default for Document {
             last_canvas_id: ROOT,
             saved_history: None,
             migration_required: false,
+            history_ref: None,
             boards: BTreeMap::from([(
                 ROOT,
                 Board {
@@ -88,6 +94,7 @@ impl Document {
             .unwrap_or_else(|| EditHistory::new(self.active))
     }
 
+    #[cfg(test)]
     pub(super) fn with_history<'a>(
         &'a self,
         history: Option<&'a EditHistory>,
@@ -136,6 +143,7 @@ impl Document {
             last_canvas_id: self.last_canvas_id,
             saved_history: None,
             migration_required: self.migration_required,
+            history_ref: None,
         }
     }
 
@@ -180,6 +188,7 @@ impl Document {
                 last_canvas_id: saved.last_canvas_id,
                 saved_history: None,
                 migration_required: source_version < VERSION,
+                history_ref: saved.history_ref,
             },
             version => {
                 return Err(io::Error::other(format!(

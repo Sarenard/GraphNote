@@ -27,7 +27,7 @@ Les fichiers `mod.rs` déclarent les modules et leurs réexports. `src/main.rs` 
 | `history_graph.rs` | Vue graphique de l’historique, disposition des branches, renommage des révisions et confirmation de la suppression de l’historique. |
 | `timelapse.rs`, `timelapse_crop.rs`, `timelapse_render.rs`, `timelapse_video.rs` | Aperçu, choix de l’intervalle et recadrage du timelapse, capture OpenGL hors écran et encodage MP4 en arrière-plan. |
 | `files.rs`, `file_picker.rs`, `desktop.rs` | Ouverture, sauvegarde et validation des destinations choisies, association du lanceur Linux. |
-| `file_loading.rs` | Affichage pendant le chargement en arrière-plan au démarrage et lors des changements de fichier. |
+| `file_loading.rs` | Affichage pendant le chargement en arrière-plan au démarrage et lors des changements de fichier; l’application affiche le tableau avant la fin du chargement d’historique. |
 | `native_file_picker.rs` | Dialogues d’ouverture, d’enregistrement et de choix de dossier du bureau, via le portail XDG sous Linux. |
 | `pdf.rs`, `pdf_source.rs`, `pdf_layout.rs` | Dialogue d’import, lecture et rendu des pages avec Poppler, disposition des images sur le tableau. |
 | `pdf_custom.rs` | Disposition personnalisée des PDF par glisser-déposer avec miniatures. |
@@ -59,7 +59,7 @@ Les fichiers `mod.rs` déclarent les modules et leurs réexports. `src/main.rs` 
 | `asset_store.rs` | Stockage latéral atomique et dédupliqué des PNG, avec références résolues à la demande à l’ouverture. |
 | `model.rs`, `board.rs` | Format versionné avec lecture JSON directe, hiérarchie des tableaux, contenu et rendu du tableau actif avec regroupement des maillages de stylo. |
 | `paint_cache.rs` | Réutilisation des maillages de stylo et des géométries d’interaction tant que la vue et le contenu du tableau ne changent pas. |
-| `storage.rs` | Verrouillage des fichiers, migration vers les assets latéraux, compression, sauvegardes manuelles et automatiques en arrière-plan, écriture atomique, validation du cache et réouverture du dernier fichier actif. |
+| `storage.rs` | Manifeste gzip compact, historique gzip latéral chargé après l’affichage du tableau, PNG latéraux, migration automatique, sauvegardes en arrière-plan, écriture atomique, cache et réouverture du dernier fichier actif. |
 | `history.rs`, `clipboard.rs` | Arbre persistant des révisions réversibles, déplacements stockés comme translations compactes, noms personnalisés et format des objets copiés. |
 | `timelapse.rs` | Lecture d’une branche de l’historique sur une copie du document et accès aux dates des révisions. |
 | `visibility.rs` | Index spatial, filtrage selon le champ et le seuil d’un pixel, et réutilisation de l’ordre de rendu à vue fixe. |

@@ -383,6 +383,18 @@ impl EditHistory {
     }
 
     pub(super) fn restore_tree(&mut self, document: &Document) -> io::Result<()> {
+        let last_canvas_id = document
+            .last_canvas_id
+            .max(document.boards.last_key_value().map_or(ROOT, |(&id, _)| id));
+        let canvases = document.boards.keys().copied().collect::<HashSet<_>>();
+        self.restore_tree_with_canvases(last_canvas_id, &canvases)
+    }
+
+    pub(super) fn restore_tree_with_canvases(
+        &mut self,
+        last_canvas_id: CanvasId,
+        canvases: &HashSet<CanvasId>,
+    ) -> io::Result<()> {
         let invalid = || io::Error::other("L’arbre de l’historique est invalide.");
         let len = self.revisions.len();
         if self.current >= len {
@@ -400,9 +412,6 @@ impl EditHistory {
             self.revisions[id].depth = self.revisions[parent].depth + 1;
             self.revisions[parent].children.push(id);
         }
-        let last_canvas_id = document
-            .last_canvas_id
-            .max(document.boards.last_key_value().map_or(ROOT, |(&id, _)| id));
         for revision in &self.revisions {
             if revision
                 .preferred_child
@@ -412,7 +421,7 @@ impl EditHistory {
                 return Err(invalid());
             }
         }
-        if !document.contains(self.revisions[self.current].canvas)
+        if !canvases.contains(&self.revisions[self.current].canvas)
             || self.revision_names.keys().any(|&id| id >= len)
         {
             return Err(invalid());

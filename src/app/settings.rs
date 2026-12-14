@@ -23,7 +23,7 @@ impl Default for Preferences {
     fn default() -> Self {
         Self {
             writing: NoteKind::Latex,
-            compress_saves: false,
+            compress_saves: true,
         }
     }
 }
@@ -142,12 +142,12 @@ mod tests {
     }
 
     #[test]
-    fn compression_defaults_to_off_and_survives_reload_when_enabled() {
+    fn compression_defaults_to_on_and_survives_reload_when_enabled() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("parametres.json");
         fs::write(&path, r#"{"writing":"Text"}"#).unwrap();
         let mut preferences = Preferences::read(&path).unwrap();
-        assert!(!preferences.compress_saves);
+        assert!(preferences.compress_saves);
         assert!(preferences.writing == NoteKind::Text);
         preferences.compress_saves = true;
         preferences.write(&path).unwrap();

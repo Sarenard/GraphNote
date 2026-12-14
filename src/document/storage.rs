@@ -1,4 +1,5 @@
 use std::{
+    collections::HashSet,
     ffi::OsString,
     fs::{self, File, Metadata, OpenOptions},
     io::{self, BufReader},
@@ -9,7 +10,9 @@ use std::{
 };
 
 use egui::Context;
+use flate2::{Compression, read::GzDecoder, write::GzEncoder};
 use fs2::FileExt;
+use serde::Serialize;
 use tempfile::NamedTempFile;
 
 use super::{Document, asset_store, history::EditHistory};
@@ -26,6 +29,7 @@ pub struct Storage {
     compress_saves: bool,
     next_save: Option<Instant>,
     saving: Option<Receiver<io::Result<Option<FileRevision>>>>,
+    history_loading: Option<Receiver<io::Result<EditHistory>>>,
     revision: Option<FileRevision>,
     pub error: Option<String>,
 }
@@ -166,7 +170,7 @@ impl Storage {
     fn load(&mut self, cached: Option<CachedDocument>) -> io::Result<Document> {
         let (file, metadata) = Self::open_board_file(&self.path)?;
         self.revision = FileRevision::from_metadata(&metadata);
-        let document = if let Some(cached) = cached
+        let mut document = if let Some(cached) = cached
             && cached.path == self.path
             && Some(&cached.revision) == self.revision.as_ref()
         {
@@ -174,12 +178,70 @@ impl Storage {
         } else {
             Self::read_board(&self.path, file)?
         };
+        if document.saved_history.is_none()
+            && let Some(reference) = document.history_ref.take()
+        {
+            self.start_history_load(reference, &document)?;
+        }
         if document.migration_required {
             // An older JSON save is upgraded in the background as soon as the
             // application is ready, so future launches use the asset sidecar.
             self.next_save = Some(Instant::now());
         }
         Ok(document)
+    }
+
+    fn start_history_load(&mut self, reference: String, document: &Document) -> io::Result<()> {
+        let path = Self::history_path(&self.path, &reference)?;
+        let last_canvas_id = document.last_canvas_id.max(
+            document
+                .boards
+                .last_key_value()
+                .map_or(super::ROOT, |(&id, _)| id),
+        );
+        let canvases = document.boards.keys().copied().collect::<HashSet<_>>();
+        let assets = asset_store::directory_for_document(&self.path);
+        let (send, receive) = mpsc::channel();
+        thread::Builder::new()
+            .name("notesgraph-history-open".into())
+            .spawn(move || {
+                let _assets = asset_store::reading(&assets);
+                let result = Self::read_history_file(&path).and_then(|mut history| {
+                    history.restore_tree_with_canvases(last_canvas_id, &canvases)?;
+                    Ok(history)
+                });
+                let _ = send.send(result);
+            })?;
+        self.history_loading = Some(receive);
+        Ok(())
+    }
+
+    pub(crate) fn history_is_loading(&self) -> bool {
+        self.history_loading.is_some()
+    }
+
+    pub(crate) fn take_loaded_history(&mut self) -> Option<io::Result<EditHistory>> {
+        let result = match self.history_loading.as_ref()?.try_recv() {
+            Ok(result) => result,
+            Err(TryRecvError::Disconnected) => Err(io::Error::other(
+                "Le chargement de l’historique a été interrompu.",
+            )),
+            Err(TryRecvError::Empty) => return None,
+        };
+        self.history_loading = None;
+        Some(result)
+    }
+
+    pub(crate) fn wait_for_history(&mut self) -> io::Result<Option<EditHistory>> {
+        let Some(history) = self.history_loading.take() else {
+            return Ok(None);
+        };
+        match history.recv() {
+            Ok(result) => result.map(Some),
+            Err(_) => Err(io::Error::other(
+                "Le chargement de l’historique a été interrompu.",
+            )),
+        }
     }
 
     pub(crate) fn cache_document(&self, document: Document) -> Option<CachedDocument> {
@@ -246,6 +308,7 @@ impl Storage {
             compress_saves: false,
             next_save: None,
             saving: None,
+            history_loading: None,
             revision: None,
             error: None,
         })
@@ -253,7 +316,14 @@ impl Storage {
 
     pub fn read_file(path: &Path) -> io::Result<Document> {
         let (file, _) = Self::open_board_file(path)?;
-        Self::read_board(path, file)
+        let mut document = Self::read_board(path, file)?;
+        if let Some(reference) = document.history_ref.take() {
+            let _assets = asset_store::reading(&asset_store::directory_for_document(path));
+            let mut history = Self::read_history(path, &reference)?;
+            history.restore_tree(&document)?;
+            document.saved_history = Some(history);
+        }
+        Ok(document)
     }
 
     fn open_board_file(path: &Path) -> io::Result<(File, Metadata)> {
@@ -274,6 +344,32 @@ impl Storage {
         Document::read(BufReader::new(file)).map_err(|error| {
             io::Error::other(format!("Impossible de lire {}. {error}", path.display()))
         })
+    }
+
+    fn history_path(document: &Path, reference: &str) -> io::Result<PathBuf> {
+        use std::path::Component;
+
+        let name = Path::new(reference);
+        if name.components().count() != 1
+            || !matches!(name.components().next(), Some(Component::Normal(_)))
+        {
+            return Err(io::Error::other("Référence d’historique invalide"));
+        }
+        Ok(asset_store::directory_for_document(document)
+            .join("history")
+            .join(name))
+    }
+
+    fn read_history(document: &Path, reference: &str) -> io::Result<EditHistory> {
+        Self::read_history_file(&Self::history_path(document, reference)?)
+    }
+
+    fn read_history_file(path: &Path) -> io::Result<EditHistory> {
+        let file = File::open(path)?;
+        let mut decoder = GzDecoder::new(BufReader::new(file));
+        let mut bytes = Vec::new();
+        io::Read::read_to_end(&mut decoder, &mut bytes)?;
+        serde_json::from_slice(&bytes).map_err(io::Error::other)
     }
 
     pub fn changed(&mut self) {
@@ -310,6 +406,10 @@ impl Storage {
     }
 
     pub fn autosave(&mut self, ctx: &Context, document: &Document, history: Option<&EditHistory>) {
+        if self.history_loading.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(40));
+            return;
+        }
         if let Some(saving) = &self.saving {
             let result = match saving.try_recv() {
                 Ok(result) => result,
@@ -354,6 +454,10 @@ impl Storage {
     }
 
     pub fn flush(&mut self, document: &Document, history: Option<&EditHistory>) -> bool {
+        if self.history_loading.is_some() {
+            self.error = Some("L’historique est encore en cours de chargement.".into());
+            return false;
+        }
         if let Some(saving) = self.saving.take() {
             self.finish_save(saving.recv().unwrap_or_else(|_| Err(interrupted_save())));
         }
@@ -390,13 +494,30 @@ impl Storage {
         compress_saves: bool,
     ) -> io::Result<Option<FileRevision>> {
         document.check()?;
-        let _assets = asset_store::writing(&asset_store::directory_for_document(path));
+        let assets = asset_store::directory_for_document(path);
+        let _assets = asset_store::writing(&assets);
+        let history = history.or(document.saved_history.as_ref());
+        let history_ref = history
+            .map(|history| Self::write_history(path, history))
+            .transpose()?;
+
+        #[derive(Serialize)]
+        struct Saved<'a> {
+            #[serde(flatten)]
+            document: &'a Document,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            history_ref: Option<&'a str>,
+        }
+
         let directory = path
             .parent()
             .ok_or_else(|| io::Error::other("Dossier parent introuvable"))?;
         let mut temporary = NamedTempFile::new_in(directory)?;
         let mut output = std::io::BufWriter::new(temporary.as_file_mut());
-        let saved = document.with_history(history);
+        let saved = Saved {
+            document,
+            history_ref: history_ref.as_deref(),
+        };
         if compress_saves {
             let mut compressed = flate2::write::GzEncoder::new(output, flate2::Compression::fast());
             serde_json::to_writer(&mut compressed, &saved)?;
@@ -411,16 +532,52 @@ impl Storage {
         } else {
             temporary.persist_noclobber(path)?
         };
+        Self::remove_orphaned_histories(&assets.join("history"), history_ref.as_deref());
         Ok(file
             .metadata()
             .ok()
             .as_ref()
             .and_then(FileRevision::from_metadata))
     }
+
+    fn write_history(document: &Path, history: &EditHistory) -> io::Result<String> {
+        let directory = asset_store::directory_for_document(document).join("history");
+        fs::create_dir_all(&directory)?;
+        let mut temporary = tempfile::Builder::new()
+            .suffix(".json.gz")
+            .tempfile_in(&directory)?;
+        {
+            let output = std::io::BufWriter::new(temporary.as_file_mut());
+            let mut compressed = GzEncoder::new(output, Compression::fast());
+            serde_json::to_writer(&mut compressed, history)?;
+            let output = compressed.finish()?;
+            output.into_inner()?.sync_all()?;
+        }
+        let (_, path) = temporary.keep()?;
+        path.file_name()
+            .and_then(|name| name.to_str())
+            .map(str::to_owned)
+            .ok_or_else(|| io::Error::other("Nom de fichier d’historique invalide"))
+    }
+
+    fn remove_orphaned_histories(directory: &Path, keep: Option<&str>) {
+        let Ok(entries) = fs::read_dir(directory) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            if keep.is_none_or(|keep| entry.file_name() != keep) {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+    }
 }
 
 impl Drop for Storage {
     fn drop(&mut self) {
+        // Keep the file lock until an in-flight history read has finished.
+        if let Some(history) = self.history_loading.take() {
+            let _ = history.recv();
+        }
         // Keep the file lock until an in-flight write has finished.
         if let Some(saving) = self.saving.take() {
             let _ = saving.recv();
@@ -454,7 +611,7 @@ mod tests {
     };
 
     #[test]
-    fn new_saves_are_raw_by_default_and_gzip_is_optional() {
+    fn new_saves_follow_the_gzip_preference() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("Compression.notesgraph");
         let mut document = Document::default();
@@ -580,7 +737,8 @@ mod tests {
         assert!(storage.flush(&document, Some(&history)));
         drop(storage);
 
-        let (_, mut reopened) = Storage::open_file(path, None).unwrap();
+        let (mut reopened_storage, mut reopened) = Storage::open_file(path, None).unwrap();
+        reopened.saved_history = Some(reopened_storage.wait_for_history().unwrap().unwrap());
         let mut history = reopened.take_history();
         assert_eq!(history.current(), current);
         assert_eq!(history.custom_name(current), Some("Version de travail"));

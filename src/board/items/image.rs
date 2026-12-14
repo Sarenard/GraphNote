@@ -784,13 +784,19 @@ mod tests {
         assert_eq!(std::fs::read_dir(sidecar).unwrap().count(), 1);
         let manifest: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        let asset_references = manifest.to_string().matches("\"asset\"").count();
-        assert!(
-            asset_references >= 3,
-            "current image and both revisions use the sidecar"
-        );
+        assert!(manifest.get("history").is_none());
+        let history_path = asset_store::directory_for_document(&path)
+            .join("history")
+            .join(manifest["history_ref"].as_str().unwrap());
+        let compressed_history = std::fs::File::open(history_path).unwrap();
+        let history: serde_json::Value =
+            serde_json::from_reader(flate2::read::GzDecoder::new(compressed_history)).unwrap();
+        assert_eq!(history.to_string().matches("\"asset\"").count(), 2);
+        assert_eq!(manifest.to_string().matches("\"asset\"").count(), 1);
 
-        let (_, mut reopened) = Storage::open_file(path, None).unwrap();
+        let (mut reopened_storage, mut reopened) = Storage::open_file(path, None).unwrap();
+        assert!(reopened_storage.history_is_loading());
+        reopened.saved_history = Some(reopened_storage.wait_for_history().unwrap().unwrap());
         let mut reopened_history = reopened.take_history();
         let Item::Image(image) = &reopened.active().items()[0] else {
             panic!("image item expected");
