@@ -552,6 +552,12 @@ fn smooth_screen_run(run: Vec<Pos2>) -> Vec<Pos2> {
     let mut smooth = Vec::with_capacity(run.len());
     smooth.push(run[0]);
     for index in 1..last {
+        // Keep sparse vertices (corners and fast pointer jumps) intact. The
+        // filter is meant for dense pen samples, not for reshaping polygons.
+        if run[index - 1].distance(run[index]) > 8.0 || run[index].distance(run[index + 1]) > 8.0 {
+            smooth.push(run[index]);
+            continue;
+        }
         let mut x = 0.0;
         let mut y = 0.0;
         for (offset, weight) in (-3_isize..=3).zip(WEIGHTS) {
