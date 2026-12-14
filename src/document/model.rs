@@ -14,7 +14,7 @@ use crate::board::{
 use super::{Board, history::EditHistory};
 
 const FORMAT: &str = "notesgraph";
-const VERSION: u32 = 11;
+const VERSION: u32 = 12;
 
 pub type CanvasId = u64;
 pub const ROOT: CanvasId = 0;
@@ -35,6 +35,8 @@ pub struct Document {
     pub(super) last_canvas_id: CanvasId,
     #[serde(skip)]
     pub(crate) saved_history: Option<EditHistory>,
+    #[serde(skip)]
+    pub(crate) migration_required: bool,
 }
 
 #[derive(Deserialize)]
@@ -67,6 +69,7 @@ impl Default for Document {
             active: ROOT,
             last_canvas_id: ROOT,
             saved_history: None,
+            migration_required: false,
             boards: BTreeMap::from([(
                 ROOT,
                 Board {
@@ -132,6 +135,7 @@ impl Document {
                 .collect(),
             last_canvas_id: self.last_canvas_id,
             saved_history: None,
+            migration_required: self.migration_required,
         }
     }
 
@@ -144,11 +148,17 @@ impl Document {
     }
 
     fn read_json(reader: impl Read) -> io::Result<Self> {
-        let saved: SavedDocument = serde_json::from_reader(reader)?;
+        // `serde_json::from_reader` performs small buffered reads and is
+        // significantly slower for large history-heavy documents. Parsing a
+        // single byte slice keeps the open path much faster.
+        let mut bytes = Vec::new();
+        BufReader::new(reader).read_to_end(&mut bytes)?;
+        let saved: SavedDocument = serde_json::from_slice(&bytes)?;
         if saved.format != FORMAT {
             return Err(io::Error::other("Format de tableau inconnu"));
         }
         let missing = |field| io::Error::other(format!("Champ manquant dans le tableau ({field})"));
+        let source_version = saved.version;
         let mut document = match saved.version {
             1 => {
                 let mut document = Self {
@@ -169,6 +179,7 @@ impl Document {
                 boards: saved.boards.ok_or_else(|| missing("boards"))?,
                 last_canvas_id: saved.last_canvas_id,
                 saved_history: None,
+                migration_required: source_version < VERSION,
             },
             version => {
                 return Err(io::Error::other(format!(
@@ -176,6 +187,7 @@ impl Document {
                 )));
             }
         };
+        document.migration_required = source_version < VERSION;
         document.check()?;
         if let Some(mut history) = saved.history {
             history.restore_tree(&document)?;

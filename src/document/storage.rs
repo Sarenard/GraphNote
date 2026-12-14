@@ -12,7 +12,7 @@ use egui::Context;
 use fs2::FileExt;
 use tempfile::NamedTempFile;
 
-use super::{Document, history::EditHistory};
+use super::{Document, asset_store, history::EditHistory};
 
 pub const EXTENSION: &str = "notesgraph";
 const LAST_FILE: &str = "dernier-tableau.json";
@@ -166,13 +166,20 @@ impl Storage {
     fn load(&mut self, cached: Option<CachedDocument>) -> io::Result<Document> {
         let (file, metadata) = Self::open_board_file(&self.path)?;
         self.revision = FileRevision::from_metadata(&metadata);
-        if let Some(cached) = cached
+        let document = if let Some(cached) = cached
             && cached.path == self.path
             && Some(&cached.revision) == self.revision.as_ref()
         {
-            return Ok(cached.document);
+            cached.document
+        } else {
+            Self::read_board(&self.path, file)?
+        };
+        if document.migration_required {
+            // An older JSON save is upgraded in the background as soon as the
+            // application is ready, so future launches use the asset sidecar.
+            self.next_save = Some(Instant::now());
         }
-        Self::read_board(&self.path, file)
+        Ok(document)
     }
 
     pub(crate) fn cache_document(&self, document: Document) -> Option<CachedDocument> {
@@ -263,6 +270,7 @@ impl Storage {
     }
 
     fn read_board(path: &Path, file: File) -> io::Result<Document> {
+        let _assets = asset_store::reading(&asset_store::directory_for_document(path));
         Document::read(BufReader::new(file)).map_err(|error| {
             io::Error::other(format!("Impossible de lire {}. {error}", path.display()))
         })
@@ -382,6 +390,7 @@ impl Storage {
         compress_saves: bool,
     ) -> io::Result<Option<FileRevision>> {
         document.check()?;
+        let _assets = asset_store::writing(&asset_store::directory_for_document(path));
         let directory = path
             .parent()
             .ok_or_else(|| io::Error::other("Dossier parent introuvable"))?;

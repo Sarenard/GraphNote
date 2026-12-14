@@ -2,8 +2,6 @@
 
 Les fichiers `mod.rs` déclarent les modules et leurs réexports. `src/main.rs` lance eframe et choisit entre le chargement du tableau initial et l’import d’un PDF reçu en argument. `assets/` contient l’icône du stylo et sa licence.
 
-`examples/asset_sidecar_poc.rs` est un convertisseur expérimental qui extrait et déduplique les PNG/SVG d’un JSON vers un manifeste et un dossier d’assets séparés ; l’application ne charge pas encore ce format.
-
 ## Interface et interactions
 
 | Fichiers dans `src/app/` | Rôle |
@@ -49,7 +47,7 @@ Les fichiers `mod.rs` déclarent les modules et leurs réexports. `src/main.rs` 
 | `items/cutout.rs` | Découpes persistantes, cache des masques par vue et aperçu incrémental de la gomme. |
 | `items/fragment.rs` | Découpe polygonale à la fin du geste de gomme, contours indépendants et projection de leurs masques. |
 | `items/drawing.rs`, `items/brush.rs`, `items/stroke_mesh.rs` | Données des traits, lissage anti-oscillation à l’écran, projection, caps et maillages. |
-| `items/note.rs`, `items/image.rs`, `items/fill.rs` | Données et rendu des notes, images PNG et régions remplies. `image.rs` gère aussi le cache des textures d’image. |
+| `items/note.rs`, `items/image.rs`, `items/fill.rs` | Données et rendu des notes, images PNG et régions remplies. `image.rs` gère le cache des textures et les références d’images chargées à la demande. |
 | `items/svg_page.rs` | Pages PDF en SVG avec aperçu PNG préchargé, filtrage des contours et rendu détaillé quand la vue se stabilise. |
 | `items/image_pixels.rs` | Rendu des pixels visibles à précision étendue au zoom extrême. |
 | `items/image_previews.rs` | Préchargement et décodage des images à différents niveaux de détail en arrière-plan. |
@@ -58,9 +56,10 @@ Les fichiers `mod.rs` déclarent les modules et leurs réexports. `src/main.rs` 
 
 | Fichiers dans `src/document/` | Rôle |
 | --- | --- |
+| `asset_store.rs` | Stockage latéral atomique et dédupliqué des PNG, avec références résolues à la demande à l’ouverture. |
 | `model.rs`, `board.rs` | Format versionné avec lecture JSON directe, hiérarchie des tableaux, contenu et rendu du tableau actif avec regroupement des maillages de stylo. |
 | `paint_cache.rs` | Réutilisation des maillages de stylo et des géométries d’interaction tant que la vue et le contenu du tableau ne changent pas. |
-| `storage.rs` | Verrouillage des fichiers, compression, sauvegardes manuelles et automatiques en arrière-plan, écriture atomique, validation du cache et réouverture du dernier fichier actif. |
+| `storage.rs` | Verrouillage des fichiers, migration vers les assets latéraux, compression, sauvegardes manuelles et automatiques en arrière-plan, écriture atomique, validation du cache et réouverture du dernier fichier actif. |
 | `history.rs`, `clipboard.rs` | Arbre persistant des révisions réversibles, noms personnalisés et format des objets copiés. |
 | `timelapse.rs` | Lecture d’une branche de l’historique sur une copie du document et accès aux dates des révisions. |
 | `visibility.rs` | Index spatial, filtrage selon le champ et le seuil d’un pixel, et réutilisation de l’ordre de rendu à vue fixe. |

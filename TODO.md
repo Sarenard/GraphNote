@@ -4,6 +4,8 @@ OPTIMISE OPTIMISE OPTIMISE. Laisse ce truc dans les TODO, mais ne le run qu'une 
 
 # Fait
 
+Améliorer le système de sauvegarde : stocker les images PNG à côté du manifeste JSON, les dédupliquer et les charger à la demande.
+
 Lisser le rendu des traits de stylo sans introduire d’ondulations.
 
 Régler la taille de la gomme avec Ctrl + molette, comme celle du stylo.
@@ -158,7 +160,6 @@ Rajouter de quoi modifier des cellules de texte : taille, centré/gauche/droite 
 
 Faire en sorte qu'une boite de texte soit responsive en taille en fonction du texte dedans, en hauteur comme en largeur.
 
-Améliorer le système de save : juste serialize ça risque de faire des trop gros fichiers, fais un truc dense bordel.
 
 Changer le logo de l'app pour qq chose de sobre PAS GENERE PAR IA du genre un stylo sombre et joli.
 

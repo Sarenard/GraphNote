@@ -1,4 +1,4 @@
-use std::{any::Any, collections::HashMap, io::Cursor, sync::Arc};
+use std::{any::Any, collections::HashMap, io::Cursor, path::PathBuf, sync::Arc};
 
 use base64::{Engine as _, display::Base64Display, engine::general_purpose::STANDARD};
 use egui::{
@@ -8,7 +8,10 @@ use egui::{
 use image::{ExtendedColorType, ImageEncoder, ImageFormat, ImageReader, codecs::png::PngEncoder};
 use num_rational::BigRational;
 use num_traits::ToPrimitive;
-use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
+use serde::{
+    Deserialize, Deserializer, Serialize, Serializer, de::Error, ser::Error as SerError,
+    ser::SerializeMap,
+};
 
 use super::{
     ItemGeometry, SvgPage,
@@ -18,17 +21,45 @@ use crate::board::{
     camera::{Camera, Zoom},
     coordinates::{Coordinate, WorldBounds, WorldPoint},
 };
+use crate::document::asset_store::{self, AssetId};
+
+#[derive(Clone)]
+pub(super) enum ImageSource {
+    Memory { id: AssetId, png: Arc<[u8]> },
+    File { id: AssetId, path: PathBuf },
+}
+
+impl ImageSource {
+    fn id(&self) -> AssetId {
+        match self {
+            Self::Memory { id, .. } | Self::File { id, .. } => *id,
+        }
+    }
+
+    fn load_png(&self) -> Result<Arc<[u8]>, String> {
+        match self {
+            Self::Memory { png, .. } => Ok(Arc::clone(png)),
+            Self::File { path, .. } => std::fs::read(path)
+                .map(Arc::from)
+                .map_err(|error| error.to_string()),
+        }
+    }
+
+    fn is_memory(&self) -> bool {
+        matches!(self, Self::Memory { .. })
+    }
+}
 
 #[derive(Clone)]
 pub struct RasterImage {
-    png: Arc<[u8]>,
+    source: ImageSource,
     pixels: [u32; 2],
     preview: Arc<Preview>,
 }
 
 impl PartialEq for RasterImage {
     fn eq(&self, other: &Self) -> bool {
-        self.pixels == other.pixels && (Arc::ptr_eq(&self.png, &other.png) || self.png == other.png)
+        self.pixels == other.pixels && self.source.id() == other.source.id()
     }
 }
 
@@ -44,7 +75,7 @@ const PIXEL_TEXTURE_OPTIONS: TextureOptions = TextureOptions {
 #[derive(Default)]
 struct ImagePreviews {
     frame: u64,
-    images: HashMap<(usize, bool), ImagePreview>,
+    images: HashMap<(AssetId, bool), ImagePreview>,
 }
 
 impl CacheTrait for ImagePreviews {
@@ -59,7 +90,10 @@ impl CacheTrait for ImagePreviews {
             preview.detail = None;
             let keep = frame - preview.last_used < RETAIN_FRAMES
                 && preview.texture.is_some()
-                && Arc::strong_count(&preview.source) > 1;
+                && match &preview.source {
+                    ImageSource::Memory { png, .. } => Arc::strong_count(png) > 1,
+                    ImageSource::File { .. } => true,
+                };
             if keep {
                 idle_bytes += preview.texture_bytes;
             }
@@ -94,8 +128,7 @@ impl CacheTrait for ImagePreviews {
 }
 
 struct ImagePreview {
-    // Keep the bytes alive while using their address as a cache key.
-    source: Arc<[u8]>,
+    source: ImageSource,
     last_used: u64,
     previous_side: u32,
     requested_side: u32,
@@ -108,8 +141,12 @@ impl RasterImage {
     pub fn from_png(png: Vec<u8>) -> Result<Self, image::ImageError> {
         let (width, height) =
             ImageReader::with_format(Cursor::new(&png), ImageFormat::Png).into_dimensions()?;
+        let png: Arc<[u8]> = png.into();
         Ok(Self {
-            png: png.into(),
+            source: ImageSource::Memory {
+                id: AssetId::of(&png),
+                png,
+            },
             pixels: [width, height],
             preview: Arc::default(),
         })
@@ -132,8 +169,12 @@ impl RasterImage {
         PngEncoder::new(&mut png)
             .write_image(rgba, width, height, ExtendedColorType::Rgba8)
             .map_err(|error| error.to_string())?;
+        let png: Arc<[u8]> = png.into();
         Ok(Self {
-            png: png.into(),
+            source: ImageSource::Memory {
+                id: AssetId::of(&png),
+                png,
+            },
             pixels: [width, height],
             preview: Arc::default(),
         })
@@ -165,8 +206,8 @@ impl RasterImage {
         image_previews::preload(
             images
                 .into_iter()
-                .filter(|image| !image.preview.is_ready())
-                .map(|image| Decode::new(&image.png, &image.preview, PREVIEW_SIDE))
+                .filter(|image| !image.preview.is_ready() && image.source.is_memory())
+                .map(|image| Decode::new(&image.source, &image.preview, PREVIEW_SIDE))
                 .collect(),
         );
     }
@@ -186,7 +227,7 @@ impl RasterImage {
             .checked_next_power_of_two()
             .unwrap_or(u32::MAX)
             .min(max_side);
-        let key = (self.png.as_ptr() as usize, pixelated);
+        let key = (self.source.id(), pixelated);
         let options = if pixelated {
             PIXEL_TEXTURE_OPTIONS
         } else {
@@ -195,7 +236,7 @@ impl RasterImage {
         let mut view = ctx
             .memory_mut(|memory| memory.caches.cache::<ImagePreviews>().images.remove(&key))
             .unwrap_or_else(|| ImagePreview {
-                source: Arc::clone(&self.png),
+                source: self.source.clone(),
                 last_used: 0,
                 previous_side: 0,
                 requested_side: 0,
@@ -222,7 +263,7 @@ impl RasterImage {
             && *shown >= side
             && physical_side >= f64::from(*shown) * 0.75
         {
-            view.preload_nearby_zoom(&self.png, shown.saturating_mul(2).min(max_side));
+            view.preload_nearby_zoom(&self.source, shown.saturating_mul(2).min(max_side));
         }
         let texture = view.texture.as_ref().map(|(_, texture)| texture.clone());
         let failed = texture.is_none()
@@ -241,7 +282,7 @@ impl RasterImage {
 }
 
 impl ImagePreview {
-    fn preload_nearby_zoom(&mut self, png: &Arc<[u8]>, side: u32) {
+    fn preload_nearby_zoom(&mut self, source: &ImageSource, side: u32) {
         if self
             .texture
             .as_ref()
@@ -249,7 +290,7 @@ impl ImagePreview {
             && self.detail.as_ref().is_none_or(|(size, _)| *size != side)
         {
             let preview = Arc::new(Preview::default());
-            image_previews::preload_nearby_zoom(Decode::new(png, &preview, side));
+            image_previews::preload_nearby_zoom(Decode::new(source, &preview, side));
             self.detail = Some((side, preview));
         }
     }
@@ -265,7 +306,7 @@ impl ImagePreview {
     ) {
         let mut base = None;
         if base_side <= gpu_limit && (side == base_side || self.texture.is_none()) {
-            base = raster.preview.request(&raster.png, PREVIEW_SIDE, ctx);
+            base = raster.preview.request(&raster.source, PREVIEW_SIDE, ctx);
         }
 
         let target = if side == base_side {
@@ -276,7 +317,7 @@ impl ImagePreview {
                 self.detail = Some((side, Arc::default()));
             }
             let (_, slot) = self.detail.as_ref().expect("aperçu détaillé demandé");
-            slot.request(&raster.png, side, ctx)
+            slot.request(&raster.source, side, ctx)
         };
 
         if let Some(Ok(image)) = target.cloned() {
@@ -332,15 +373,62 @@ impl ImagePreview {
 
 impl Serialize for RasterImage {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_str(&Base64Display::new(&self.png, &STANDARD))
+        let id = self.source.id();
+        let stored = match &self.source {
+            ImageSource::Memory { png, .. } => asset_store::store_memory(id, png),
+            ImageSource::File { path, .. } => asset_store::store_file(id, path),
+        }
+        .map_err(<S::Error as SerError>::custom)?;
+        if stored {
+            let mut map = serializer.serialize_map(Some(3))?;
+            map.serialize_entry("asset", &id)?;
+            map.serialize_entry("width", &self.pixels[0])?;
+            map.serialize_entry("height", &self.pixels[1])?;
+            map.end()
+        } else {
+            let png = self
+                .source
+                .load_png()
+                .map_err(<S::Error as SerError>::custom)?;
+            serializer.collect_str(&Base64Display::new(&png, &STANDARD))
+        }
     }
 }
 
 impl<'de> Deserialize<'de> for RasterImage {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let data = String::deserialize(deserializer)?;
-        let png = STANDARD.decode(data).map_err(D::Error::custom)?;
-        Self::from_png(png).map_err(D::Error::custom)
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum SavedRaster {
+            Embedded(String),
+            Sidecar {
+                asset: AssetId,
+                width: u32,
+                height: u32,
+            },
+        }
+
+        match SavedRaster::deserialize(deserializer)? {
+            SavedRaster::Embedded(data) => {
+                let png = STANDARD.decode(data).map_err(D::Error::custom)?;
+                Self::from_png(png).map_err(D::Error::custom)
+            }
+            SavedRaster::Sidecar {
+                asset,
+                width,
+                height,
+            } if width > 0 && height > 0 => {
+                let path = asset_store::path_for(asset).ok_or_else(|| {
+                    D::Error::custom("Référence d’image hors contexte de fichier")
+                })?;
+                Ok(Self {
+                    source: ImageSource::File { id: asset, path },
+                    pixels: [width, height],
+                    preview: Arc::default(),
+                })
+            }
+            SavedRaster::Sidecar { .. } => Err(D::Error::custom("Dimensions d’image invalides")),
+        }
     }
 }
 
@@ -494,7 +582,7 @@ impl ImageBlock {
         let preview = self
             .raster
             .preview
-            .request(&self.raster.png, PREVIEW_SIDE, painter.ctx());
+            .request(&self.raster.source, PREVIEW_SIDE, painter.ctx());
         let Some(Ok(image)) = preview else {
             if preview.is_none() {
                 crate::board::capture::wait_for_asset(painter.ctx());
@@ -630,11 +718,86 @@ mod tests {
     use super::*;
     use crate::{
         board::items::Item,
-        document::{Document, history::EditHistory},
+        document::{Document, asset_store, history::EditHistory},
     };
 
     fn sample() -> RasterImage {
         RasterImage::from_rgba(2, 1, &[200, 150, 100, 50, 20, 40, 60, 255]).unwrap()
+    }
+
+    #[test]
+    fn sidecar_images_are_deduplicated_and_deserialized_lazily() {
+        let directory = tempfile::tempdir().unwrap();
+        let original = sample();
+        let bytes = {
+            let _context = asset_store::writing(directory.path());
+            serde_json::to_vec(&[original.clone(), original.clone()]).unwrap()
+        };
+        let manifest: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(manifest[0]["asset"], manifest[1]["asset"]);
+        assert_eq!(
+            std::fs::read_dir(directory.path().join("assets"))
+                .unwrap()
+                .count(),
+            1
+        );
+
+        let reopened: Vec<RasterImage> = {
+            let _context = asset_store::reading(directory.path());
+            serde_json::from_slice(&bytes).unwrap()
+        };
+        assert!(matches!(reopened[0].source, ImageSource::File { .. }));
+        assert!(reopened[0] == original);
+        assert_eq!(
+            reopened[0].source.load_png().unwrap(),
+            original.source.load_png().unwrap()
+        );
+    }
+
+    #[test]
+    fn storage_roundtrip_keeps_image_assets_lazy_through_undo_history() {
+        use crate::{
+            board::{camera::Zoom, coordinates::WorldPoint},
+            document::storage::Storage,
+        };
+
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("Images.notesgraph");
+        let original = sample();
+        let image = ImageBlock::new(
+            WorldPoint::ZERO,
+            Zoom::default(),
+            vec2(80.0, 40.0),
+            original.clone(),
+        );
+        let mut document = Document::default();
+        let mut history = document.take_history();
+        assert!(history.put_item(&mut document, None, Item::Image(image)));
+        drop(
+            Storage::save_as_with_history(path.clone(), &document, Some(&history), false, false)
+                .unwrap(),
+        );
+
+        let sidecar = asset_store::directory_for_document(&path).join("assets");
+        assert_eq!(std::fs::read_dir(sidecar).unwrap().count(), 1);
+        let (_, mut reopened) = Storage::open_file(path, None).unwrap();
+        let mut reopened_history = reopened.take_history();
+        let Item::Image(image) = &reopened.active().items()[0] else {
+            panic!("image item expected");
+        };
+        assert!(matches!(image.raster.source, ImageSource::File { .. }));
+        assert!(image.raster == original);
+        assert!(reopened_history.undo(&mut reopened));
+        assert!(reopened.active().items().is_empty());
+        assert!(reopened_history.redo(&mut reopened));
+        let Item::Image(image) = &reopened.active().items()[0] else {
+            panic!("image item expected after redo");
+        };
+        assert!(matches!(image.raster.source, ImageSource::File { .. }));
+        assert_eq!(
+            image.raster.source.load_png().unwrap(),
+            original.source.load_png().unwrap()
+        );
     }
 
     #[test]
@@ -666,7 +829,8 @@ mod tests {
         assert_eq!(saved.rotation, 90.0);
         assert_eq!(saved.size, vec2(140.0, 70.0));
         assert!(saved.raster == raster);
-        let pixels = image::load_from_memory_with_format(&saved.raster.png, ImageFormat::Png)
+        let png = saved.raster.source.load_png().unwrap();
+        let pixels = image::load_from_memory_with_format(&png, ImageFormat::Png)
             .unwrap()
             .into_rgba8();
         assert_eq!(pixels.as_raw(), &[200, 150, 100, 50, 20, 40, 60, 255]);
@@ -725,8 +889,7 @@ mod tests {
         // At this zoom the next resolution is prepared before it is requested.
         wait_for(&|| {
             ctx.memory_mut(|memory| {
-                memory.caches.cache::<ImagePreviews>().images
-                    [&(raster.png.as_ptr() as usize, false)]
+                memory.caches.cache::<ImagePreviews>().images[&(raster.source.id(), false)]
                     .detail
                     .as_ref()
                     .is_some_and(|(side, preview)| *side == 1024 && preview.is_ready())

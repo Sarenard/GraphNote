@@ -1,5 +1,7 @@
 use std::{
     collections::VecDeque,
+    fs,
+    path::PathBuf,
     sync::{
         Arc, OnceLock, Weak,
         atomic::{AtomicBool, Ordering},
@@ -10,6 +12,9 @@ use std::{
 
 use egui::{ColorImage, Context};
 use image::{DynamicImage, ImageFormat, imageops::FilterType};
+
+use super::image::ImageSource;
+use crate::document::asset_store::AssetId;
 
 type Pixels = Result<Arc<ColorImage>, String>;
 
@@ -24,7 +29,7 @@ pub(super) struct Preview {
 impl Preview {
     pub(super) fn request(
         self: &Arc<Self>,
-        png: &Arc<[u8]>,
+        source: &ImageSource,
         side: u32,
         ctx: &Context,
     ) -> Option<&Pixels> {
@@ -32,7 +37,7 @@ impl Preview {
             return Some(pixels);
         }
         if !self.requested.swap(true, Ordering::Relaxed) {
-            let job = Decode::new(png, self, side);
+            let job = Decode::new(source, self, side);
             if !submit(Request::Visible(job, ctx.clone())) {
                 return Some(
                     self.pixels
@@ -53,42 +58,58 @@ impl Preview {
 }
 
 pub(super) struct Decode {
-    png: Weak<[u8]>,
+    source: DecodeSource,
     preview: Weak<Preview>,
     side: u32,
 }
 
+enum DecodeSource {
+    Memory(Weak<[u8]>, AssetId),
+    File(PathBuf, AssetId),
+}
+
 impl Decode {
-    pub(super) fn new(png: &Arc<[u8]>, preview: &Arc<Preview>, side: u32) -> Self {
+    pub(super) fn new(source: &ImageSource, preview: &Arc<Preview>, side: u32) -> Self {
         Self {
-            png: Arc::downgrade(png),
+            source: match source {
+                ImageSource::Memory { id, png } => DecodeSource::Memory(Arc::downgrade(png), *id),
+                ImageSource::File { id, path } => DecodeSource::File(path.clone(), *id),
+            },
             preview: Arc::downgrade(preview),
             side,
         }
     }
 
     fn run(self, decoder: &mut Decoder) {
-        if let (Some(png), Some(preview)) = (self.png.upgrade(), self.preview.upgrade()) {
+        let Some(preview) = self.preview.upgrade() else {
+            return;
+        };
+        let (png, id) = match self.source {
+            DecodeSource::Memory(png, id) => (png.upgrade(), id),
+            DecodeSource::File(path, id) => match fs::read(path) {
+                Ok(png) => (Some(Arc::from(png)), id),
+                Err(error) => {
+                    preview.pixels.get_or_init(|| Err(error.to_string()));
+                    return;
+                }
+            },
+        };
+        if let Some(png) = png {
             preview
                 .pixels
-                .get_or_init(|| decoder.decode(&png, self.side));
+                .get_or_init(|| decoder.decode(&png, id, self.side));
         }
     }
 }
 
 #[derive(Default)]
 struct Decoder {
-    last: Option<(Weak<[u8]>, DynamicImage)>,
+    last: Option<(AssetId, DynamicImage)>,
 }
 
 impl Decoder {
-    fn decode(&mut self, png: &Arc<[u8]>, side: u32) -> Pixels {
-        let key = Arc::downgrade(png);
-        let source = match self
-            .last
-            .take()
-            .filter(|(key_before, _)| key.ptr_eq(key_before))
-        {
+    fn decode(&mut self, png: &Arc<[u8]>, id: AssetId, side: u32) -> Pixels {
+        let source = match self.last.take().filter(|(previous, _)| *previous == id) {
             Some((_, image)) => image,
             None => image::load_from_memory_with_format(png, ImageFormat::Png)
                 .map_err(|error| error.to_string())?,
@@ -102,8 +123,8 @@ impl Decoder {
             color_image(&source.to_rgba8())
         };
         // Keep only the last decoded source for consecutive requests at adjacent zooms.
-        if source.as_bytes().len() <= 16 * 1024 * 1024 {
-            self.last = Some((key, source));
+        if png.len() <= 16 * 1024 * 1024 {
+            self.last = Some((id, source));
         }
         Ok(Arc::new(preview))
     }

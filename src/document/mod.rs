@@ -1,3 +1,4 @@
+pub(crate) mod asset_store;
 mod board;
 pub mod clipboard;
 pub mod history;
