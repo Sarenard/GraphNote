@@ -14,7 +14,7 @@ use crate::board::{
 use super::{Board, history::EditHistory};
 
 const FORMAT: &str = "notesgraph";
-const VERSION: u32 = 12;
+const VERSION: u32 = 13;
 
 pub type CanvasId = u64;
 pub const ROOT: CanvasId = 0;

@@ -252,6 +252,20 @@ impl Drawing {
         }
     }
 
+    pub(super) fn move_by(&mut self, delta: &WorldPoint) {
+        match self.path_mut() {
+            DrawingPath::Freehand(points) => {
+                for point in points {
+                    *point = point.offset(delta);
+                }
+            }
+            DrawingPath::Arrow { start, end } => {
+                *start = start.offset(delta);
+                *end = end.offset(delta);
+            }
+        }
+    }
+
     pub(super) fn swap_position(&mut self, position: &mut ItemPosition) {
         use std::mem::swap;
         match (self.path_mut(), position) {

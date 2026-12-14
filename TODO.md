@@ -4,7 +4,7 @@ OPTIMISE OPTIMISE OPTIMISE. Laisse ce truc dans les TODO, mais ne le run qu'une 
 
 # Fait
 
-Améliorer le système de sauvegarde : stocker les images PNG à côté du manifeste JSON, les dédupliquer et les charger à la demande.
+Améliorer le système de sauvegarde : stocker les images PNG à côté du manifeste JSON, les dédupliquer et les charger à la demande; stocker les déplacements de traits comme translations compactes.
 
 Lisser le rendu des traits de stylo sans introduire d’ondulations.
 

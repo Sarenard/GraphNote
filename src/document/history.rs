@@ -63,6 +63,7 @@ enum Change {
         to: Vec<usize>,
     },
     Move(Vec<(usize, ItemPosition)>),
+    MoveBy(Vec<(usize, WorldPoint)>),
     Waypoint(ListEdit<Waypoint>),
     ChildLink {
         link: ListEdit<Item>,
@@ -232,6 +233,7 @@ impl Change {
                     .get(*index)
                     .is_some_and(|item| item.accepts_position(position))
             }),
+            Self::MoveBy(offsets) => offsets.iter().all(|(index, _)| *index < items.len()),
             Self::Waypoint(edit) => edit.fits(board.waypoints.len(), |_| true),
             Self::ChildLink { link, child } => {
                 link.fits(items.len(), Item::is_valid)
@@ -306,6 +308,15 @@ impl Change {
             Self::Move(mut positions) => {
                 document.active_mut().swap_item_positions(&mut positions);
                 Self::Move(positions)
+            }
+            Self::MoveBy(mut offsets) => {
+                let board = document.active_mut();
+                for (index, offset) in &mut offsets {
+                    board.items[*index].move_by(offset);
+                    board.item_changed(*index);
+                    *offset = WorldPoint::ZERO.difference(offset);
+                }
+                Self::MoveBy(offsets)
             }
             Self::Waypoint(waypoint) => {
                 Self::Waypoint(waypoint.apply(&mut document.active_mut().waypoints))
@@ -687,7 +698,21 @@ impl EditHistory {
     }
 
     pub fn moved(&mut self, document: &Document, origins: Vec<(usize, ItemPosition)>) {
-        self.record(document, "Déplacement d’objets", Change::Move(origins));
+        let offsets = origins
+            .into_iter()
+            .filter_map(|(index, origin)| {
+                let origin = match origin {
+                    ItemPosition::Point(point) | ItemPosition::Arrow(point, _) => point,
+                    ItemPosition::Stroke(points) => points.into_iter().next()?,
+                };
+                let current = document.active().items().get(index)?.anchor();
+                Some((index, origin.difference(current)))
+            })
+            .filter(|(_, offset)| *offset != WorldPoint::ZERO)
+            .collect::<Vec<_>>();
+        if !offsets.is_empty() {
+            self.record(document, "Déplacement d’objets", Change::MoveBy(offsets));
+        }
     }
 
     pub(crate) fn resized(&mut self, document: &Document, originals: Vec<(usize, Item)>) {
@@ -1023,6 +1048,45 @@ mod tests {
         assert_eq!(sources(&document), ["a", "b"]);
         assert!(history.redo(&mut document));
         assert_eq!(sources(&document), ["a", "b", "c", "d", "e"]);
+    }
+
+    #[test]
+    fn moving_a_long_stroke_stores_only_the_translation() {
+        use crate::board::items::{Drawing, DrawingPath};
+
+        let original = Item::Drawing(Drawing::new(
+            DrawingPath::Freehand(
+                (0..2_000)
+                    .map(|index| WorldPoint::from_units(f64::from(index), f64::from(index * 2)))
+                    .collect(),
+            ),
+            None,
+        ));
+        let mut document = Document::default();
+        document.active_mut().items.push(original.clone());
+        let origin = document.active().items()[0].position();
+        let translation = WorldPoint::from_units(15.0, -8.0);
+        document
+            .active_mut()
+            .move_items(&[(0, origin.clone())], &translation);
+
+        let mut history = EditHistory::default();
+        history.moved(&document, vec![(0, origin)]);
+        let saved = serde_json::to_vec(&history).unwrap();
+        let legacy = serde_json::to_vec(&Change::Move(vec![(
+            0,
+            document.active().items()[0].position(),
+        )]))
+        .unwrap();
+        assert!(saved.len() * 100 < legacy.len());
+
+        let bytes = serde_json::to_vec(&document.with_history(Some(&history))).unwrap();
+        let mut document = Document::read(bytes.as_slice()).unwrap();
+        let mut history = document.take_history();
+        assert!(history.undo(&mut document));
+        assert!(document.active().items()[0] == original);
+        assert!(history.redo(&mut document));
+        assert!(document.active().items()[0].anchor() == &original.anchor().offset(&translation));
     }
 
     #[test]

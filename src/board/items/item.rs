@@ -406,6 +406,21 @@ impl Item {
         }
     }
 
+    pub(crate) fn move_by(&mut self, delta: &WorldPoint) {
+        match self {
+            Self::Note(note) => note.position = note.position.offset(delta),
+            Self::Link(link) => link.position = link.position.offset(delta),
+            Self::Fill(fill) => fill.position = fill.position.offset(delta),
+            Self::Image(image) => image.position = image.position.offset(delta),
+            Self::Drawing(drawing) => drawing.move_by(delta),
+            Self::Grouped { item, .. } => item.move_by(delta),
+            Self::Transformed(item) => {
+                item.placement.position = item.placement.position.offset(delta);
+            }
+            Self::Erased(item) => item.item.move_by(delta),
+        }
+    }
+
     pub(crate) fn accepts_position(&self, position: &ItemPosition) -> bool {
         match self {
             Self::Grouped { item, .. } => item.accepts_position(position),
