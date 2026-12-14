@@ -12,7 +12,7 @@ use crate::{
 
 use super::{NotesGraph, theme::ACCENT};
 
-const RADIUS: f32 = 9.0;
+pub(super) const DEFAULT_DIAMETER: f32 = 18.0;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) enum EraserMode {
@@ -39,12 +39,13 @@ struct EraseView<'a> {
     viewport: Rect,
     geometry: &'a [(usize, ItemGeometry)],
     pixels_per_point: f32,
+    radius: f32,
 }
 
 impl EraseView<'_> {
     fn touched(&self, board: &mut Board, start: Pos2, end: Pos2, mode: EraserMode) -> Vec<usize> {
         let area = Rect::from_two_pos(start, end)
-            .expand(RADIUS)
+            .expand(self.radius)
             .intersect(self.viewport);
         if area.is_negative() {
             return Vec::new();
@@ -58,8 +59,8 @@ impl EraseView<'_> {
                     Ok(painted) => {
                         let shape = &self.geometry[painted].1;
                         match mode {
-                            EraserMode::Objects => shape.touches_segment(start, end, RADIUS),
-                            EraserMode::Parts => shape.touches_underlying(start, end, RADIUS),
+                            EraserMode::Objects => shape.touches_segment(start, end, self.radius),
+                            EraserMode::Parts => shape.touches_underlying(start, end, self.radius),
                         }
                     }
                     Err(_) if mode == EraserMode::Parts => board.items()[index]
@@ -70,7 +71,11 @@ impl EraseView<'_> {
                                 projector.project(&world.max),
                             );
                             bounds.size().max_elem() * self.pixels_per_point <= 1.0
-                                && ItemGeometry::card(bounds).touches_underlying(start, end, RADIUS)
+                                && ItemGeometry::card(bounds).touches_underlying(
+                                    start,
+                                    end,
+                                    self.radius,
+                                )
                         }),
                     Err(_) => false,
                 },
@@ -100,10 +105,10 @@ impl Eraser {
         }
     }
 
-    fn refresh_preview(&mut self, pixels_per_point: f32) {
+    fn refresh_preview(&mut self, radius: f32, pixels_per_point: f32) {
         if let Erasure::Parts { points, hits } = &mut self.marks {
             for preview in hits.values_mut() {
-                preview.refresh_tail(points, RADIUS, pixels_per_point);
+                preview.refresh_tail(points, radius, pixels_per_point);
             }
         }
     }
@@ -143,7 +148,7 @@ impl Eraser {
                         points,
                         start,
                         stop,
-                        RADIUS,
+                        view.radius,
                         view.pixels_per_point,
                     );
                 }
@@ -165,7 +170,11 @@ impl NotesGraph {
         geometry: &[(usize, ItemGeometry)],
     ) {
         if let Some(position) = response.hover_pos() {
-            painter.circle_stroke(position, RADIUS, Stroke::new(1.0_f32, ACCENT));
+            painter.circle_stroke(
+                position,
+                self.eraser_width * 0.5,
+                Stroke::new(1.0_f32, ACCENT),
+            );
             response.clone().on_hover_cursor(CursorIcon::Crosshair);
         }
 
@@ -175,6 +184,7 @@ impl NotesGraph {
             viewport: response.rect,
             geometry,
             pixels_per_point: ui.pixels_per_point(),
+            radius: self.eraser_width * 0.5,
         };
         let board = self.document.active_mut();
         let changed = ui.input(|input| {
@@ -215,7 +225,7 @@ impl NotesGraph {
             changed
         });
         if let Some(gesture) = &mut self.eraser {
-            gesture.refresh_preview(view.pixels_per_point);
+            gesture.refresh_preview(view.radius, view.pixels_per_point);
         }
         let edited = match finished {
             Some(Erasure::Objects(hits)) if !hits.is_empty() => {
@@ -229,7 +239,7 @@ impl NotesGraph {
                     .into_iter()
                     .map(|pos| camera.to_world(pos, response.rect))
                     .collect();
-                let radius = camera.zoom.world_length(RADIUS);
+                let radius = camera.zoom.world_length(view.radius);
                 let edits = hits
                     .into_iter()
                     .map(|(index, preview)| {

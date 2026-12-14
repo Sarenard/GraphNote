@@ -70,6 +70,14 @@ impl NotesGraph {
                     }
                     if self.tool == Tool::Eraser {
                         ui.add_enabled_ui(available, |ui| {
+                            size_control(
+                                ui,
+                                &mut self.eraser_width,
+                                POSITIVE_SIZE,
+                                "Gomme ",
+                                " px",
+                            )
+                            .on_hover_text("Diamètre de la gomme à l’écran · Ctrl + molette");
                             ui.selectable_value(
                                 &mut self.eraser_mode,
                                 EraserMode::Objects,

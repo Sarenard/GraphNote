@@ -433,15 +433,16 @@ impl NotesGraph {
                 && response.hovered()
                 && let Some(position) = pointer.hover_pos()
             {
-                if matches!(self.tool, Tool::Pen | Tool::Arrow)
-                    && input.modifiers.ctrl
-                    && input.raw_scroll_delta.y != 0.0
-                {
-                    self.brush_width = scale_size(
-                        self.brush_width,
-                        f64::from(input.raw_scroll_delta.y) * 0.002,
-                    );
-                    return true;
+                if input.modifiers.ctrl && input.raw_scroll_delta.y != 0.0 {
+                    let width = match self.tool {
+                        Tool::Pen | Tool::Arrow => Some(&mut self.brush_width),
+                        Tool::Eraser => Some(&mut self.eraser_width),
+                        _ => None,
+                    };
+                    if let Some(width) = width {
+                        *width = scale_size(*width, f64::from(input.raw_scroll_delta.y) * 0.002);
+                        return true;
+                    }
                 }
                 let pinch: f32 = input
                     .events
