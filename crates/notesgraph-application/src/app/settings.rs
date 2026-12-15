@@ -93,7 +93,10 @@ impl NotesGraph {
                 ui.label(r"Écrivez du texte avec $…$ pour une formule, ou saisissez \sqrt{x} directement.");
             }
             ui.separator();
-            ui.checkbox(&mut editor.draft.compress_saves, "Compresser les sauvegardes avec gzip");
+            ui.checkbox(
+                &mut editor.draft.compress_saves,
+                "Enregistrer dans le conteneur gzip (rapide, sans compression)",
+            );
             if let Some(error) = &editor.error {
                 ui.colored_label(ui.visuals().error_fg_color, error);
             }

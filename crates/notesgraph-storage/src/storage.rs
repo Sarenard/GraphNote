@@ -2,7 +2,7 @@ use std::{
     collections::HashSet,
     ffi::OsString,
     fs::{self, File, Metadata, OpenOptions},
-    io::{self, BufReader},
+    io::{self, BufReader, Write},
     path::{Path, PathBuf},
     sync::mpsc::{self, Receiver, TryRecvError},
     thread,
@@ -575,13 +575,19 @@ impl Storage {
         compress_saves: bool,
     ) -> io::Result<Option<FileRevision>> {
         let _timing = notesgraph_profiling::time_scope!("serialize and write document");
-        document.check()?;
+        {
+            let _timing = notesgraph_profiling::time_scope!("validate document for save");
+            document.check()?;
+        }
         let assets = asset_store::directory_for_document(path);
         let _assets = asset_store::writing(&assets);
         let history = history.or(document.saved_history.as_ref());
-        let history_ref = history
-            .map(|history| Self::write_history(path, history))
-            .transpose()?;
+        let history_ref = {
+            let _timing = notesgraph_profiling::time_scope!("write history sidecar");
+            history
+                .map(|history| Self::write_history(path, history))
+                .transpose()?
+        };
 
         #[derive(Serialize)]
         struct Saved<'a> {
@@ -600,21 +606,36 @@ impl Storage {
             document,
             history_ref: history_ref.as_deref(),
         };
-        if compress_saves {
-            let mut compressed = flate2::write::GzEncoder::new(output, flate2::Compression::fast());
-            serde_json::to_writer(&mut compressed, &saved)?;
-            output = compressed.finish()?;
-        } else {
-            serde_json::to_writer(&mut output, &saved)?;
-        }
-        output.into_inner()?;
-        temporary.as_file().sync_all()?;
-        let file = if replace {
-            temporary.persist(path)?
-        } else {
-            temporary.persist_noclobber(path)?
+        let bytes = {
+            let _timing = notesgraph_profiling::time_scope!("serialize board JSON in memory");
+            serde_json::to_vec(&saved)?
         };
-        Self::remove_orphaned_histories(&assets.join("history"), history_ref.as_deref());
+        {
+            let _timing = notesgraph_profiling::time_scope!("write board payload");
+            if compress_saves {
+                // Preserve the gzip file format without spending seconds
+                // recompressing the same large JSON document on every save.
+                let mut compressed = GzEncoder::new(output, Compression::none());
+                compressed.write_all(&bytes)?;
+                output = compressed.finish()?;
+            } else {
+                output.write_all(&bytes)?;
+            }
+        }
+        let file = {
+            let _timing = notesgraph_profiling::time_scope!("sync and persist board");
+            output.into_inner()?;
+            temporary.as_file().sync_all()?;
+            if replace {
+                temporary.persist(path)?
+            } else {
+                temporary.persist_noclobber(path)?
+            }
+        };
+        {
+            let _timing = notesgraph_profiling::time_scope!("clean old history sidecars");
+            Self::remove_orphaned_histories(&assets.join("history"), history_ref.as_deref());
+        }
         Ok(file
             .metadata()
             .ok()
@@ -629,13 +650,21 @@ impl Storage {
             .suffix(".json.gz")
             .tempfile_in(&directory)?;
         {
+            let _timing = notesgraph_profiling::time_scope!("serialize history JSON in memory");
+            let bytes = serde_json::to_vec(history)?;
             let output = std::io::BufWriter::new(temporary.as_file_mut());
-            let mut compressed = GzEncoder::new(output, Compression::fast());
-            serde_json::to_writer(&mut compressed, history)?;
+            // History JSON can be large and is rewritten on every save. Keep
+            // the gzip container for compatibility, but store DEFLATE blocks
+            // without spending time recompressing the same history structure.
+            let mut compressed = GzEncoder::new(output, Compression::none());
+            compressed.write_all(&bytes)?;
             let output = compressed.finish()?;
             output.into_inner()?.sync_all()?;
         }
-        let (_, path) = temporary.keep()?;
+        let (_, path) = {
+            let _timing = notesgraph_profiling::time_scope!("persist history sidecar");
+            temporary.keep()?
+        };
         path.file_name()
             .and_then(|name| name.to_str())
             .map(str::to_owned)
@@ -683,7 +712,6 @@ fn read_error(path: &Path, error: io::Error) -> io::Error {
         format!("Impossible de lire {}. {error}", path.display()),
     )
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;

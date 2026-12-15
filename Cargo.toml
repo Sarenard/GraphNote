@@ -47,3 +47,25 @@ opt-level = 3
 
 [profile.dev.package.epaint]
 opt-level = 3
+
+# Keep document persistence responsive in debug builds too.
+[profile.dev.package.notesgraph-storage]
+opt-level = 3
+
+[profile.dev.package.notesgraph-document]
+opt-level = 3
+
+[profile.dev.package.notesgraph-board]
+opt-level = 3
+
+[profile.dev.package.serde_json]
+opt-level = 3
+
+[profile.dev.package.flate2]
+opt-level = 3
+
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+
+[profile.dev.package.crc32fast]
+opt-level = 3

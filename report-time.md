@@ -109,7 +109,7 @@ Les ratios sont calculés sur ces deux exécutions. Ils indiquent l’effet de l
 
 ## Interprétation mise à jour
 
-La compilation optimisée accélère nettement le chargement et le rendu sur ce tableau : la peinture du tableau/cache passe d’environ 403 ms à 71 ms pour huit frames simulées. La sauvegarde reste le poste dominant à 4,16 s, même après optimisation. Il est donc utile de décomposer cette opération en validation, historique, sérialisation, compression, synchronisation disque et assets avant de chercher un gain plus précis.
+La compilation optimisée accélère nettement le chargement et le rendu sur ce tableau : la peinture du tableau/cache passe d’environ 403 ms à 71 ms pour huit frames simulées. Dans cette première passe, avant l’optimisation du format de sauvegarde de la partie 3, l’écriture restait à 4,16 s.
 
 Le scénario release reste un test headless : il mesure le vrai code de stockage et de canvas avec egui, mais pas le démarrage natif, le compositeur, le GPU ni la présentation de l’image à l’écran.
 
@@ -118,3 +118,28 @@ Le scénario release reste un test headless : il mesure le vrai code de stockage
 La copie optimisée a été créée à partir du document de la première partie, alors que son hash source et son hash de copie étaient tous deux `6e16d4e303ae3cfbb2dfc4760567b9226b687e0ce7ae77cb1982c3e8e9937c1f`. Le scénario a écrit uniquement dans `/tmp/notesgraph-timing-release`.
 
 Après la création du clone, le fichier source dans `~/.local/share/NotesGraph/Dessins.notesgraph` a changé : son horodatage est passé à 15 décembre 2026 à 13:16:43 et son hash observé ensuite est `5a19b1dc43c5e60af2ec9ed2dabd757ae0b75505efb529e0e34881bc7a5526b5`. La mesure ne l’a pas utilisé comme destination ; ce changement est postérieur au clone et n’est pas attribué au scénario. Je n’ai pas tenté de le restaurer.
+
+# Partie 3 — optimisation de la sauvegarde
+
+La sauvegarde sérialise maintenant le document et l’historique dans des buffers JSON en mémoire, puis écrit ces buffers en gzip avec des blocs DEFLATE stockés. Le format gzip et la lecture des anciens fichiers restent compatibles. Le fsync et le remplacement atomique du tableau sont conservés. Le réglage de l’interface précise désormais que gzip est utilisé sans compression.
+
+Le profil `dev` optimise aussi les crates de stockage, document, tableau, `serde_json` et les bibliothèques gzip/CRC. Cela réduit le temps de sauvegarde en debug sans optimiser le reste de l’application.
+
+## Vérification des objectifs
+
+Mesures de `Storage::flush` sur des copies du document avec son historique, placées sur le système de fichiers du projet :
+
+| Build | Temps de sauvegarde | Objectif | Résultat |
+|---|---:|---:|---|
+| Release | 191,05 ms | < 333 ms | atteint |
+| Debug, crates de sauvegarde optimisées | 631,68 ms | < 1 s | atteint |
+
+La copie avait 3 135 éléments. La sauvegarde modifiait un champ du document et réécrivait son historique existant. Les essais ont réussi. Les sous-scopes release ont mesuré 145,80 ms pour sérialiser l’historique JSON, 36,60 ms pour le JSON du tableau et 3,03 ms pour écrire son flux gzip ; en debug, respectivement 418,40 ms, 193,75 ms et 3,11 ms. Validation et synchronisation sont restées sous la milliseconde chacune.
+
+## Coût en espace
+
+Cette réduction du temps CPU sacrifie le taux de compression. Pour cette copie, le tableau passe d’environ 2,96 Mo à 14,30 Mo et l’historique de 4,70 Mo à 22,18 Mo, soit environ **28,8 Mo supplémentaires** pour cet état. La préférence cochée produit toujours un flux gzip lisible, mais sans compresser les blocs DEFLATE. Décocher la préférence conserve le JSON brut.
+
+## Tests
+
+Les suites existantes de `notesgraph-storage` et `notesgraph-application` passent : **8 + 23 tests**. Les mesures de seuil ont aussi été refaites en release et debug sur des copies locales. Le probe de performance temporaire a été retiré.
