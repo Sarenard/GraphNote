@@ -63,4 +63,58 @@ Le tableau affichait 3 136 éléments au début de la seconde passe. Les 4 008 a
 
 ## Piste de suite
 
-Refaire ces mesures en build optimisé, puis découper le scope de sauvegarde entre validation, chargement/écriture d’historique, sérialisation JSON, compression, synchronisation disque et traitement des assets. Mesurer aussi le premier rendu après ouverture séparément des frames chaudes.
+Découper le scope de sauvegarde entre validation, chargement/écriture d’historique, sérialisation JSON, compression, synchronisation disque et traitement des assets. Mesurer aussi le premier rendu après ouverture séparément des frames chaudes.
+
+# Partie 2 — build optimisé
+
+**Commande :** `cargo test --release --offline -p notesgraph-application profile_optimized_copy_stroke_zoom_pan_save -- --nocapture`
+**Profil :** release optimisé (`Finished release profile [optimized]`)
+**Copie isolée :** `/tmp/notesgraph-timing-release/data/NotesGraph/Dessins.notesgraph`
+
+Le scénario est le même qu’à la seconde passe de la partie 1 : ouverture de la copie, un trait libre, zoom, déplacement et sauvegarde. Il a démarré avec 3 135 éléments et s’est terminé avec 3 136. Le test a réussi. Le temps total du test est **4,77 s**, dont **4,7 s** dans les scopes du profiler.
+
+## Mesures optimisées
+
+| Scope instrumenté | Appels | Temps cumulé | Maximum par appel |
+|---|---:|---:|---:|
+| `serialize and write document` | 1 | 4,16 s | 4,16 s |
+| `read board document` | 1 | 215,03 ms | 215,03 ms |
+| `paint board items and reuse cache` | 8 | 71,38 ms | 45,86 ms |
+| `paint board item` | 4 008 | 35,89 ms | 0,78 ms |
+| `report: egui canvas frame` | 8 | 73,22 ms | 46,65 ms |
+| `paint raster image` | 32 | 0,29 ms | 0,07 ms |
+| `report: random pen stroke` | 1 | 10,42 ms | 10,42 ms |
+| `report: zoom canvas` | 1 | 10,98 ms | 10,98 ms |
+| `report: pan canvas` | 1 | 5,18 ms | 5,18 ms |
+
+La compilation initiale du profil release a pris **34,26 s**. Elle n’est pas comprise dans la durée du test.
+
+## Comparaison avec le profil non optimisé
+
+Comparaison entre la seconde passe de la partie 1 et ce scénario optimisé :
+
+| Mesure | Non optimisé | Optimisé | Accélération observée |
+|---|---:|---:|---:|
+| Durée du scénario | 13,25 s | 4,77 s | 2,8× |
+| Lecture du document | 1,28 s | 215 ms | 6,0× |
+| Écriture du document | 9,61 s | 4,16 s | 2,3× |
+| Peinture du tableau/cache | 403,16 ms | 71,38 ms | 5,6× |
+| Peinture des éléments | 185,81 ms | 35,89 ms | 5,2× |
+| Frames egui mesurées | 407,84 ms | 73,22 ms | 5,6× |
+| Trait simulé | 35,81 ms | 10,42 ms | 3,4× |
+| Zoom simulé | 45,61 ms | 10,98 ms | 4,2× |
+| Déplacement simulé | 22,20 ms | 5,18 ms | 4,3× |
+
+Les ratios sont calculés sur ces deux exécutions. Ils indiquent l’effet de l’optimisation pour ce scénario précis ; ils ne sont pas des garanties de gain pour tous les tableaux ou toutes les machines.
+
+## Interprétation mise à jour
+
+La compilation optimisée accélère nettement le chargement et le rendu sur ce tableau : la peinture du tableau/cache passe d’environ 403 ms à 71 ms pour huit frames simulées. La sauvegarde reste le poste dominant à 4,16 s, même après optimisation. Il est donc utile de décomposer cette opération en validation, historique, sérialisation, compression, synchronisation disque et assets avant de chercher un gain plus précis.
+
+Le scénario release reste un test headless : il mesure le vrai code de stockage et de canvas avec egui, mais pas le démarrage natif, le compositeur, le GPU ni la présentation de l’image à l’écran.
+
+## Intégrité de la source pendant cette relance
+
+La copie optimisée a été créée à partir du document de la première partie, alors que son hash source et son hash de copie étaient tous deux `6e16d4e303ae3cfbb2dfc4760567b9226b687e0ce7ae77cb1982c3e8e9937c1f`. Le scénario a écrit uniquement dans `/tmp/notesgraph-timing-release`.
+
+Après la création du clone, le fichier source dans `~/.local/share/NotesGraph/Dessins.notesgraph` a changé : son horodatage est passé à 15 décembre 2026 à 13:16:43 et son hash observé ensuite est `5a19b1dc43c5e60af2ec9ed2dabd757ae0b75505efb529e0e34881bc7a5526b5`. La mesure ne l’a pas utilisé comme destination ; ce changement est postérieur au clone et n’est pas attribué au scénario. Je n’ai pas tenté de le restaurer.
