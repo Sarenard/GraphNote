@@ -59,6 +59,7 @@ pub struct NotesGraph {
     pub(super) ocr_area: Option<Pos2>,
     pub(super) ocr_job: Option<(Ocr, WorldPoint, Zoom)>,
     pub(super) tool: Tool,
+    pub(super) last_pen_eraser_tool: Tool,
     pub(super) ink: Option<[u8; 4]>,
     pub(super) pen_presets: PenPresets,
     pub(super) new_notes_without_box: bool,
@@ -124,6 +125,7 @@ impl NotesGraph {
             ocr_area: None,
             ocr_job: None,
             tool: Tool::Select,
+            last_pen_eraser_tool: Tool::Pen,
             ink: None,
             pen_presets: PenPresets::default(),
             new_notes_without_box: true,
@@ -177,6 +179,16 @@ impl eframe::App for NotesGraph {
     }
 
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        let toggle_pen_eraser =
+            ctx.input(|input| input.pointer.button_pressed(PointerButton::Extra1));
+        if toggle_pen_eraser {
+            let tool = match self.tool {
+                Tool::Pen => Tool::Eraser,
+                Tool::Eraser => Tool::Pen,
+                _ => self.last_pen_eraser_tool,
+            };
+            self.choose_tool(tool);
+        }
         if let Some(result) = self.storage.take_loaded_history() {
             match result {
                 Ok(history) => self.edits = history,
