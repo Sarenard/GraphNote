@@ -480,14 +480,14 @@ mod tests {
         let start = pos2(20.0, 40.0);
         let end = pos2(30.0, 45.0);
         let mut frame = PenFrame {
-            contact: Some(true),
+            contact_change: Some(ContactChange::Pressed),
             motion: Some(start),
             ..Default::default()
         };
         let mut events = Vec::new();
         frame.finish(&mut events);
         frame.motion = Some(end);
-        frame.contact = Some(false);
+        frame.contact_change = Some(ContactChange::Released);
         frame.finish(&mut events);
         assert_eq!(
             events,
@@ -513,9 +513,14 @@ mod tests {
         let pos = pos2(22.0, 44.0);
         let mut frame = PenFrame {
             pos: Some(pos),
-            tip_pressed: true,
-            secondary_pressed: true,
-            side_buttons: [true, false, false, false],
+            tip_state: PenButtonState::Pressed,
+            secondary_state: PenButtonState::Pressed,
+            side_buttons: [
+                PenButtonState::Pressed,
+                PenButtonState::Released,
+                PenButtonState::Released,
+                PenButtonState::Released,
+            ],
             ..Default::default()
         };
         let mut events = Vec::new();

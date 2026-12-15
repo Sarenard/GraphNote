@@ -523,13 +523,15 @@ impl Storage {
             self.error = Some("L’historique est encore en cours de chargement.".into());
             return false;
         }
-        if let SaveState::Writing { result, queued } =
-            std::mem::replace(&mut self.save_state, SaveState::Idle)
-        {
-            self.finish_save(
+        match std::mem::replace(&mut self.save_state, SaveState::Idle) {
+            SaveState::Writing { result, queued } => self.finish_save(
                 result.recv().unwrap_or_else(|_| Err(interrupted_save())),
                 queued,
-            );
+            ),
+            state @ (SaveState::Scheduled(_) | SaveState::Retrying(_)) => {
+                self.save_state = state;
+            }
+            SaveState::Idle => {}
         }
         if matches!(
             self.save_state,
