@@ -34,7 +34,7 @@ impl PenEraserCycle {
         };
     }
 
-    pub fn extra2_pressed(&mut self) -> Tool {
+    pub fn cycle_tool(&mut self) -> Tool {
         let (next_state, next_tool) = match *self {
             Self::PenActive => (Self::EraserActive, Tool::Eraser),
             Self::EraserActive => (Self::PenActive, Tool::Pen),

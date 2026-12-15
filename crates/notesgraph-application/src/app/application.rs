@@ -79,6 +79,21 @@ pub(super) enum PointerGesture {
     Erasing(Eraser),
 }
 
+fn undo_for_extra1_button(
+    pressed: bool,
+    controls_available: bool,
+) -> Option<super::editing::EditAction> {
+    (pressed && controls_available).then_some(super::editing::EditAction::Undo)
+}
+
+fn tool_for_extra2_button(
+    cycle: &mut PenEraserCycle,
+    pressed: bool,
+    controls_available: bool,
+) -> Option<Tool> {
+    (pressed && controls_available).then(|| cycle.cycle_tool())
+}
+
 #[derive(Clone, Copy, Default)]
 pub(super) enum ZoomDragState {
     #[default]
@@ -256,11 +271,46 @@ impl NotesGraph {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn first_mouse_side_button_undoes_only_when_application_controls_are_available() {
+        assert!(matches!(
+            undo_for_extra1_button(true, true),
+            Some(super::super::editing::EditAction::Undo)
+        ));
+        assert!(undo_for_extra1_button(false, true).is_none());
+        assert!(undo_for_extra1_button(true, false).is_none());
+    }
+
+    #[test]
+    fn second_mouse_side_button_cycles_between_pen_and_eraser() {
+        let mut cycle = PenEraserCycle::default();
+        cycle.tool_selected(Tool::Pen);
+        assert!(matches!(
+            tool_for_extra2_button(&mut cycle, true, true),
+            Some(Tool::Eraser)
+        ));
+        assert!(matches!(
+            tool_for_extra2_button(&mut cycle, true, true),
+            Some(Tool::Pen)
+        ));
+        assert!(tool_for_extra2_button(&mut cycle, true, false).is_none());
+    }
+}
+
 impl NotesGraph {
     fn update_frame(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        let extra1_pressed = ctx.input(|input| input.pointer.button_pressed(PointerButton::Extra1));
         let extra2_pressed = ctx.input(|input| input.pointer.button_pressed(PointerButton::Extra2));
-        if extra2_pressed {
-            let tool = self.pen_eraser_cycle.extra2_pressed();
+        let controls_available = self.controls_available();
+        if let Some(tool) = tool_for_extra2_button(
+            &mut self.pen_eraser_cycle,
+            extra2_pressed,
+            controls_available,
+        ) {
             self.choose_tool(tool);
         }
         if let Some(result) = self.storage.take_loaded_history() {
@@ -310,6 +360,8 @@ impl NotesGraph {
         let (camera, dark) = (self.document.active().camera.clone(), self.document.dark);
         let palette = Palette::new(dark);
         let (file_action, edit_action) = self.show_toolbar(ctx, palette);
+        let edit_action = edit_action
+            .or_else(|| undo_for_extra1_button(extra1_pressed, self.controls_available()));
         if let Some(action) = edit_action {
             self.handle_edit_action(ctx, action);
         }

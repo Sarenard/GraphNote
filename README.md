@@ -40,7 +40,7 @@ Sous Linux, NotesGraph enregistre son lanceur et son icône dans le répertoire 
 | Nommer une révision | Dans l’arbre, sélectionner la révision puis cliquer sur **Renommer…**. Effacer le nom rend le libellé d’origine |
 | Transformer une zone en note éditable | **OCR**, puis encadrer le texte à reconnaître et valider la transcription |
 
-Sous Linux avec Wayland, la pointe du stylet sert à cliquer et à glisser. Le premier bouton latéral fait un clic droit ; maintenez-le et déplacez le stylet pour déplacer la vue. Le second annule la dernière modification comme **Ctrl+Z**. Choisissez **Stylo** pour dessiner et réglez l’épaisseur dans la barre d’outils.
+Avec une souris à deux boutons latéraux, le premier bascule entre **Stylo** et **Gomme** ; le second annule comme **Ctrl+Z**. Sous Linux avec Wayland, la pointe du stylet sert à cliquer et à glisser. Son premier bouton latéral fait un clic droit ; maintenez-le et déplacez le stylet pour déplacer la vue. Le second annule comme **Ctrl+Z**. Choisissez **Stylo** pour dessiner et réglez l’épaisseur dans la barre d’outils.
 
 Les stylos enregistrés mémorisent la couleur, son opacité et l’épaisseur. Ils sont disponibles dans tous les tableaux après redémarrage. Pour actualiser un stylo personnalisé, enregistrez les nouveaux réglages sous son nom et cliquez sur **Mettre à jour**.
 
