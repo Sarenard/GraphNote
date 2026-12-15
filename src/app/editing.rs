@@ -315,6 +315,7 @@ impl NotesGraph {
         let end = start + items.len();
         self.edits.append_items(&mut self.document, items);
         self.selection.select(start..end);
+        self.pen_eraser_cycle.tool_selected(Tool::Select);
         self.tool = Tool::Select;
         self.storage.changed();
         ctx.request_repaint();

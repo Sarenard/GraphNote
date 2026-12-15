@@ -305,6 +305,7 @@ impl NotesGraph {
         self.bucket_notice = None;
         self.pen_anchor = None;
         self.selection.clear();
+        self.pen_eraser_cycle.tool_selected(Tool::Select);
         self.tool = Tool::Select;
         ctx.set_theme(if self.document.dark {
             Theme::Dark

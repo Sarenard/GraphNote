@@ -8,7 +8,7 @@ Les fichiers `mod.rs` déclarent les modules et leurs réexports. `src/main.rs` 
 | --- | --- |
 | `background.rs` | Exécution des lectures et rendus d’import en arrière-plan. |
 | `application.rs` | État de l’application et ordre de rendu des panneaux et dialogues. |
-| `toolbar.rs`, `tool.rs`, `theme.rs` | Commandes, choix de l’outil, de l’encre et du mode de texte sans boîte, zoom à droite et palette de l’interface. |
+| `toolbar.rs`, `tool.rs`, `theme.rs` | Commandes, choix de l’outil, machine à états du cycle stylo-gomme sur Extra2, choix de l’encre et du mode de texte sans boîte, zoom à droite et palette de l’interface. |
 | `size_control.rs` | Glissement proportionnel et saisie directe des tailles du stylo, de la gomme, du texte, des notes et des images. |
 | `pen_presets.rs` | Choix et enregistrement des réglages de stylo dans la configuration utilisateur. |
 | `frame_stats.rs` | Fréquence d’affichage et temps CPU par image dans la barre d’état. |

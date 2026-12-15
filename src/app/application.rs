@@ -33,7 +33,7 @@ use super::{
     settings::{Preferences, SettingsEditor},
     theme::Palette,
     timelapse::TimelapseStudio,
-    tool::Tool,
+    tool::{PenEraserCycle, Tool},
     waypoints::WaypointEditor,
 };
 
@@ -59,7 +59,7 @@ pub struct NotesGraph {
     pub(super) ocr_area: Option<Pos2>,
     pub(super) ocr_job: Option<(Ocr, WorldPoint, Zoom)>,
     pub(super) tool: Tool,
-    pub(super) last_pen_eraser_tool: Tool,
+    pub(super) pen_eraser_cycle: PenEraserCycle,
     pub(super) ink: Option<[u8; 4]>,
     pub(super) pen_presets: PenPresets,
     pub(super) new_notes_without_box: bool,
@@ -125,7 +125,7 @@ impl NotesGraph {
             ocr_area: None,
             ocr_job: None,
             tool: Tool::Select,
-            last_pen_eraser_tool: Tool::Pen,
+            pen_eraser_cycle: PenEraserCycle::default(),
             ink: None,
             pen_presets: PenPresets::default(),
             new_notes_without_box: true,
@@ -179,14 +179,9 @@ impl eframe::App for NotesGraph {
     }
 
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
-        let toggle_pen_eraser =
-            ctx.input(|input| input.pointer.button_pressed(PointerButton::Extra2));
-        if toggle_pen_eraser {
-            let tool = match self.tool {
-                Tool::Pen => Tool::Eraser,
-                Tool::Eraser => Tool::Pen,
-                _ => self.last_pen_eraser_tool,
-            };
+        let extra2_pressed = ctx.input(|input| input.pointer.button_pressed(PointerButton::Extra2));
+        if extra2_pressed {
+            let tool = self.pen_eraser_cycle.extra2_pressed();
             self.choose_tool(tool);
         }
         if let Some(result) = self.storage.take_loaded_history() {

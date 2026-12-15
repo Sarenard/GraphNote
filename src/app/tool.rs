@@ -13,6 +13,39 @@ pub(super) enum Tool {
     Ocr,
 }
 
+#[derive(Clone, Copy, Default)]
+pub(super) enum PenEraserCycle {
+    PenActive,
+    EraserActive,
+    #[default]
+    OtherToolAfterPen,
+    OtherToolAfterEraser,
+}
+
+impl PenEraserCycle {
+    pub(super) fn tool_selected(&mut self, tool: Tool) {
+        *self = match tool {
+            Tool::Pen => Self::PenActive,
+            Tool::Eraser => Self::EraserActive,
+            _ => match *self {
+                Self::PenActive | Self::OtherToolAfterPen => Self::OtherToolAfterPen,
+                Self::EraserActive | Self::OtherToolAfterEraser => Self::OtherToolAfterEraser,
+            },
+        };
+    }
+
+    pub(super) fn extra2_pressed(&mut self) -> Tool {
+        let (next_state, next_tool) = match *self {
+            Self::PenActive => (Self::EraserActive, Tool::Eraser),
+            Self::EraserActive => (Self::PenActive, Tool::Pen),
+            Self::OtherToolAfterPen => (Self::PenActive, Tool::Pen),
+            Self::OtherToolAfterEraser => (Self::EraserActive, Tool::Eraser),
+        };
+        *self = next_state;
+        next_tool
+    }
+}
+
 impl Tool {
     pub(super) fn hint(self) -> &'static str {
         match self {

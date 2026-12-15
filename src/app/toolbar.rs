@@ -20,9 +20,7 @@ use super::{
 
 impl NotesGraph {
     pub(super) fn choose_tool(&mut self, tool: Tool) {
-        if matches!(tool, Tool::Pen | Tool::Eraser) {
-            self.last_pen_eraser_tool = tool;
-        }
+        self.pen_eraser_cycle.tool_selected(tool);
         if self.tool != tool {
             self.selection.clear();
             self.bucket_notice = None;
