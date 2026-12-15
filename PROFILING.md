@@ -20,7 +20,7 @@ Sans `--time`, les scopes ne collectent ni statistiques ni verrous. Le rendu peu
 
 ## Instrumentation actuelle
 
-Les premiers scopes couvrent le cycle de frame, le canvas, la barre d’outils, la sélection, le rendu et le cache des éléments et images du tableau, la grille, le rendu du timelapse, l’ouverture/lecture/écriture des tableaux, la validation de sauvegarde, la sérialisation JSON, l’écriture des historiques, la vérification d’autosauvegarde et le rendu des pages PDF. Les gros domaines qui n’ont pas encore de scopes apparaîtront seulement via le coût de leurs parents instrumentés.
+Les premiers scopes couvrent le cycle de frame, le canvas, la barre d’outils, la sélection, le rendu et le cache des éléments et images du tableau, la grille, le rendu du timelapse, l’ouverture des tableaux et de leur historique, la copie du snapshot et de l’historique pour autosauvegarde, la validation, la sérialisation JSON, l’écriture des historiques, la vérification d’autosauvegarde et le rendu des pages PDF. Les gros domaines qui n’ont pas encore de scopes apparaîtront seulement via le coût de leurs parents instrumentés.
 
 Pour chronométrer une fonction, ajouter une garde au début :
 

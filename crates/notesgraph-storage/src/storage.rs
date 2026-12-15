@@ -224,7 +224,12 @@ impl Storage {
             .name("notesgraph-history-open".into())
             .spawn(move || {
                 let _assets = asset_store::reading(&assets);
-                let result = Self::read_history_file(&path).and_then(|mut history| {
+                let result = {
+                    let _timing = notesgraph_profiling::time_scope!("read history sidecar");
+                    Self::read_history_file(&path)
+                }
+                .and_then(|mut history| {
+                    let _timing = notesgraph_profiling::time_scope!("rebuild history tree");
                     history.restore_tree_with_canvases(last_canvas_id, &canvases)?;
                     Ok(history)
                 });
@@ -495,8 +500,14 @@ impl Storage {
             ctx.request_repaint_after(deadline - now);
             return;
         }
-        let mut snapshot = document.snapshot();
-        snapshot.saved_history = history.or(document.saved_history.as_ref()).cloned();
+        let mut snapshot = {
+            let _timing = notesgraph_profiling::time_scope!("snapshot document for autosave");
+            document.snapshot()
+        };
+        snapshot.saved_history = {
+            let _timing = notesgraph_profiling::time_scope!("clone history for autosave");
+            history.or(document.saved_history.as_ref()).cloned()
+        };
         let path = self.path.clone();
         let compress_saves = self.compress_saves;
         let repaint = ctx.clone();
