@@ -62,6 +62,36 @@ impl Timelapse {
         self.current_step
     }
 
+    /// Returns the timeline steps that bracket the creation of selected items.
+    pub fn item_creation_range(
+        &self,
+        indices: impl IntoIterator<Item = usize>,
+    ) -> Option<(usize, usize)> {
+        let indices = indices.into_iter().collect::<Vec<_>>();
+        if indices.is_empty() {
+            return None;
+        }
+        let creations = self.history.item_creation_revisions(
+            &self.document,
+            self.canvas,
+            indices.iter().copied(),
+        );
+        let mut steps = indices.into_iter().map(|index| {
+            creations
+                .get(&index)
+                .and_then(|(revision, _)| {
+                    self.steps
+                        .iter()
+                        .position(|step| self.branch[step.position] == *revision)
+                })
+                .unwrap_or(self.current_step)
+        });
+        let first = steps.next()?;
+        Some(steps.fold((first, first), |(start, end), step| {
+            (start.min(step), end.max(step))
+        }))
+    }
+
     pub fn description(&self, step: usize) -> (&str, Option<u64>) {
         let Step {
             position,

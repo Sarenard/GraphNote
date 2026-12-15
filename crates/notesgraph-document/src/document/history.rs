@@ -363,6 +363,37 @@ impl Change {
     }
 }
 
+fn trace_list_edit(
+    edit: &ListEdit<Item>,
+    pending: &mut Vec<(usize, usize)>,
+    revision: RevisionId,
+    timestamp_ms: Option<u64>,
+    found: &mut HashMap<usize, (RevisionId, Option<u64>)>,
+) {
+    match edit {
+        ListEdit::Delete(indices) => {
+            let mut retained = Vec::with_capacity(pending.len());
+            for (selected, position) in pending.drain(..) {
+                if indices.binary_search(&position).is_ok() {
+                    found.insert(selected, (revision, timestamp_ms));
+                } else {
+                    let removed_before = indices.partition_point(|&index| index < position);
+                    retained.push((selected, position - removed_before));
+                }
+            }
+            *pending = retained;
+        }
+        ListEdit::Insert(entries) => {
+            for (_, position) in pending {
+                let current = *position;
+                let inserted_before = entries.partition_point(|(index, _)| *index <= current);
+                *position = current + inserted_before;
+            }
+        }
+        ListEdit::Replace(_, _) => {}
+    }
+}
+
 impl EditHistory {
     pub fn new(canvas: CanvasId) -> Self {
         Self {
@@ -519,6 +550,117 @@ impl EditHistory {
         }
         branch.reverse();
         branch
+    }
+
+    /// Finds the revisions that first added the currently selected items.
+    /// Item indices are traced backwards through list edits, so moves,
+    /// reorders, grouping and note edits do not lose their creation revision.
+    pub fn item_creation_revisions(
+        &self,
+        document: &Document,
+        canvas: CanvasId,
+        indices: impl IntoIterator<Item = usize>,
+    ) -> HashMap<usize, (RevisionId, Option<u64>)> {
+        let mut pending = indices
+            .into_iter()
+            .filter(|&index| {
+                document
+                    .boards
+                    .get(&canvas)
+                    .is_some_and(|board| index < board.items.len())
+            })
+            .map(|index| (index, index))
+            .collect::<Vec<_>>();
+        let mut found = HashMap::new();
+        let mut revision_id = self.current;
+        let mut board_len = document
+            .boards
+            .get(&canvas)
+            .map_or(0, |board| board.items.len());
+
+        while revision_id != INITIAL_REVISION && !pending.is_empty() {
+            let revision = &self.revisions[revision_id];
+            if revision.canvas == canvas
+                && let Some(change) = &revision.change
+            {
+                match change {
+                    Change::Items(edit) | Change::ChildLink { link: edit, .. } => {
+                        trace_list_edit(
+                            edit,
+                            &mut pending,
+                            revision_id,
+                            revision.timestamp_ms,
+                            &mut found,
+                        );
+                        match edit {
+                            ListEdit::Delete(indices) => board_len -= indices.len(),
+                            ListEdit::Insert(entries) => board_len += entries.len(),
+                            ListEdit::Replace(_, _) => {}
+                        }
+                    }
+                    Change::ReplaceItems(_) | Change::Move(_) | Change::MoveBy(_) => {}
+                    Change::SpliceItems(splices) => {
+                        let mut retained = Vec::with_capacity(pending.len());
+                        for (selected, mut position) in pending {
+                            let mut shift = 0isize;
+                            let mut created = false;
+                            for splice in splices {
+                                let start = splice.index as isize;
+                                let end = start + splice.remove as isize;
+                                if (start..end).contains(&(position as isize)) {
+                                    created = true;
+                                    break;
+                                }
+                                if position as isize >= end {
+                                    shift += splice.insert.len() as isize - splice.remove as isize;
+                                }
+                            }
+                            if created {
+                                found.insert(selected, (revision_id, revision.timestamp_ms));
+                            } else {
+                                position = if shift >= 0 {
+                                    position.saturating_sub(shift as usize)
+                                } else {
+                                    position.saturating_add((-shift) as usize)
+                                };
+                                retained.push((selected, position));
+                            }
+                        }
+                        pending = retained;
+                        board_len = splices.iter().fold(board_len, |length, splice| {
+                            length + splice.insert.len() - splice.remove
+                        });
+                    }
+                    Change::ReorderItems { from, to } => {
+                        let mut positions = (0..board_len).collect::<Vec<_>>();
+                        let ListEdit::Insert(removed) =
+                            ListEdit::Delete(from.clone()).apply(&mut positions)
+                        else {
+                            unreachable!("le réordonnancement inverse une suppression");
+                        };
+                        ListEdit::Insert(
+                            to.iter()
+                                .copied()
+                                .zip(removed.into_iter().map(|(_, index)| index))
+                                .collect(),
+                        )
+                        .apply(&mut positions);
+                        let mut old_position = vec![0; positions.len()];
+                        for (index, current_position) in positions.into_iter().enumerate() {
+                            old_position[current_position] = index;
+                        }
+                        for (_, position) in &mut pending {
+                            if let Some(&mapped) = old_position.get(*position) {
+                                *position = mapped;
+                            }
+                        }
+                    }
+                    Change::Waypoint(_) => {}
+                }
+            }
+            revision_id = revision.parent;
+        }
+        found
     }
 
     pub fn custom_name(&self, revision: RevisionId) -> Option<&str> {

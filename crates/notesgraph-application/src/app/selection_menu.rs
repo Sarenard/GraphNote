@@ -15,6 +15,7 @@ enum Action {
     Group,
     Ungroup,
     Transform,
+    Timelapse,
     Pixelated(bool),
     Reorder { front: bool },
 }
@@ -93,6 +94,7 @@ impl NotesGraph {
                     },
                     Action::Transform,
                 ),
+                (true, "Timelapse de la sélection", Action::Timelapse),
             ] {
                 if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
                     action = Some(choice);
@@ -135,8 +137,13 @@ impl NotesGraph {
             }
         });
         if let Some(action) = action {
+            if matches!(action, Action::Timelapse) {
+                self.open_timelapse_for_items(ui.ctx(), self.selection.indices().collect());
+                return false;
+            }
             let board = self.document.active();
             let id = match action {
+                Action::Timelapse => unreachable!("le timelapse est traité avant les éditions"),
                 Action::Pixelated(pixelated) => {
                     if self.edits.set_image_sampling(
                         &mut self.document,

@@ -28,6 +28,7 @@ Sous Linux, NotesGraph enregistre son lanceur et son icône dans le répertoire 
 | Régler l’épaisseur du prochain trait | Champ en pixels ou **Ctrl + molette** avec le stylo ou la flèche. L’épaisseur à l’écran est constante au moment du tracé |
 | Déplacer plusieurs objets | **Sélection**, puis tracer un rectangle depuis une zone vide et glisser la sélection |
 | Ajouter ou retirer un objet de la sélection | Maj + clic. **Suppr** efface la sélection |
+| Créer un timelapse d’une sélection | Clic droit sur les objets sélectionnés, puis **Timelapse de la sélection**. Les bornes sont réglées sur les créations du premier et du dernier objet |
 | Couper, copier ou coller | **Ctrl+X**, **Ctrl+C** ou **Ctrl+V**, y compris entre fichiers et fenêtres |
 | Coller une image du presse-papiers | **Ctrl+V** ou **Édition** → **Coller** sur le tableau |
 | Redimensionner une note ou une image | Sélectionner l’objet puis tirer la poignée du coin pour ajuster l’ensemble, ou une poignée de côté pour ajuster une seule dimension |

@@ -92,17 +92,29 @@ impl CropEditorState {
 
 impl NotesGraph {
     pub(super) fn open_timelapse(&mut self, ctx: &Context) {
+        self.open_timelapse_with_items(ctx, None);
+    }
+
+    pub(super) fn open_timelapse_for_items(&mut self, ctx: &Context, indices: Vec<usize>) {
+        self.open_timelapse_with_items(ctx, Some(indices));
+    }
+
+    fn open_timelapse_with_items(&mut self, ctx: &Context, selected: Option<Vec<usize>>) {
         let viewport = self.viewport;
         if !viewport.is_positive() {
             return;
         }
         let board = self.document.active();
+        let indices = selected
+            .as_deref()
+            .map(<[usize]>::to_vec)
+            .unwrap_or_else(|| self.selection.indices().collect());
         let palette = Palette::new(self.document.dark);
         let projector = board.camera.projector(viewport);
-        let area = self
-            .selection
-            .indices()
-            .filter_map(|index| board.items()[index].visibility_bounds())
+        let area = indices
+            .iter()
+            .copied()
+            .filter_map(|index| board.items().get(index)?.visibility_bounds())
             .fold(Rect::NOTHING, |area, bounds| {
                 area.union(Rect::from_min_max(
                     projector.project(&bounds.min),
@@ -116,8 +128,17 @@ impl NotesGraph {
             .then(|| RectTransform::from_to(viewport, UNIT_RECT).transform_rect(area));
         let view = View::new(board, palette, viewport);
         let timeline = Timelapse::new(&self.document, &self.edits);
-        let cursor = timeline.current_step();
-        let end = timeline.last_step();
+        let current_cursor = timeline.current_step();
+        let last = timeline.last_step();
+        let (start, end) = selected
+            .as_ref()
+            .and_then(|_| timeline.item_creation_range(indices))
+            .unwrap_or((0, last));
+        let cursor = if selected.is_some() {
+            start
+        } else {
+            current_cursor
+        };
         self.timelapse = Some(TimelapseStudio {
             timeline,
             crop: selection_area.map(|area| (area, view.cropped(area))),
@@ -127,7 +148,7 @@ impl NotesGraph {
             renderer: None,
             render_wait: RenderWaitState::Ready,
             cursor,
-            start: 0,
+            start,
             end,
             fps: 12,
             preview: None,
