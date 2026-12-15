@@ -86,6 +86,8 @@ pub struct NotesGraph {
     pub(super) file_error: Option<String>,
     pub(super) close_warning: bool,
     pub(super) discard_changes: bool,
+    pub(super) closing_after_save: bool,
+    pub(super) close_ready: bool,
     pub(super) frame_stats: FrameStats,
 }
 
@@ -149,6 +151,8 @@ impl NotesGraph {
             file_error: None,
             close_warning: false,
             discard_changes: false,
+            closing_after_save: false,
+            close_ready: false,
             frame_stats: FrameStats::default(),
         };
         app.update_title(ctx);
@@ -180,6 +184,7 @@ impl eframe::App for NotesGraph {
             }
         }
         if self.storage.history_is_loading() || self.history_load_error.is_some() {
+            self.handle_close(ctx);
             let palette = Palette::new(self.document.dark);
             egui::CentralPanel::default()
                 .frame(Frame::NONE)
@@ -203,6 +208,7 @@ impl eframe::App for NotesGraph {
                 }
             });
             if dialog.inner || dialog.should_close() {
+                self.discard_changes = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
             if self.storage.history_is_loading() {
@@ -279,7 +285,7 @@ impl eframe::App for NotesGraph {
         drop(self.wayland_tablet.take());
         self.finish_inline_note(Palette::new(self.document.dark).ink);
         self.selection.cancel_move(self.document.active_mut());
-        if !self.discard_changes && self.history_load_error.is_none() {
+        if !self.discard_changes && !self.close_ready && self.history_load_error.is_none() {
             match self.storage.wait_for_history() {
                 Ok(Some(history)) => self.edits = history,
                 Ok(None) => {}
@@ -287,6 +293,7 @@ impl eframe::App for NotesGraph {
             }
         }
         if !self.discard_changes
+            && !self.close_ready
             && self.history_load_error.is_none()
             && !self.storage.flush(&self.document, Some(&self.edits))
             && let Some(error) = &self.storage.error

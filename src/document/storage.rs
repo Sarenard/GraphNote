@@ -389,6 +389,10 @@ impl Storage {
         self.saving.is_some()
     }
 
+    pub(crate) fn has_pending_save(&self) -> bool {
+        self.saving.is_some() || self.next_save.is_some()
+    }
+
     pub(crate) fn ready_to_switch(
         &mut self,
         ctx: &Context,

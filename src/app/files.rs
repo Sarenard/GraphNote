@@ -266,6 +266,9 @@ impl NotesGraph {
     }
 
     pub(super) fn handle_close(&mut self, ctx: &egui::Context) {
+        if self.close_ready && ctx.input(|input| input.viewport().close_requested()) {
+            return;
+        }
         if !self.discard_changes && ctx.input(|input| input.viewport().close_requested()) {
             if !self.finish_inline_note(Palette::new(self.document.dark).ink) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -273,9 +276,22 @@ impl NotesGraph {
                 return;
             }
             self.selection.cancel_move(self.document.active_mut());
-            if !self.storage.flush(&self.document, Some(&self.edits)) {
-                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.storage.changed();
+            self.storage.expedite_save();
+            self.closing_after_save = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            ctx.request_repaint();
+        }
+        if self.closing_after_save {
+            if self.storage.error.is_some() || self.history_load_error.is_some() {
+                self.closing_after_save = false;
                 self.close_warning = true;
+            } else if !self.storage.history_is_loading() && !self.storage.has_pending_save() {
+                self.closing_after_save = false;
+                self.close_ready = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            } else {
+                ctx.request_repaint_after(std::time::Duration::from_millis(40));
             }
         }
         if !self.close_warning {
@@ -284,6 +300,7 @@ impl NotesGraph {
 
         let Some(error) = self.storage.error.as_deref() else {
             self.close_warning = false;
+            self.close_ready = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return;
         };
@@ -301,6 +318,7 @@ impl NotesGraph {
         });
         if dialog.inner.1 {
             self.discard_changes = true;
+            self.close_ready = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
         if dialog.inner.0 || dialog.should_close() {
