@@ -86,7 +86,7 @@ impl NotesGraph {
                 (has_group, "Dégrouper", Action::Ungroup),
                 (
                     true,
-                    if self.selection.transform_mode {
+                    if self.selection.is_transform_mode() {
                         "Fermer les poignées"
                     } else {
                         "Transformer…"
@@ -161,7 +161,7 @@ impl NotesGraph {
                     return false;
                 }
                 Action::Transform => {
-                    self.selection.transform_mode = !self.selection.transform_mode;
+                    self.selection.toggle_transform_mode();
                     ui.ctx().request_repaint();
                     return false;
                 }

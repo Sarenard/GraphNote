@@ -18,6 +18,7 @@ use crate::{
 
 use super::{
     NotesGraph, background,
+    background::TaskPoll,
     file_picker::{FilePicker, PickerMode},
     journey_map_source::{self, MapTile, REGION_SIDE, ReadProgress, TileSource, WorldSource},
 };
@@ -98,8 +99,8 @@ impl MapPicker {
             return;
         };
         match background::poll(worker, "Recherche des cartes JourneyMap interrompue.") {
-            Ok(None) => {}
-            Ok(Some(worlds)) => {
+            Ok(TaskPoll::Pending) => {}
+            Ok(TaskPoll::Complete(worlds)) => {
                 self.world = (0..worlds.len())
                     .max_by_key(|&index| worlds[index].maps[0].tiles.len())
                     .unwrap_or_default();
@@ -317,8 +318,10 @@ impl NotesGraph {
             },
             Phase::Reading(job) => {
                 match background::poll(&job.worker, "Import JourneyMap interrompu.") {
-                    Ok(Some(tiles)) => self.insert_journey_map(ctx, tiles).map(|()| None),
-                    Ok(None) => Ok(job.keep_open(ctx).then_some(Phase::Reading(job))),
+                    Ok(TaskPoll::Complete(tiles)) => {
+                        self.insert_journey_map(ctx, tiles).map(|()| None)
+                    }
+                    Ok(TaskPoll::Pending) => Ok(job.keep_open(ctx).then_some(Phase::Reading(job))),
                     Err(error) => Err(error),
                 }
             }

@@ -68,10 +68,17 @@ struct Region {
 
 struct CachedTile {
     region: Region,
-    pending: Arc<OnceLock<Option<ColorImage>>>,
-    texture: Option<TextureHandle>,
-    ready_at: Instant,
-    submitted: bool,
+    state: TileState,
+}
+
+enum TileState {
+    Waiting {
+        ready_at: Instant,
+        output: Arc<OnceLock<Option<ColorImage>>>,
+    },
+    Rendering(Arc<OnceLock<Option<ColorImage>>>),
+    Ready(TextureHandle),
+    Failed,
 }
 
 struct ParsedPage {
@@ -164,15 +171,15 @@ impl SvgPage {
         } else {
             Arc::new(Mutex::new(CachedTile {
                 region,
-                pending: Arc::default(),
-                texture: None,
-                ready_at: Instant::now()
-                    + if changed {
-                        DETAIL_DELAY
-                    } else {
-                        Duration::ZERO
-                    },
-                submitted: false,
+                state: TileState::Waiting {
+                    ready_at: Instant::now()
+                        + if changed {
+                            DETAIL_DELAY
+                        } else {
+                            Duration::ZERO
+                        },
+                    output: Arc::default(),
+                },
             }))
         };
         ctx.memory_mut(|memory| {
@@ -182,34 +189,39 @@ impl SvgPage {
                 .set(self.id, Arc::clone(&tile))
         });
         let mut tile = tile.lock().expect("cache de page SVG");
-        if !tile.submitted {
-            let wait = tile.ready_at.saturating_duration_since(Instant::now());
+        if let TileState::Waiting { ready_at, output } = &tile.state {
+            let wait = ready_at.saturating_duration_since(Instant::now());
             if wait.is_zero() {
-                tile.submitted = true;
+                let output = Arc::clone(output);
+                tile.state = TileState::Rendering(Arc::clone(&output));
                 if !submit(RenderTile {
                     source: Arc::downgrade(&self.source),
                     tree: Arc::downgrade(&self.tree),
                     region: tile.region.clone(),
-                    output: Arc::downgrade(&tile.pending),
+                    output: Arc::downgrade(&output),
                     ctx: ctx.clone(),
                 }) {
-                    let _ = tile.pending.set(None);
+                    tile.state = TileState::Failed;
                 }
             } else {
                 ctx.request_repaint_after(wait);
             }
         }
-        if tile.texture.is_none()
-            && tile.pending.get().is_some_and(Option::is_some)
-            && let Some(Some(image)) = Arc::get_mut(&mut tile.pending).and_then(OnceLock::take)
+        if let TileState::Rendering(output) = &mut tile.state
+            && let Some(rendered) = output.get()
         {
-            tile.texture = Some(painter.ctx().load_texture(
-                "Page PDF vectorielle",
-                image,
-                TextureOptions::LINEAR,
-            ));
+            let rendered = rendered.is_some();
+            if let Some(image) = Arc::get_mut(output).and_then(OnceLock::take).flatten() {
+                tile.state = TileState::Ready(painter.ctx().load_texture(
+                    "Page PDF vectorielle",
+                    image,
+                    TextureOptions::LINEAR,
+                ));
+            } else if !rendered {
+                tile.state = TileState::Failed;
+            }
         }
-        if let Some(texture) = &tile.texture {
+        if let TileState::Ready(texture) = &tile.state {
             painter.image(
                 texture.id(),
                 tile.region.bounds,
@@ -218,7 +230,7 @@ impl SvgPage {
             );
             true
         } else {
-            if tile.pending.get().is_none_or(Option::is_some) {
+            if !matches!(tile.state, TileState::Failed) {
                 crate::board::capture::wait_for_asset(ctx);
             }
             false

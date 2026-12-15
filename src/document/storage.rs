@@ -27,11 +27,25 @@ pub struct Storage {
     lock: File,
     import_dir: Option<tempfile::TempDir>,
     compress_saves: bool,
-    next_save: Option<Instant>,
-    saving: Option<Receiver<io::Result<Option<FileRevision>>>>,
-    history_loading: Option<Receiver<io::Result<EditHistory>>>,
+    save_state: SaveState,
+    history_state: HistoryLoadState,
     revision: Option<FileRevision>,
     pub error: Option<String>,
+}
+
+enum SaveState {
+    Idle,
+    Scheduled(Instant),
+    Retrying(Instant),
+    Writing {
+        result: Receiver<io::Result<Option<FileRevision>>>,
+        queued: Option<Instant>,
+    },
+}
+
+enum HistoryLoadState {
+    Idle,
+    Loading(Receiver<io::Result<EditHistory>>),
 }
 
 pub(crate) struct CachedDocument {
@@ -186,7 +200,7 @@ impl Storage {
         if document.migration_required {
             // An older JSON save is upgraded in the background as soon as the
             // application is ready, so future launches use the asset sidecar.
-            self.next_save = Some(Instant::now());
+            self.save_state = SaveState::Scheduled(Instant::now());
         }
         Ok(document)
     }
@@ -212,28 +226,33 @@ impl Storage {
                 });
                 let _ = send.send(result);
             })?;
-        self.history_loading = Some(receive);
+        self.history_state = HistoryLoadState::Loading(receive);
         Ok(())
     }
 
     pub(crate) fn history_is_loading(&self) -> bool {
-        self.history_loading.is_some()
+        matches!(self.history_state, HistoryLoadState::Loading(_))
     }
 
     pub(crate) fn take_loaded_history(&mut self) -> Option<io::Result<EditHistory>> {
-        let result = match self.history_loading.as_ref()?.try_recv() {
+        let HistoryLoadState::Loading(receiver) = &self.history_state else {
+            return None;
+        };
+        let result = match receiver.try_recv() {
             Ok(result) => result,
             Err(TryRecvError::Disconnected) => Err(io::Error::other(
                 "Le chargement de l’historique a été interrompu.",
             )),
             Err(TryRecvError::Empty) => return None,
         };
-        self.history_loading = None;
+        self.history_state = HistoryLoadState::Idle;
         Some(result)
     }
 
     pub(crate) fn wait_for_history(&mut self) -> io::Result<Option<EditHistory>> {
-        let Some(history) = self.history_loading.take() else {
+        let HistoryLoadState::Loading(history) =
+            std::mem::replace(&mut self.history_state, HistoryLoadState::Idle)
+        else {
             return Ok(None);
         };
         match history.recv() {
@@ -306,9 +325,8 @@ impl Storage {
             lock,
             import_dir: None,
             compress_saves: false,
-            next_save: None,
-            saving: None,
-            history_loading: None,
+            save_state: SaveState::Idle,
+            history_state: HistoryLoadState::Idle,
             revision: None,
             error: None,
         })
@@ -376,21 +394,35 @@ impl Storage {
         if let Some(directory) = self.import_dir.take() {
             let _ = directory.keep();
         }
-        self.next_save = Some(Instant::now() + SAVE_DELAY);
+        let deadline = Instant::now() + SAVE_DELAY;
+        self.save_state = match std::mem::replace(&mut self.save_state, SaveState::Idle) {
+            SaveState::Writing { result, .. } => SaveState::Writing {
+                result,
+                queued: Some(deadline),
+            },
+            _ => SaveState::Scheduled(deadline),
+        };
     }
 
     pub(crate) fn expedite_save(&mut self) {
-        if let Some(deadline) = &mut self.next_save {
-            *deadline = Instant::now();
-        }
+        let now = Instant::now();
+        self.save_state = match std::mem::replace(&mut self.save_state, SaveState::Idle) {
+            SaveState::Scheduled(_) => SaveState::Scheduled(now),
+            SaveState::Retrying(_) => SaveState::Scheduled(now),
+            SaveState::Writing { result, queued } => SaveState::Writing {
+                result,
+                queued: queued.map(|_| now),
+            },
+            SaveState::Idle => SaveState::Idle,
+        };
     }
 
     pub(crate) fn is_saving(&self) -> bool {
-        self.saving.is_some()
+        matches!(self.save_state, SaveState::Writing { .. })
     }
 
     pub(crate) fn has_pending_save(&self) -> bool {
-        self.saving.is_some() || self.next_save.is_some()
+        !matches!(self.save_state, SaveState::Idle)
     }
 
     pub(crate) fn ready_to_switch(
@@ -400,35 +432,62 @@ impl Storage {
         history: &EditHistory,
     ) -> io::Result<bool> {
         self.autosave(ctx, document, Some(history));
-        if self.saving.is_some() {
+        if self.is_saving() {
             return Ok(false);
         }
         if let Some(error) = &self.error {
             return Err(io::Error::other(error.clone()));
         }
-        Ok(self.next_save.is_none())
+        Ok(matches!(self.save_state, SaveState::Idle))
     }
 
     pub fn autosave(&mut self, ctx: &Context, document: &Document, history: Option<&EditHistory>) {
-        if self.history_loading.is_some() {
+        if self.history_is_loading() {
             ctx.request_repaint_after(Duration::from_millis(40));
             return;
         }
-        if let Some(saving) = &self.saving {
-            let result = match saving.try_recv() {
-                Ok(result) => result,
-                Err(TryRecvError::Disconnected) => Err(interrupted_save()),
-                Err(TryRecvError::Empty) => return,
-            };
-            self.saving = None;
-            self.finish_save(result);
-            ctx.request_repaint();
-        }
-        let Some(deadline) = self.next_save else {
+        let state = std::mem::replace(&mut self.save_state, SaveState::Idle);
+        let queued = match state {
+            SaveState::Writing {
+                result: receiver,
+                queued,
+            } => {
+                let result = match receiver.try_recv() {
+                    Ok(result) => result,
+                    Err(TryRecvError::Disconnected) => Err(interrupted_save()),
+                    Err(TryRecvError::Empty) => {
+                        self.save_state = SaveState::Writing {
+                            result: receiver,
+                            queued,
+                        };
+                        return;
+                    }
+                };
+                self.finish_save(result, queued);
+                ctx.request_repaint();
+                match std::mem::replace(&mut self.save_state, SaveState::Idle) {
+                    SaveState::Scheduled(deadline) => Some((deadline, false)),
+                    SaveState::Retrying(deadline) => Some((deadline, true)),
+                    state => {
+                        self.save_state = state;
+                        None
+                    }
+                }
+            }
+            SaveState::Scheduled(deadline) => Some((deadline, false)),
+            SaveState::Retrying(deadline) => Some((deadline, true)),
+            SaveState::Idle => return,
+        };
+        let Some((deadline, retrying)) = queued else {
             return;
         };
         let now = Instant::now();
         if deadline > now {
+            self.save_state = if retrying {
+                SaveState::Retrying(deadline)
+            } else {
+                SaveState::Scheduled(deadline)
+            };
             ctx.request_repaint_after(deadline - now);
             return;
         }
@@ -438,7 +497,6 @@ impl Storage {
         let compress_saves = self.compress_saves;
         let repaint = ctx.clone();
         let (send, receive) = mpsc::channel();
-        self.next_save = None;
         match thread::Builder::new()
             .name("notesgraph-autosave".into())
             .spawn(move || {
@@ -447,45 +505,58 @@ impl Storage {
                 repaint.request_repaint();
             }) {
             Ok(_) => {
-                self.saving = Some(receive);
+                self.save_state = SaveState::Writing {
+                    result: receive,
+                    queued: None,
+                };
                 ctx.request_repaint();
             }
             Err(error) => {
-                self.finish_save(Err(error));
+                self.finish_save(Err(error), None);
                 ctx.request_repaint_after(RETRY_DELAY);
             }
         }
     }
 
     pub fn flush(&mut self, document: &Document, history: Option<&EditHistory>) -> bool {
-        if self.history_loading.is_some() {
+        if self.history_is_loading() {
             self.error = Some("L’historique est encore en cours de chargement.".into());
             return false;
         }
-        if let Some(saving) = self.saving.take() {
-            self.finish_save(saving.recv().unwrap_or_else(|_| Err(interrupted_save())));
+        if let SaveState::Writing { result, queued } =
+            std::mem::replace(&mut self.save_state, SaveState::Idle)
+        {
+            self.finish_save(
+                result.recv().unwrap_or_else(|_| Err(interrupted_save())),
+                queued,
+            );
         }
-        if self.next_save.take().is_some() {
+        if matches!(
+            self.save_state,
+            SaveState::Scheduled(_) | SaveState::Retrying(_)
+        ) {
+            self.save_state = SaveState::Idle;
             let result = Self::write(self.path(), document, history, true, self.compress_saves);
-            self.finish_save(result);
+            self.finish_save(result, None);
         }
         self.error.is_none()
     }
 
-    fn finish_save(&mut self, result: io::Result<Option<FileRevision>>) {
+    fn finish_save(&mut self, result: io::Result<Option<FileRevision>>, queued: Option<Instant>) {
         match result {
             Ok(revision) => {
                 self.revision = revision;
                 self.error = None;
+                self.save_state = queued.map_or(SaveState::Idle, SaveState::Scheduled);
             }
             Err(error) => {
                 self.error = Some(format!(
                     "Impossible d’enregistrer {}. {error}",
                     self.path.display()
                 ));
-                if self.next_save.is_none() {
-                    self.next_save = Some(Instant::now() + RETRY_DELAY);
-                }
+                self.save_state = queued
+                    .map(SaveState::Scheduled)
+                    .unwrap_or_else(|| SaveState::Retrying(Instant::now() + RETRY_DELAY));
             }
         }
     }
@@ -579,12 +650,16 @@ impl Storage {
 impl Drop for Storage {
     fn drop(&mut self) {
         // Keep the file lock until an in-flight history read has finished.
-        if let Some(history) = self.history_loading.take() {
+        if let HistoryLoadState::Loading(history) =
+            std::mem::replace(&mut self.history_state, HistoryLoadState::Idle)
+        {
             let _ = history.recv();
         }
         // Keep the file lock until an in-flight write has finished.
-        if let Some(saving) = self.saving.take() {
-            let _ = saving.recv();
+        if let SaveState::Writing { result, .. } =
+            std::mem::replace(&mut self.save_state, SaveState::Idle)
+        {
+            let _ = result.recv();
         }
         // A subprocess may briefly inherit the handle before its exec closes it.
         let _ = FileExt::unlock(&self.lock);
@@ -736,7 +811,7 @@ mod tests {
             Storage::save_as_with_history(path.clone(), &document, Some(&history), false, true)
                 .unwrap();
         assert!(history.rename(current, "Version de travail"));
-        storage.next_save = Some(Instant::now());
+        storage.save_state = SaveState::Scheduled(Instant::now());
         storage.autosave(&Context::default(), &document, Some(&history));
         assert!(storage.flush(&document, Some(&history)));
         drop(storage);
@@ -769,7 +844,7 @@ mod tests {
             DrawingPath::Freehand(vec![WorldPoint::ZERO]),
             None,
         )));
-        storage.next_save = Some(Instant::now());
+        storage.save_state = SaveState::Scheduled(Instant::now());
         let context = Context::default();
         storage.autosave(&context, &document, None);
 
@@ -780,8 +855,12 @@ mod tests {
         *drawing.path_mut() = DrawingPath::Freehand(vec![next.clone()]);
         storage.changed();
 
-        let result = storage.saving.take().unwrap().recv().unwrap();
-        storage.finish_save(result);
+        let SaveState::Writing { result, queued } =
+            std::mem::replace(&mut storage.save_state, SaveState::Idle)
+        else {
+            panic!("sauvegarde en arrière-plan attendue");
+        };
+        storage.finish_save(result.recv().unwrap(), queued);
         assert_eq!(
             Storage::read_file(&path).unwrap().active().items[0].anchor(),
             &WorldPoint::ZERO,

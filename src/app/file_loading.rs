@@ -10,7 +10,7 @@ use eframe::{App, egui};
 
 use crate::document::{CanvasId, Document, storage::Storage};
 
-use super::NotesGraph;
+use super::{NotesGraph, background::TaskPoll};
 
 type LoadedFile = (Storage, Document);
 
@@ -33,11 +33,11 @@ impl BoardLoad {
         Ok(Self(receive))
     }
 
-    fn poll(&self) -> Option<io::Result<LoadedFile>> {
+    fn poll(&self) -> TaskPoll<io::Result<LoadedFile>> {
         match self.0.try_recv() {
-            Ok(result) => Some(result),
-            Err(TryRecvError::Empty) => None,
-            Err(TryRecvError::Disconnected) => Some(Err(io::Error::other(
+            Ok(result) => TaskPoll::Complete(result),
+            Err(TryRecvError::Empty) => TaskPoll::Pending,
+            Err(TryRecvError::Disconnected) => TaskPoll::Complete(Err(io::Error::other(
                 "L’ouverture du tableau a été interrompue.",
             ))),
         }
@@ -73,7 +73,7 @@ impl App for Startup<'_> {
 
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         if let StartupState::Loading(load) = &self.state
-            && let Some(result) = load.poll()
+            && let TaskPoll::Complete(result) = load.poll()
         {
             self.state = match result {
                 Ok((storage, document)) => {
@@ -124,9 +124,14 @@ pub(super) enum Destination {
 }
 
 pub(super) struct OpeningFile {
-    load: BoardLoad,
+    state: OpeningState,
     destination: Destination,
-    loaded: Option<LoadedFile>,
+}
+
+enum OpeningState {
+    Loading(BoardLoad),
+    WaitingForCurrentSave(LoadedFile),
+    Finished,
 }
 
 impl NotesGraph {
@@ -149,9 +154,8 @@ impl NotesGraph {
             Ok((storage, document))
         })?;
         self.opening_file = Some(OpeningFile {
-            load,
+            state: OpeningState::Loading(load),
             destination,
-            loaded: None,
         });
         self.storage.expedite_save();
         ctx.request_repaint();
@@ -171,10 +175,10 @@ impl NotesGraph {
 
     pub(super) fn show_file_open(&self, ctx: &egui::Context) {
         if let Some(opening) = &self.opening_file {
-            let message = if opening.loaded.is_some() {
-                "Enregistrement du tableau actuel…"
-            } else {
-                "Ouverture du tableau…"
+            let message = match &opening.state {
+                OpeningState::Loading(_) => "Ouverture du tableau…",
+                OpeningState::WaitingForCurrentSave(_) => "Enregistrement du tableau actuel…",
+                OpeningState::Finished => "Finalisation de l’ouverture…",
             };
             opening_message(ctx, message);
         }
@@ -183,18 +187,26 @@ impl NotesGraph {
 
 impl OpeningFile {
     fn advance(&mut self, ctx: &egui::Context, app: &mut NotesGraph) -> io::Result<bool> {
-        if self.loaded.is_none() {
-            self.loaded = self.load.poll().transpose()?;
+        if let OpeningState::Loading(load) = &self.state
+            && let TaskPoll::Complete(result) = load.poll()
+        {
+            self.state = OpeningState::WaitingForCurrentSave(result?);
         }
-        if self.loaded.is_none()
-            || !app
-                .storage
-                .ready_to_switch(ctx, &app.document, &app.edits)?
+        if matches!(self.state, OpeningState::Loading(_)) {
+            return Ok(false);
+        }
+        if !app
+            .storage
+            .ready_to_switch(ctx, &app.document, &app.edits)?
         {
             return Ok(false);
         }
 
-        let (storage, document) = self.loaded.take().expect("tableau chargé");
+        let OpeningState::WaitingForCurrentSave((storage, document)) =
+            std::mem::replace(&mut self.state, OpeningState::Finished)
+        else {
+            return Ok(true);
+        };
         match self.destination {
             Destination::File if app.storage.path().is_file() => {
                 app.history.push(app.current_location());

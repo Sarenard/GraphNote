@@ -9,6 +9,7 @@ use crate::document::{Document, ROOT, storage::Storage};
 
 use super::{
     NotesGraph,
+    application::CloseState,
     file_loading::Destination,
     file_picker::{FilePicker, Pick, PickerMode},
     journey_map::JourneyMapImport,
@@ -266,10 +267,14 @@ impl NotesGraph {
     }
 
     pub(super) fn handle_close(&mut self, ctx: &egui::Context) {
-        if self.close_ready && ctx.input(|input| input.viewport().close_requested()) {
+        if self.close_state == CloseState::Ready
+            && ctx.input(|input| input.viewport().close_requested())
+        {
             return;
         }
-        if !self.discard_changes && ctx.input(|input| input.viewport().close_requested()) {
+        if !matches!(self.close_state, CloseState::Discarding | CloseState::Ready)
+            && ctx.input(|input| input.viewport().close_requested())
+        {
             if !self.finish_inline_note(Palette::new(self.document.dark).ink) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 ctx.request_repaint();
@@ -278,29 +283,26 @@ impl NotesGraph {
             self.selection.cancel_move(self.document.active_mut());
             self.storage.changed();
             self.storage.expedite_save();
-            self.closing_after_save = true;
+            self.close_state = CloseState::Saving;
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             ctx.request_repaint();
         }
-        if self.closing_after_save {
+        if self.close_state == CloseState::Saving {
             if self.storage.error.is_some() || self.history_load_error.is_some() {
-                self.closing_after_save = false;
-                self.close_warning = true;
+                self.close_state = CloseState::SaveFailed;
             } else if !self.storage.history_is_loading() && !self.storage.has_pending_save() {
-                self.closing_after_save = false;
-                self.close_ready = true;
+                self.close_state = CloseState::Ready;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             } else {
                 ctx.request_repaint_after(std::time::Duration::from_millis(40));
             }
         }
-        if !self.close_warning {
+        if self.close_state != CloseState::SaveFailed {
             return;
         }
 
         let Some(error) = self.storage.error.as_deref() else {
-            self.close_warning = false;
-            self.close_ready = true;
+            self.close_state = CloseState::Ready;
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return;
         };
@@ -317,12 +319,11 @@ impl NotesGraph {
             .inner
         });
         if dialog.inner.1 {
-            self.discard_changes = true;
-            self.close_ready = true;
+            self.close_state = CloseState::Discarding;
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
         if dialog.inner.0 || dialog.should_close() {
-            self.close_warning = false;
+            self.close_state = CloseState::Open;
         }
     }
 }

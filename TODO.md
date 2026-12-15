@@ -4,6 +4,8 @@ OPTIMISE OPTIMISE OPTIMISE. Laisse ce truc dans les TODO, mais ne le run qu'une 
 
 # Fait
 
+Rendre explicites les états et transitions de fermeture, sauvegarde, gestes, OCR, chargement, collage, timelapse et rendu des images.
+
 Améliorer le système de sauvegarde : PNG latéraux et dédupliqués, historique gzip séparé et chargé après le tableau, compression gzip par défaut et déplacements de traits stockés comme translations compactes.
 
 Lisser le rendu des traits de stylo sans introduire d’ondulations.

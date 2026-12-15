@@ -14,11 +14,11 @@ use crate::{
 
 use super::{
     NotesGraph, Tool,
+    application::{OcrWorkflow, PointerGesture},
     editor::NoteEditor,
-    eraser::Eraser,
     link_editor::LinkEditor,
     navigation::Navigation,
-    ocr::Ocr,
+    ocr::{Ocr, PollState},
     selection::{SelectionEdit, SelectionView, hit_test},
     size_control::scale_size,
     theme::{ACCENT, Palette},
@@ -116,11 +116,11 @@ impl NotesGraph {
         self.viewport = response.rect;
         self.start_inline_note(ui, &response, menu_was_open);
         let modal_open =
-            self.modal_open() || self.zoom_drag.is_some() || self.inline_note.is_some();
+            self.modal_open() || self.zoom_drag.is_dragging() || self.inline_note.is_some();
         let navigating = !modal_open
-            && self.drawing.is_none()
-            && self.eraser.is_none()
-            && self.ocr_area.is_none()
+            && !self.pointer_gesture.is_drawing()
+            && !self.pointer_gesture.is_erasing()
+            && self.ocr_workflow.is_idle()
             && !self.selection.is_dragging()
             && self.handle_navigation(ui, &response);
         if !navigating && !modal_open && matches!(self.tool, Tool::Pen | Tool::Arrow) {
@@ -169,9 +169,12 @@ impl NotesGraph {
             self.viewport,
             palette,
             mode,
-            self.eraser.as_ref().map(Eraser::preview),
+            match &self.pointer_gesture {
+                PointerGesture::Erasing(eraser) => Some(eraser.preview()),
+                _ => None,
+            },
         );
-        if let Some(gesture) = &self.drawing
+        if let PointerGesture::Drawing(gesture) = &self.pointer_gesture
             && !gesture.dismisses_menu
         {
             gesture
@@ -208,7 +211,7 @@ impl NotesGraph {
 
         if self.document.active().background.is_grid()
             && self.document.active().items().is_empty()
-            && self.drawing.is_none()
+            && !self.pointer_gesture.is_drawing()
             && self.inline_note.is_none()
         {
             let middle = self.viewport.center();
@@ -333,7 +336,9 @@ impl NotesGraph {
         let mut close_menu = false;
         ui.input(|input| {
             if !input.focused || input.key_pressed(Key::Escape) {
-                self.drawing = None;
+                if self.pointer_gesture.is_drawing() {
+                    self.pointer_gesture = PointerGesture::Idle;
+                }
                 self.pen_anchor = None;
                 return;
             }
@@ -347,7 +352,7 @@ impl NotesGraph {
                         modifiers,
                     } if response.contains_pointer() && self.viewport.contains(pos) => {
                         let point = draw_point(pos);
-                        self.drawing = Some(DrawingGesture {
+                        self.pointer_gesture = PointerGesture::Drawing(DrawingGesture {
                             straight: modifiers.shift,
                             dismisses_menu: menu_was_open,
                             drawing: Drawing::new(
@@ -362,14 +367,14 @@ impl NotesGraph {
                                 self.ink_color(),
                             ),
                         });
-                        if let Some(gesture) = &mut self.drawing {
+                        if let PointerGesture::Drawing(gesture) = &mut self.pointer_gesture {
                             gesture
                                 .drawing
                                 .set_width(camera.zoom.world_length(self.brush_width));
                         }
                     }
                     Event::PointerMoved(pos) => {
-                        if let Some(drawing) = &mut self.drawing {
+                        if let PointerGesture::Drawing(drawing) = &mut self.pointer_gesture {
                             drawing.extend(draw_point(pos), camera.zoom);
                         }
                     }
@@ -379,7 +384,12 @@ impl NotesGraph {
                         pressed: false,
                         ..
                     } => {
-                        if let Some(mut gesture) = self.drawing.take() {
+                        let PointerGesture::Drawing(mut gesture) =
+                            std::mem::replace(&mut self.pointer_gesture, PointerGesture::Idle)
+                        else {
+                            continue;
+                        };
+                        {
                             if gesture.dismisses_menu && input.pointer.primary_clicked() {
                                 continue;
                             }
@@ -410,7 +420,7 @@ impl NotesGraph {
                     _ => {}
                 }
             }
-            if let Some(gesture) = &mut self.drawing
+            if let PointerGesture::Drawing(gesture) = &mut self.pointer_gesture
                 && gesture.dismisses_menu
                 && input.pointer.is_decidedly_dragging()
             {
@@ -426,16 +436,27 @@ impl NotesGraph {
     fn handle_navigation(&mut self, ui: &Ui, response: &egui::Response) -> bool {
         let space = ui.input(|input| input.key_down(Key::Space));
 
-        let was_panning = self.pan.is_some();
+        let was_panning = self.pointer_gesture.is_panning();
         let brush_changed = ui.input(|input| {
             let pointer = &input.pointer;
-            if let Some((button, previous)) = self.pan {
-                if let Some(position) = pointer.interact_pos() {
-                    self.document.active_mut().camera.pan(position - previous);
-                    self.pan = Some((button, position));
+            if self.pointer_gesture.is_panning() {
+                let mut ended = false;
+                if let PointerGesture::Pan {
+                    button,
+                    last_position,
+                } = &mut self.pointer_gesture
+                {
+                    if let Some(position) = pointer.interact_pos() {
+                        self.document
+                            .active_mut()
+                            .camera
+                            .pan(position - *last_position);
+                        *last_position = position;
+                    }
+                    ended = !pointer.button_down(*button) || !input.focused;
                 }
-                if !pointer.button_down(button) || !input.focused {
-                    self.pan = None;
+                if ended {
+                    self.pointer_gesture = PointerGesture::Idle;
                 }
             } else if response.contains_pointer()
                 && let Some(position) = pointer.interact_pos()
@@ -449,10 +470,13 @@ impl NotesGraph {
                     pointer.button_pressed(button) && (button != PointerButton::Primary || space)
                 })
             {
-                self.pan = Some((button, position));
+                self.pointer_gesture = PointerGesture::Pan {
+                    button,
+                    last_position: position,
+                };
             }
 
-            if self.pan.is_none()
+            if self.pointer_gesture.is_idle()
                 && response.hovered()
                 && let Some(position) = pointer.hover_pos()
             {
@@ -489,12 +513,12 @@ impl NotesGraph {
         if brush_changed {
             ui.ctx().request_repaint();
         }
-        if self.pan.is_some() {
+        if self.pointer_gesture.is_panning() {
             ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
         } else if space {
             response.clone().on_hover_cursor(CursorIcon::Grab);
         }
-        was_panning || self.pan.is_some() || space
+        was_panning || self.pointer_gesture.is_panning() || space
     }
 
     fn show_ocr_area(
@@ -507,23 +531,37 @@ impl NotesGraph {
         response.clone().on_hover_cursor(CursorIcon::Crosshair);
         let area = ui.input(|input| {
             if !input.focused || input.key_pressed(Key::Escape) {
-                self.ocr_area = None;
+                self.ocr_workflow = OcrWorkflow::Idle;
                 return None;
             }
             if input.pointer.primary_pressed() && response.contains_pointer() {
-                self.ocr_area = input.pointer.press_origin();
+                self.ocr_workflow = input
+                    .pointer
+                    .press_origin()
+                    .map_or(OcrWorkflow::Idle, |start| OcrWorkflow::Selecting { start });
             }
-            if let Some(start) = self.ocr_area
+            if let OcrWorkflow::Selecting { start } = self.ocr_workflow
                 && let Some(end) = input.pointer.interact_pos()
             {
                 let area = Rect::from_two_pos(start, end).intersect(response.rect);
                 let released = input.pointer.primary_released();
+                let recognized = released && area.width() >= 5.0 && area.height() >= 5.0;
                 if released {
-                    self.ocr_area = None;
+                    if recognized {
+                        let at =
+                            camera.to_world(area.right_top() + Vec2::new(12.0, 0.0), response.rect);
+                        self.ocr_workflow = OcrWorkflow::Recognizing {
+                            job: Ocr::start(ui.ctx(), area),
+                            position: at,
+                            scale: camera.zoom,
+                        };
+                    } else {
+                        self.ocr_workflow = OcrWorkflow::Idle;
+                    }
                 }
                 return Some((area, released));
             } else if !input.pointer.primary_down() {
-                self.ocr_area = None;
+                self.ocr_workflow = OcrWorkflow::Idle;
             }
             None
         });
@@ -535,18 +573,20 @@ impl NotesGraph {
                     Stroke::new(1.0_f32, ACCENT),
                     egui::StrokeKind::Inside,
                 );
-            } else if area.width() >= 5.0 && area.height() >= 5.0 {
-                let at = camera.to_world(area.right_top() + Vec2::new(12.0, 0.0), response.rect);
-                self.ocr_job = Some((Ocr::start(ui.ctx(), area), at, camera.zoom));
             }
         }
     }
 
     pub(super) fn poll_ocr(&mut self, ctx: &egui::Context) {
-        let Some((job, position, scale)) = &mut self.ocr_job else {
+        let OcrWorkflow::Recognizing {
+            job,
+            position,
+            scale,
+        } = &mut self.ocr_workflow
+        else {
             return;
         };
-        if let Some(result) = job.poll(ctx) {
+        if let PollState::Complete(result) = job.poll(ctx) {
             match result {
                 Ok(text) => {
                     let mut editor = NoteEditor::new(None, position.clone(), text, NoteKind::Text);
@@ -556,7 +596,7 @@ impl NotesGraph {
                 }
                 Err(error) => self.file_error = Some(error),
             }
-            self.ocr_job = None;
+            self.ocr_workflow = OcrWorkflow::Idle;
             ctx.request_repaint();
         }
     }

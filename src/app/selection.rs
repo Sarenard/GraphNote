@@ -25,7 +25,14 @@ const DRAG_THRESHOLD: f32 = 3.0;
 pub struct Selection {
     indices: BTreeSet<usize>,
     drag: Option<Drag>,
-    pub(super) transform_mode: bool,
+    mode: SelectionMode,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum SelectionMode {
+    #[default]
+    Select,
+    Transform,
 }
 
 enum Drag {
@@ -73,7 +80,7 @@ impl Selection {
     pub fn clear(&mut self) {
         self.indices.clear();
         self.drag = None;
-        self.transform_mode = false;
+        self.mode = SelectionMode::Select;
     }
 
     pub fn len(&self) -> usize {
@@ -86,7 +93,18 @@ impl Selection {
 
     pub fn select(&mut self, indices: std::ops::Range<usize>) {
         self.indices = indices.collect();
-        self.transform_mode = false;
+        self.mode = SelectionMode::Select;
+    }
+
+    pub(super) fn is_transform_mode(&self) -> bool {
+        self.mode == SelectionMode::Transform
+    }
+
+    pub(super) fn toggle_transform_mode(&mut self) {
+        self.mode = match self.mode {
+            SelectionMode::Select => SelectionMode::Transform,
+            SelectionMode::Transform => SelectionMode::Select,
+        };
     }
 
     pub(super) fn contains(&self, index: usize) -> bool {
@@ -161,8 +179,8 @@ impl Selection {
             if input.key_pressed(Key::Escape) {
                 let resizing = matches!(self.drag, Some(Drag::Resize(_)));
                 self.cancel_move(board);
-                if self.transform_mode {
-                    self.transform_mode = false;
+                if self.is_transform_mode() {
+                    self.mode = SelectionMode::Select;
                 } else if !resizing {
                     self.clear();
                 }
@@ -242,7 +260,7 @@ impl Selection {
                 && !self.indices.is_empty()
                 && (input.key_pressed(Key::Delete) || input.key_pressed(Key::Backspace))
             {
-                self.transform_mode = false;
+                self.mode = SelectionMode::Select;
                 return Some(SelectionEdit::Delete(
                     std::mem::take(&mut self.indices).into_iter().collect(),
                 ));
@@ -321,7 +339,7 @@ impl Selection {
                     self.select_hit(board.items(), index, additive);
                 }
                 if self.indices.is_empty() {
-                    self.transform_mode = false;
+                    self.mode = SelectionMode::Select;
                 }
             }
         });
@@ -337,7 +355,7 @@ impl Selection {
                 camera,
                 viewport,
             };
-            if self.transform_mode
+            if self.is_transform_mode()
                 && let Some(handle) = Handles::new(self.bounds(&view), viewport)
                     .and_then(|handles| handles.hit(position))
             {
@@ -358,7 +376,7 @@ impl Selection {
         pixels_per_point: f32,
         hit: Option<usize>,
     ) {
-        if self.transform_mode
+        if self.is_transform_mode()
             && let Some(handles) = Handles::new(self.bounds(view), view.viewport)
             && let Some(handle) = handles.hit(position)
         {
@@ -404,7 +422,7 @@ impl Selection {
     }
 
     fn resize_frame(&self, view: &SelectionView<'_>) -> Option<(usize, ResizeFrame)> {
-        if self.transform_mode || self.indices.len() != 1 {
+        if self.is_transform_mode() || self.indices.len() != 1 {
             return None;
         }
         let index = self.indices().next()?;
@@ -421,7 +439,7 @@ impl Selection {
         let clip = view.viewport.expand(8.0 * pixel);
         if let Some(Drag::Transform(drag)) = &self.drag {
             drag.handles.paint(painter, drag.delta);
-        } else if self.transform_mode {
+        } else if self.is_transform_mode() {
             if let Some(handles) = Handles::new(self.bounds(view), view.viewport) {
                 handles.paint(painter, (0.0, 1.0));
             }

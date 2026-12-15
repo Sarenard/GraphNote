@@ -6,6 +6,11 @@ use std::{
 
 use egui::Context;
 
+pub(super) enum TaskPoll<T> {
+    Pending,
+    Complete(T),
+}
+
 pub(super) fn start<T: Send + 'static>(
     ctx: &Context,
     name: &str,
@@ -25,10 +30,10 @@ pub(super) fn start<T: Send + 'static>(
 pub(super) fn poll<T>(
     worker: &Receiver<io::Result<T>>,
     interrupted: &'static str,
-) -> io::Result<Option<T>> {
+) -> io::Result<TaskPoll<T>> {
     match worker.try_recv() {
-        Ok(result) => result.map(Some),
-        Err(TryRecvError::Empty) => Ok(None),
+        Ok(result) => result.map(TaskPoll::Complete),
+        Err(TryRecvError::Empty) => Ok(TaskPoll::Pending),
         Err(TryRecvError::Disconnected) => Err(io::Error::other(interrupted)),
     }
 }

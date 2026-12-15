@@ -13,7 +13,7 @@ use super::{
     editor::{EditorAction, NoteEditor},
     file_picker::PickerMode,
     link_editor::LinkAction,
-    native_clipboard::{PasteFallback, PasteJob, PasteLocation},
+    native_clipboard::{PasteFallback, PasteJob, PasteLocation, PastePoll},
     selection::Selection,
     theme::Palette,
 };
@@ -246,7 +246,10 @@ impl NotesGraph {
     }
 
     pub(super) fn poll_paste(&mut self, ctx: &egui::Context) {
-        let Some(result) = self.paste_job.as_ref().and_then(PasteJob::poll) else {
+        let Some(job) = &self.paste_job else {
+            return;
+        };
+        let PastePoll::Complete(result) = job.poll() else {
             return;
         };
         let job = self.paste_job.take().expect("collage en cours");

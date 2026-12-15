@@ -10,7 +10,7 @@ use crate::{
     document::{Board, ErasePreview},
 };
 
-use super::{NotesGraph, theme::ACCENT};
+use super::{NotesGraph, application::PointerGesture, theme::ACCENT};
 
 pub(super) const DEFAULT_DIAMETER: f32 = 18.0;
 
@@ -189,7 +189,11 @@ impl NotesGraph {
         let board = self.document.active_mut();
         let changed = ui.input(|input| {
             if !input.focused || input.key_pressed(Key::Escape) {
-                return self.eraser.take().is_some();
+                let was_erasing = self.pointer_gesture.is_erasing();
+                if was_erasing {
+                    self.pointer_gesture = PointerGesture::Idle;
+                }
+                return was_erasing;
             }
             let mut changed = false;
             for event in &input.events {
@@ -202,10 +206,12 @@ impl NotesGraph {
                     } if response.contains_pointer() && response.rect.contains(pos) => {
                         let mut gesture = Eraser::new(self.eraser_mode, pos);
                         gesture.sweep(pos, &view, board);
-                        self.eraser = Some(gesture);
+                        self.pointer_gesture = PointerGesture::Erasing(gesture);
                         changed = true;
                     }
-                    Event::PointerMoved(pos) if let Some(gesture) = &mut self.eraser => {
+                    Event::PointerMoved(pos)
+                        if let PointerGesture::Erasing(gesture) = &mut self.pointer_gesture =>
+                    {
                         changed |= gesture.sweep(pos, &view, board);
                     }
                     Event::PointerButton {
@@ -213,18 +219,26 @@ impl NotesGraph {
                         button: PointerButton::Primary,
                         pressed: false,
                         ..
-                    } if let Some(mut gesture) = self.eraser.take() => {
+                    } if self.pointer_gesture.is_erasing() => {
+                        let PointerGesture::Erasing(mut gesture) =
+                            std::mem::replace(&mut self.pointer_gesture, PointerGesture::Idle)
+                        else {
+                            unreachable!();
+                        };
                         gesture.sweep(pos, &view, board);
                         finished = Some(gesture.marks);
                         changed = true;
                     }
-                    Event::PointerGone => changed |= self.eraser.take().is_some(),
+                    Event::PointerGone if self.pointer_gesture.is_erasing() => {
+                        self.pointer_gesture = PointerGesture::Idle;
+                        changed = true;
+                    }
                     _ => {}
                 }
             }
             changed
         });
-        if let Some(gesture) = &mut self.eraser {
+        if let PointerGesture::Erasing(gesture) = &mut self.pointer_gesture {
             gesture.refresh_preview(view.radius, view.pixels_per_point);
         }
         let edited = match finished {

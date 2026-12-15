@@ -9,6 +9,7 @@ use egui::{self, Context, Id, Modal, vec2};
 
 use super::{
     NotesGraph, background,
+    background::TaskPoll,
     pdf_custom::CustomLayout,
     pdf_layout::{self, PageRow},
     pdf_source::{self, PdfInfo, PdfPage, RenderProgress},
@@ -65,8 +66,10 @@ impl NotesGraph {
         let result = match import {
             PdfImport::Inspecting(path, worker) => {
                 match background::poll(&worker, "Import PDF interrompu.") {
-                    Ok(Some(info)) => Ok(Some(PdfImport::Choosing(ImportOptions::new(path, info)))),
-                    Ok(None) => Ok(progress(ctx, "Lecture du PDF…", None)
+                    Ok(TaskPoll::Complete(info)) => {
+                        Ok(Some(PdfImport::Choosing(ImportOptions::new(path, info))))
+                    }
+                    Ok(TaskPoll::Pending) => Ok(progress(ctx, "Lecture du PDF…", None)
                         .then_some(PdfImport::Inspecting(path, worker))),
                     Err(error) => Err(error),
                 }
@@ -95,11 +98,11 @@ impl NotesGraph {
             },
             PdfImport::Rendering(rows, job) => {
                 match background::poll(&job.worker, "Import PDF interrompu.") {
-                    Ok(Some(pages)) => {
+                    Ok(TaskPoll::Complete(pages)) => {
                         self.insert_pdf(rows, pages);
                         Ok(None)
                     }
-                    Ok(None) => Ok(progress(
+                    Ok(TaskPoll::Pending) => Ok(progress(
                         ctx,
                         "Rendu des pages du PDF…",
                         Some((job.progress.completed(), job.pages)),

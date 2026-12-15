@@ -37,6 +37,104 @@ use super::{
     waypoints::WaypointEditor,
 };
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum CloseState {
+    Open,
+    Saving,
+    SaveFailed,
+    Discarding,
+    Ready,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ModalState {
+    None,
+    HistoryLoading,
+    SaveError,
+    FileError,
+    HistoryGraph,
+    Timelapse,
+    Editor,
+    Settings,
+    PenPresets,
+    ImageEditor,
+    LinkEditor,
+    CanvasBrowser,
+    WaypointEditor,
+    Ocr,
+    FilePicker,
+    OpeningFile,
+    PdfImport,
+    JourneyMapImport,
+}
+
+pub(super) enum PointerGesture {
+    Idle,
+    Pan {
+        button: PointerButton,
+        last_position: Pos2,
+    },
+    Drawing(DrawingGesture),
+    Erasing(Eraser),
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) enum ZoomDragState {
+    #[default]
+    Idle,
+    Dragging {
+        last_y: f32,
+    },
+}
+
+pub(super) enum OcrWorkflow {
+    Idle,
+    Selecting {
+        start: Pos2,
+    },
+    Recognizing {
+        job: Ocr,
+        position: WorldPoint,
+        scale: Zoom,
+    },
+}
+
+impl Default for OcrWorkflow {
+    fn default() -> Self {
+        Self::Idle
+    }
+}
+
+impl OcrWorkflow {
+    pub(super) fn is_idle(&self) -> bool {
+        matches!(self, Self::Idle)
+    }
+}
+
+impl ZoomDragState {
+    pub(super) fn is_dragging(self) -> bool {
+        matches!(self, Self::Dragging { .. })
+    }
+}
+
+impl PointerGesture {
+    pub(super) fn is_idle(&self) -> bool {
+        matches!(self, Self::Idle)
+    }
+
+    pub(super) fn is_drawing(&self) -> bool {
+        matches!(self, Self::Drawing(_))
+    }
+
+    pub(super) fn is_erasing(&self) -> bool {
+        matches!(self, Self::Erasing(_))
+    }
+
+    pub(super) fn is_panning(&self) -> bool {
+        matches!(self, Self::Pan { .. })
+    }
+}
+
 pub struct NotesGraph {
     #[cfg(target_os = "linux")]
     pub(super) wayland_tablet: Option<super::wayland_tablet::WaylandTablet>,
@@ -44,11 +142,9 @@ pub struct NotesGraph {
     pub(super) storage: Storage,
     pub(super) opening_file: Option<OpeningFile>,
     pub(super) recent_files: VecDeque<CachedDocument>,
-    pub(super) pan: Option<(PointerButton, Pos2)>,
-    pub(super) zoom_drag: Option<f32>,
+    pub(super) pointer_gesture: PointerGesture,
+    pub(super) zoom_drag: ZoomDragState,
     pub(super) viewport: Rect,
-    pub(super) drawing: Option<DrawingGesture>,
-    pub(super) eraser: Option<Eraser>,
     pub(super) eraser_mode: EraserMode,
     pub(super) bucket_notice: Option<&'static str>,
     pub(super) pen_anchor: Option<WorldPoint>,
@@ -56,8 +152,7 @@ pub struct NotesGraph {
     pub(super) paste_keys: PasteKeys,
     pub(super) paste_job: Option<PasteJob>,
     pub(super) menu_text_paste: bool,
-    pub(super) ocr_area: Option<Pos2>,
-    pub(super) ocr_job: Option<(Ocr, WorldPoint, Zoom)>,
+    pub(super) ocr_workflow: OcrWorkflow,
     pub(super) tool: Tool,
     pub(super) pen_eraser_cycle: PenEraserCycle,
     pub(super) ink: Option<[u8; 4]>,
@@ -85,10 +180,7 @@ pub struct NotesGraph {
     pub(super) pdf_import: Option<PdfImport>,
     pub(super) journey_map_import: Option<JourneyMapImport>,
     pub(super) file_error: Option<String>,
-    pub(super) close_warning: bool,
-    pub(super) discard_changes: bool,
-    pub(super) closing_after_save: bool,
-    pub(super) close_ready: bool,
+    pub(super) close_state: CloseState,
     pub(super) frame_stats: FrameStats,
 }
 
@@ -110,11 +202,9 @@ impl NotesGraph {
             storage,
             opening_file: None,
             recent_files: VecDeque::new(),
-            pan: None,
-            zoom_drag: None,
+            pointer_gesture: PointerGesture::Idle,
+            zoom_drag: ZoomDragState::Idle,
             viewport: Rect::NOTHING,
-            drawing: None,
-            eraser: None,
             eraser_mode: EraserMode::default(),
             bucket_notice: None,
             pen_anchor: None,
@@ -122,8 +212,7 @@ impl NotesGraph {
             paste_keys: PasteKeys::default(),
             paste_job: None,
             menu_text_paste: false,
-            ocr_area: None,
-            ocr_job: None,
+            ocr_workflow: OcrWorkflow::Idle,
             tool: Tool::Select,
             pen_eraser_cycle: PenEraserCycle::default(),
             ink: None,
@@ -151,10 +240,7 @@ impl NotesGraph {
             pdf_import: None,
             journey_map_import: None,
             file_error: None,
-            close_warning: false,
-            discard_changes: false,
-            closing_after_save: false,
-            close_ready: false,
+            close_state: CloseState::Open,
             frame_stats: FrameStats::default(),
         };
         app.update_title(ctx);
@@ -215,7 +301,7 @@ impl eframe::App for NotesGraph {
                 }
             });
             if dialog.inner || dialog.should_close() {
-                self.discard_changes = true;
+                self.close_state = CloseState::Discarding;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
             if self.storage.history_is_loading() {
@@ -292,15 +378,16 @@ impl eframe::App for NotesGraph {
         drop(self.wayland_tablet.take());
         self.finish_inline_note(Palette::new(self.document.dark).ink);
         self.selection.cancel_move(self.document.active_mut());
-        if !self.discard_changes && !self.close_ready && self.history_load_error.is_none() {
+        if !matches!(self.close_state, CloseState::Discarding | CloseState::Ready)
+            && self.history_load_error.is_none()
+        {
             match self.storage.wait_for_history() {
                 Ok(Some(history)) => self.edits = history,
                 Ok(None) => {}
                 Err(error) => self.history_load_error = Some(error.to_string()),
             }
         }
-        if !self.discard_changes
-            && !self.close_ready
+        if !matches!(self.close_state, CloseState::Discarding | CloseState::Ready)
             && self.history_load_error.is_none()
             && !self.storage.flush(&self.document, Some(&self.edits))
             && let Some(error) = &self.storage.error
@@ -323,29 +410,52 @@ impl NotesGraph {
         !self.modal_open()
             && self.inline_note.is_none()
             && !self.selection.is_dragging()
-            && self.drawing.is_none()
-            && self.eraser.is_none()
-            && self.pan.is_none()
-            && self.zoom_drag.is_none()
-            && self.ocr_area.is_none()
+            && self.pointer_gesture.is_idle()
+            && !self.zoom_drag.is_dragging()
+            && self.ocr_workflow.is_idle()
     }
 
     pub(super) fn modal_open(&self) -> bool {
-        self.editor.is_some()
-            || self.settings.is_some()
-            || self.history_graph.is_some()
-            || self.timelapse.is_some()
-            || self.pen_presets.is_editing()
-            || self.image_editor.is_some()
-            || self.link_editor.is_some()
-            || self.browser.is_some()
-            || self.waypoint_editor.is_some()
-            || self.ocr_job.is_some()
-            || self.file_picker.is_some()
-            || self.opening_file.is_some()
-            || self.pdf_import.is_some()
-            || self.journey_map_import.is_some()
-            || self.file_error.is_some()
-            || self.close_warning
+        self.modal_state() != ModalState::None
+    }
+
+    pub(super) fn modal_state(&self) -> ModalState {
+        if self.storage.history_is_loading() || self.history_load_error.is_some() {
+            ModalState::HistoryLoading
+        } else if self.close_state == CloseState::SaveFailed {
+            ModalState::SaveError
+        } else if self.file_error.is_some() {
+            ModalState::FileError
+        } else if self.history_graph.is_some() {
+            ModalState::HistoryGraph
+        } else if self.file_picker.is_some() {
+            ModalState::FilePicker
+        } else if self.timelapse.is_some() {
+            ModalState::Timelapse
+        } else if self.editor.is_some() {
+            ModalState::Editor
+        } else if self.settings.is_some() {
+            ModalState::Settings
+        } else if self.pen_presets.is_editing() {
+            ModalState::PenPresets
+        } else if self.image_editor.is_some() {
+            ModalState::ImageEditor
+        } else if self.link_editor.is_some() {
+            ModalState::LinkEditor
+        } else if self.browser.is_some() {
+            ModalState::CanvasBrowser
+        } else if self.waypoint_editor.is_some() {
+            ModalState::WaypointEditor
+        } else if matches!(self.ocr_workflow, OcrWorkflow::Recognizing { .. }) {
+            ModalState::Ocr
+        } else if self.opening_file.is_some() {
+            ModalState::OpeningFile
+        } else if self.pdf_import.is_some() {
+            ModalState::PdfImport
+        } else if self.journey_map_import.is_some() {
+            ModalState::JourneyMapImport
+        } else {
+            ModalState::None
+        }
     }
 }

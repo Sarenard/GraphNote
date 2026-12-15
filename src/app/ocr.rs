@@ -23,6 +23,11 @@ enum State {
     Running(Receiver<Result<String, String>>),
 }
 
+pub enum PollState {
+    Waiting,
+    Complete(Result<String, String>),
+}
+
 impl Ocr {
     pub fn start(ctx: &Context, area: Rect) -> Self {
         let scale = ctx.pixels_per_point();
@@ -40,7 +45,7 @@ impl Ocr {
         }
     }
 
-    pub fn poll(&mut self, ctx: &Context) -> Option<Result<String, String>> {
+    pub fn poll(&mut self, ctx: &Context) -> PollState {
         match &self.state {
             State::Capture {
                 token,
@@ -68,21 +73,21 @@ impl Ocr {
                         });
                     match worker {
                         Ok(_) => self.state = State::Running(receive),
-                        Err(error) => return Some(Err(error.to_string())),
+                        Err(error) => return PollState::Complete(Err(error.to_string())),
                     }
                 } else if Instant::now() >= *deadline {
-                    return Some(Err("La capture de la zone OCR a échoué.".into()));
+                    return PollState::Complete(Err("La capture de la zone OCR a échoué.".into()));
                 } else {
                     ctx.request_repaint_after(deadline.saturating_duration_since(Instant::now()));
                 }
-                None
+                PollState::Waiting
             }
             State::Running(receive) => match receive.try_recv() {
-                Ok(result) => Some(result),
+                Ok(result) => PollState::Complete(result),
                 Err(TryRecvError::Disconnected) => {
-                    Some(Err("La reconnaissance a été interrompue.".into()))
+                    PollState::Complete(Err("La reconnaissance a été interrompue.".into()))
                 }
-                Err(TryRecvError::Empty) => None,
+                Err(TryRecvError::Empty) => PollState::Waiting,
             },
         }
     }

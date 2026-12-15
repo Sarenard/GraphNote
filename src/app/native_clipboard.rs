@@ -6,9 +6,30 @@ use crate::board::{camera::Zoom, coordinates::WorldPoint, items::RasterImage};
 
 #[derive(Default)]
 pub(super) struct PasteKeys {
-    regular_press: [bool; 2],
-    text_paste: bool,
-    image_paste: bool,
+    regular_press: [KeyPressState; 2],
+    text_delivery: TextPasteDelivery,
+    image_request: ImagePasteRequest,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum KeyPressState {
+    #[default]
+    Released,
+    Pressed,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum TextPasteDelivery {
+    #[default]
+    NoTextEvent,
+    Delivered,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum ImagePasteRequest {
+    #[default]
+    Idle,
+    Pending,
 }
 
 impl PasteKeys {
@@ -24,7 +45,7 @@ impl PasteKeys {
                     *self = Self::default();
                     focus_changed = true;
                 }
-                Event::Paste(_) if !menu_text => self.text_paste = true,
+                Event::Paste(_) if !menu_text => self.text_delivery = TextPasteDelivery::Delivered,
                 Event::Key {
                     key,
                     pressed,
@@ -33,14 +54,23 @@ impl PasteKeys {
                 } if matches!(key, Key::V | Key::Insert) => {
                     let shortcut_key = usize::from(*key == Key::Insert);
                     if *pressed {
-                        self.regular_press[shortcut_key] = true;
-                    } else if !std::mem::take(&mut self.regular_press[shortcut_key]) {
+                        self.regular_press[shortcut_key] = KeyPressState::Pressed;
+                    } else if std::mem::replace(
+                        &mut self.regular_press[shortcut_key],
+                        KeyPressState::Released,
+                    ) == KeyPressState::Released
+                    {
                         // egui-winit consumes a paste keypress, even when it finds no text.
                         // A release without the ordinary press identifies that shortcut.
                         let shortcut =
                             modifiers.command || (*key == Key::Insert && modifiers.shift);
-                        let already_delivered = std::mem::take(&mut self.text_paste);
-                        self.image_paste |= !already_delivered && (!focus_changed || shortcut);
+                        let already_delivered = std::mem::replace(
+                            &mut self.text_delivery,
+                            TextPasteDelivery::NoTextEvent,
+                        ) == TextPasteDelivery::Delivered;
+                        if !already_delivered && (!focus_changed || shortcut) {
+                            self.image_request = ImagePasteRequest::Pending;
+                        }
                     }
                 }
                 _ => {}
@@ -49,7 +79,8 @@ impl PasteKeys {
     }
 
     pub fn take_image_paste(&mut self) -> bool {
-        std::mem::take(&mut self.image_paste)
+        std::mem::replace(&mut self.image_request, ImagePasteRequest::Idle)
+            == ImagePasteRequest::Pending
     }
 }
 
@@ -69,6 +100,11 @@ pub(super) struct PasteJob {
     receiver: Receiver<Result<Option<RasterImage>, String>>,
     pub location: PasteLocation,
     pub fallback: PasteFallback,
+}
+
+pub(super) enum PastePoll {
+    Pending,
+    Complete(Result<Option<RasterImage>, String>),
 }
 
 impl PasteJob {
@@ -92,12 +128,12 @@ impl PasteJob {
         })
     }
 
-    pub fn poll(&self) -> Option<Result<Option<RasterImage>, String>> {
+    pub fn poll(&self) -> PastePoll {
         match self.receiver.try_recv() {
-            Ok(image) => Some(image),
-            Err(TryRecvError::Empty) => None,
+            Ok(image) => PastePoll::Complete(image),
+            Err(TryRecvError::Empty) => PastePoll::Pending,
             Err(TryRecvError::Disconnected) => {
-                Some(Err("Lecture du presse-papiers interrompue.".into()))
+                PastePoll::Complete(Err("Lecture du presse-papiers interrompue.".into()))
             }
         }
     }

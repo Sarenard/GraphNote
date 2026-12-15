@@ -192,22 +192,53 @@ enum PenEvent {
 struct PenFrame {
     pos: Option<Pos2>,
     motion: Option<Pos2>,
-    contact: Option<bool>,
-    tip_pressed: bool,
-    side_buttons: [bool; 4],
-    secondary_pressed: bool,
-    leave: bool,
+    contact_change: Option<ContactChange>,
+    tip_state: PenButtonState,
+    side_buttons: [PenButtonState; 4],
+    secondary_state: PenButtonState,
+    proximity_change: ProximityChange,
+}
+
+#[derive(Clone, Copy)]
+enum ContactChange {
+    Pressed,
+    Released,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum ProximityChange {
+    #[default]
+    None,
+    Leave,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum PenButtonState {
+    #[default]
+    Released,
+    Pressed,
+}
+
+impl PenButtonState {
+    fn is_pressed(self) -> bool {
+        self == Self::Pressed
+    }
 }
 
 impl PenFrame {
     fn finish(&mut self, events: &mut Vec<PenEvent>) {
         self.emit_motion(events);
         self.emit_secondary_button(events);
-        if let Some(pressed) = self.contact.take()
+        if let Some(change) = self.contact_change.take()
             && let Some(pos) = self.pos
-            && self.tip_pressed != pressed
+            && let pressed = matches!(change, ContactChange::Pressed)
+            && self.tip_state.is_pressed() != pressed
         {
-            self.tip_pressed = pressed;
+            self.tip_state = if pressed {
+                PenButtonState::Pressed
+            } else {
+                PenButtonState::Released
+            };
             events.push(PenEvent::Button {
                 pos,
                 button: PointerButton::Primary,
@@ -225,8 +256,8 @@ impl PenFrame {
             _ => return,
         };
         self.side_buttons[index] = match state {
-            WEnum::Value(ButtonState::Pressed) => true,
-            WEnum::Value(ButtonState::Released) => false,
+            WEnum::Value(ButtonState::Pressed) => PenButtonState::Pressed,
+            WEnum::Value(ButtonState::Released) => PenButtonState::Released,
             _ => return,
         };
         // KWin can send a side-button event without a terminating frame.
@@ -242,11 +273,15 @@ impl PenFrame {
     }
 
     fn emit_secondary_button(&mut self, events: &mut Vec<PenEvent>) {
-        let pressed = self.side_buttons.contains(&true);
+        let pressed = self.side_buttons.iter().any(|button| button.is_pressed());
         if let Some(pos) = self.pos
-            && self.secondary_pressed != pressed
+            && self.secondary_state.is_pressed() != pressed
         {
-            self.secondary_pressed = pressed;
+            self.secondary_state = if pressed {
+                PenButtonState::Pressed
+            } else {
+                PenButtonState::Released
+            };
             events.push(PenEvent::Button {
                 pos,
                 button: PointerButton::Secondary,
@@ -258,8 +293,8 @@ impl PenFrame {
     fn release(&mut self, events: &mut Vec<PenEvent>) {
         if self.pos.is_some() {
             self.motion = None;
-            self.contact = Some(false);
-            self.side_buttons.fill(false);
+            self.contact_change = Some(ContactChange::Released);
+            self.side_buttons.fill(PenButtonState::Released);
             self.finish(events);
             events.push(PenEvent::Leave);
         }
@@ -312,17 +347,17 @@ impl Dispatch<Tool, ()> for TabletEvents {
         }
         match event {
             Motion { x, y } => frame.motion = Some(pos2(x as f32, y as f32)),
-            Down { .. } => frame.contact = Some(true),
-            Up => frame.contact = Some(false),
+            Down { .. } => frame.contact_change = Some(ContactChange::Pressed),
+            Up => frame.contact_change = Some(ContactChange::Released),
             Button {
                 button,
                 state: button_state,
                 ..
             } => frame.side_button(button, button_state, &mut state.events),
-            ProximityOut => frame.leave = true,
+            ProximityOut => frame.proximity_change = ProximityChange::Leave,
             Frame { .. } => {
                 frame.finish(&mut state.events);
-                if frame.leave {
+                if frame.proximity_change == ProximityChange::Leave {
                     frame.release(&mut state.events);
                     state.active = None;
                 }

@@ -26,7 +26,23 @@ pub(super) struct Preview {
     pixels: OnceLock<Pixels>,
 }
 
+pub(super) enum PreviewState {
+    NotRequested,
+    Decoding,
+    Ready,
+    Failed,
+}
+
 impl Preview {
+    pub(super) fn state(&self) -> PreviewState {
+        match self.pixels.get() {
+            Some(Ok(_)) => PreviewState::Ready,
+            Some(Err(_)) => PreviewState::Failed,
+            None if self.requested.load(Ordering::Relaxed) => PreviewState::Decoding,
+            None => PreviewState::NotRequested,
+        }
+    }
+
     pub(super) fn request(
         self: &Arc<Self>,
         source: &ImageSource,
@@ -49,11 +65,11 @@ impl Preview {
     }
 
     pub(super) fn is_failed(&self) -> bool {
-        self.pixels.get().is_some_and(Result::is_err)
+        matches!(self.state(), PreviewState::Failed)
     }
 
     pub(super) fn is_ready(&self) -> bool {
-        self.pixels.get().is_some()
+        matches!(self.state(), PreviewState::Ready | PreviewState::Failed)
     }
 }
 

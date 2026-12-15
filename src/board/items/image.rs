@@ -87,7 +87,7 @@ impl CacheTrait for ImagePreviews {
                 preview.previous_side = std::mem::take(&mut preview.requested_side);
                 return true;
             }
-            preview.detail = None;
+            preview.detail = DetailPreviewState::Idle;
             let keep = frame - preview.last_used < RETAIN_FRAMES
                 && preview.texture.is_some()
                 && match &preview.source {
@@ -134,7 +134,12 @@ struct ImagePreview {
     requested_side: u32,
     texture_bytes: usize,
     texture: Option<(u32, TextureHandle)>,
-    detail: Option<(u32, Arc<Preview>)>,
+    detail: DetailPreviewState,
+}
+
+enum DetailPreviewState {
+    Idle,
+    Requested { side: u32, preview: Arc<Preview> },
 }
 
 impl RasterImage {
@@ -242,7 +247,7 @@ impl RasterImage {
                 requested_side: 0,
                 texture_bytes: 0,
                 texture: None,
-                detail: None,
+                detail: DetailPreviewState::Idle,
             });
 
         // The same image can appear in several blocks at different scales.
@@ -268,10 +273,7 @@ impl RasterImage {
         let texture = view.texture.as_ref().map(|(_, texture)| texture.clone());
         let failed = texture.is_none()
             && (self.preview.is_failed()
-                || view
-                    .detail
-                    .as_ref()
-                    .is_some_and(|(_, detail)| detail.is_failed()));
+                || matches!(&view.detail, DetailPreviewState::Requested { preview, .. } if preview.is_failed()));
         ctx.memory_mut(|memory| {
             let cache = memory.caches.cache::<ImagePreviews>();
             view.last_used = cache.frame;
@@ -287,11 +289,11 @@ impl ImagePreview {
             .texture
             .as_ref()
             .is_some_and(|(shown, _)| *shown < side)
-            && self.detail.as_ref().is_none_or(|(size, _)| *size != side)
+            && !matches!(&self.detail, DetailPreviewState::Requested { side: size, .. } if *size == side)
         {
             let preview = Arc::new(Preview::default());
             image_previews::preload_nearby_zoom(Decode::new(source, &preview, side));
-            self.detail = Some((side, preview));
+            self.detail = DetailPreviewState::Requested { side, preview };
         }
     }
 
@@ -310,19 +312,25 @@ impl ImagePreview {
         }
 
         let target = if side == base_side {
-            self.detail = None;
+            self.detail = DetailPreviewState::Idle;
             base
         } else {
-            if self.detail.as_ref().is_none_or(|(size, _)| *size != side) {
-                self.detail = Some((side, Arc::default()));
+            if !matches!(&self.detail, DetailPreviewState::Requested { side: size, .. } if *size == side)
+            {
+                self.detail = DetailPreviewState::Requested {
+                    side,
+                    preview: Arc::default(),
+                };
             }
-            let (_, slot) = self.detail.as_ref().expect("aperçu détaillé demandé");
+            let DetailPreviewState::Requested { preview: slot, .. } = &self.detail else {
+                unreachable!("aperçu détaillé demandé");
+            };
             slot.request(&raster.source, side, ctx)
         };
 
         if let Some(Ok(image)) = target.cloned() {
             if self.upload(ctx, side, image, options) {
-                self.detail = None;
+                self.detail = DetailPreviewState::Idle;
             } else {
                 crate::board::capture::wait_for_asset(ctx);
             }
@@ -911,10 +919,10 @@ mod tests {
         // At this zoom the next resolution is prepared before it is requested.
         wait_for(&|| {
             ctx.memory_mut(|memory| {
-                memory.caches.cache::<ImagePreviews>().images[&(raster.source.id(), false)]
-                    .detail
-                    .as_ref()
-                    .is_some_and(|(side, preview)| *side == 1024 && preview.is_ready())
+                let detail = &memory.caches.cache::<ImagePreviews>().images
+                    [&(raster.source.id(), false)]
+                    .detail;
+                matches!(detail, DetailPreviewState::Requested { side: 1024, preview } if preview.is_ready())
             })
         });
         let (detailed, size, uploaded) = frame(600.0, false);

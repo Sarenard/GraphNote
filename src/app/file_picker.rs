@@ -8,7 +8,7 @@ use egui::Context;
 
 use crate::document::storage::EXTENSION;
 
-use super::{background, native_file_picker};
+use super::{background, background::TaskPoll, native_file_picker};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum PickerMode {
@@ -123,9 +123,9 @@ impl FilePicker {
 
     pub fn poll(&self) -> io::Result<Pick> {
         match background::poll(&self.worker, "Le sélecteur de fichiers a été interrompu.")? {
-            None => Ok(Pick::Pending),
-            Some(None) => Ok(Pick::Cancel),
-            Some(Some(path)) => self.mode.destination(path),
+            TaskPoll::Pending => Ok(Pick::Pending),
+            TaskPoll::Complete(None) => Ok(Pick::Cancel),
+            TaskPoll::Complete(Some(path)) => self.mode.destination(path),
         }
     }
 }

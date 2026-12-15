@@ -140,8 +140,13 @@ struct DisplayedTiles {
     view: View,
     changed: Instant,
     ready: Option<ReadyTiles>,
-    detail: Option<Arc<Pending>>,
-    settled: bool,
+    detail_state: DetailState,
+}
+
+enum DetailState {
+    Needed,
+    Rendering(Arc<Pending>),
+    Settled,
 }
 
 pub(super) fn paint(
@@ -182,8 +187,7 @@ pub(super) fn paint(
                 view: view.clone(),
                 changed: Instant::now(),
                 ready: None,
-                detail: None,
-                settled: false,
+                detail_state: DetailState::Needed,
             }))
         });
         cache.set(id, Arc::clone(&state));
@@ -193,15 +197,13 @@ pub(super) fn paint(
     if state.view != view {
         state.view = view.clone();
         state.changed = Instant::now();
-        state.detail = None;
-        state.settled = false;
+        state.detail_state = DetailState::Needed;
     }
-    if let Some(detail) = &mut state.detail
+    if let DetailState::Rendering(detail) = &mut state.detail_state
         && let Some(images) = Arc::get_mut(detail).and_then(OnceLock::take)
     {
         state.ready = Some(ReadyTiles::upload(painter, view.clone(), images));
-        state.detail = None;
-        state.settled = true;
+        state.detail_state = DetailState::Settled;
     }
 
     let tile_limit = ctx.input(|input| input.max_texture_side).clamp(1, 2048);
@@ -220,7 +222,9 @@ pub(super) fn paint(
             .min(PREVIEW_SIDE / preview.clip.size().max_elem());
         let images = preview.rasterize(outlines, density, tile_limit, &|| true);
         state.ready = Some(ReadyTiles::upload(painter, preview, images));
-        state.settled |= density == view.density;
+        if density == view.density {
+            state.detail_state = DetailState::Settled;
+        }
     }
     if let Some(ready) = &state.ready {
         ready.paint(
@@ -230,7 +234,7 @@ pub(super) fn paint(
         );
     }
 
-    if !state.settled && state.detail.is_none() {
+    if matches!(state.detail_state, DetailState::Needed) {
         let wait = DETAIL_DELAY.saturating_sub(state.changed.elapsed());
         if wait.is_zero() {
             let detail = Arc::new(Pending::new());
@@ -241,15 +245,15 @@ pub(super) fn paint(
                 tile_limit,
                 ctx: ctx.clone(),
             }) {
-                state.detail = Some(detail);
+                state.detail_state = DetailState::Rendering(detail);
             } else {
-                state.settled = true;
+                state.detail_state = DetailState::Settled;
             }
         } else {
             ctx.request_repaint_after(wait);
         }
     }
-    if !state.settled {
+    if !matches!(state.detail_state, DetailState::Settled) {
         super::capture::wait_for_asset(ctx);
     }
 }

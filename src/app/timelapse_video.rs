@@ -13,7 +13,7 @@ use std::{
 use egui::Context;
 use tempfile::NamedTempFile;
 
-use super::background;
+use super::{background, background::TaskPoll};
 
 pub(super) struct Video {
     frames: Option<SyncSender<Vec<u8>>>,
@@ -61,7 +61,7 @@ impl Video {
         self.frames = None;
     }
 
-    pub fn poll(&self) -> io::Result<Option<PathBuf>> {
+    pub fn poll(&self) -> io::Result<TaskPoll<PathBuf>> {
         background::poll(&self.result, "L’export vidéo a été interrompu.")
     }
 }

@@ -33,23 +33,61 @@ pub(super) struct TimelapseStudio {
     view: View,
     selection_area: Option<Rect>,
     crop: Option<(Rect, View)>,
-    crop_editor: Option<CropEditor>,
+    crop_editor: CropEditorState,
     renderer: Option<Renderer>,
-    waiting: Option<(usize, Instant)>,
+    render_wait: RenderWaitState,
     cursor: usize,
     start: usize,
     end: usize,
     fps: u32,
     preview: Option<(usize, TextureHandle)>,
-    export: Option<Export>,
-    error: Option<String>,
-    saved: Option<PathBuf>,
+    export: ExportState,
+    outcome: StudioOutcome,
 }
 
 struct Export {
     video: Video,
     next: usize,
-    pending: Option<Vec<u8>>,
+    frame: FrameSubmission,
+}
+
+enum ExportState {
+    Idle,
+    Encoding(Export),
+}
+
+enum FrameSubmission {
+    NeedsPixels,
+    Backpressured(Vec<u8>),
+}
+
+enum RenderWaitState {
+    Ready,
+    Waiting { step: usize, since: Instant },
+}
+
+enum CropEditorState {
+    Closed,
+    Editing(CropEditor),
+}
+
+enum StudioOutcome {
+    Ready,
+    Failed(String),
+    Saved(PathBuf),
+}
+
+impl CropEditorState {
+    fn is_editing(&self) -> bool {
+        matches!(self, Self::Editing(_))
+    }
+
+    fn close(&mut self) -> Option<CropEditor> {
+        match std::mem::replace(self, Self::Closed) {
+            Self::Editing(editor) => Some(editor),
+            Self::Closed => None,
+        }
+    }
 }
 
 impl NotesGraph {
@@ -85,17 +123,16 @@ impl NotesGraph {
             crop: selection_area.map(|area| (area, view.cropped(area))),
             view,
             selection_area,
-            crop_editor: None,
+            crop_editor: CropEditorState::Closed,
             renderer: None,
-            waiting: None,
+            render_wait: RenderWaitState::Ready,
             cursor,
             start: 0,
             end,
             fps: 12,
             preview: None,
-            export: None,
-            error: None,
-            saved: None,
+            export: ExportState::Idle,
+            outcome: StudioOutcome::Ready,
         });
         ctx.request_repaint();
     }
@@ -111,14 +148,13 @@ impl NotesGraph {
             .as_mut()
             .expect("fenêtre de timelapse ouverte");
         let video = Video::start(ctx, path, replace, studio.active_view().size, studio.fps)?;
-        studio.export = Some(Export {
+        studio.export = ExportState::Encoding(Export {
             video,
             next: studio.start,
-            pending: None,
+            frame: FrameSubmission::NeedsPixels,
         });
-        studio.waiting = None;
-        studio.saved = None;
-        studio.error = None;
+        studio.render_wait = RenderWaitState::Ready;
+        studio.outcome = StudioOutcome::Ready;
         ctx.request_repaint();
         Ok(())
     }
@@ -136,7 +172,7 @@ impl NotesGraph {
             Err(io::Error::other("Le rendu du timelapse nécessite OpenGL."))
         };
         if let Err(error) = result {
-            studio.error = Some(error.to_string());
+            studio.outcome = StudioOutcome::Failed(error.to_string());
         }
         let dialog = Modal::new(Id::new("notesgraph-timelapse")).show(ctx, |ui| studio.show(ui));
         match dialog.inner {
@@ -146,13 +182,13 @@ impl NotesGraph {
                 }
             }
             Action::CancelExport => {
-                studio.export = None;
-                studio.waiting = None;
+                studio.export = ExportState::Idle;
+                studio.render_wait = RenderWaitState::Ready;
                 ctx.request_repaint();
             }
             Action::Close => self.timelapse = None,
-            Action::None if dialog.should_close() && studio.export.is_none() => {
-                if studio.crop_editor.take().is_some() {
+            Action::None if dialog.should_close() && matches!(studio.export, ExportState::Idle) => {
+                if studio.crop_editor.close().is_some() {
                     studio.invalidate_preview(ctx);
                 } else {
                     self.timelapse = None;
@@ -172,7 +208,7 @@ enum Action {
 
 impl TimelapseStudio {
     fn active_view(&self) -> &View {
-        if self.crop_editor.is_none()
+        if !self.crop_editor.is_editing()
             && let Some((_, view)) = &self.crop
         {
             view
@@ -183,23 +219,30 @@ impl TimelapseStudio {
 
     fn invalidate_preview(&mut self, ctx: &Context) {
         self.preview = None;
-        self.waiting = None;
-        self.error = None;
+        self.render_wait = RenderWaitState::Ready;
+        if matches!(self.outcome, StudioOutcome::Failed(_)) {
+            self.outcome = StudioOutcome::Ready;
+        }
         ctx.request_repaint();
     }
 
     fn update(&mut self, ctx: &Context, gl: &Arc<glow::Context>) -> io::Result<()> {
-        if let Some(mut export) = self.export.take() {
-            if let Some(path) = export.video.poll()? {
-                self.saved = Some(path);
-                self.waiting = None;
-            } else {
-                self.render_export(ctx, gl, &mut export)?;
-                self.export = Some(export);
+        if let ExportState::Encoding(mut export) =
+            std::mem::replace(&mut self.export, ExportState::Idle)
+        {
+            match export.video.poll()? {
+                super::background::TaskPoll::Complete(path) => {
+                    self.outcome = StudioOutcome::Saved(path);
+                    self.render_wait = RenderWaitState::Ready;
+                }
+                super::background::TaskPoll::Pending => {
+                    self.render_export(ctx, gl, &mut export)?;
+                    self.export = ExportState::Encoding(export);
+                }
             }
             return Ok(());
         }
-        if self.error.is_some()
+        if matches!(self.outcome, StudioOutcome::Failed(_))
             || self
                 .preview
                 .as_ref()
@@ -230,20 +273,23 @@ impl TimelapseStudio {
         if export.next > self.end {
             return Ok(());
         }
-        let pixels = match export.pending.take() {
-            Some(pixels) => Some(pixels),
-            None => self.render(ctx, gl, export.next)?,
+        let pixels = match std::mem::replace(&mut export.frame, FrameSubmission::NeedsPixels) {
+            FrameSubmission::Backpressured(pixels) => Some(pixels),
+            FrameSubmission::NeedsPixels => self.render(ctx, gl, export.next)?,
         };
         if let Some(pixels) = pixels {
-            export.pending = export.video.send(pixels)?;
-            if export.pending.is_some() {
-                ctx.request_repaint_after(RETRY_DELAY);
-            } else {
-                export.next += 1;
-                if export.next > self.end {
-                    export.video.finish_frames();
+            match export.video.send(pixels)? {
+                Some(pixels) => {
+                    export.frame = FrameSubmission::Backpressured(pixels);
+                    ctx.request_repaint_after(RETRY_DELAY);
                 }
-                ctx.request_repaint();
+                None => {
+                    export.next += 1;
+                    if export.next > self.end {
+                        export.video.finish_frames();
+                    }
+                    ctx.request_repaint();
+                }
             }
         }
         Ok(())
@@ -259,7 +305,7 @@ impl TimelapseStudio {
             ctx.request_repaint();
             return Ok(None);
         }
-        let view = if self.crop_editor.is_none()
+        let view = if !self.crop_editor.is_editing()
             && let Some((_, view)) = &self.crop
         {
             view
@@ -271,16 +317,15 @@ impl TimelapseStudio {
         }
         let renderer = self.renderer.as_mut().expect("moteur de rendu initialisé");
         if let Some(pixels) = renderer.render(view, self.timeline.board())? {
-            self.waiting = None;
+            self.render_wait = RenderWaitState::Ready;
             return Ok(Some(pixels));
         }
         let now = Instant::now();
-        if self.waiting.is_none_or(|(waiting, _)| waiting != step) {
-            self.waiting = Some((step, now));
+        if !matches!(self.render_wait, RenderWaitState::Waiting { step: waiting, .. } if waiting == step)
+        {
+            self.render_wait = RenderWaitState::Waiting { step, since: now };
         }
-        if self
-            .waiting
-            .is_some_and(|(_, since)| now - since >= ASSET_TIMEOUT)
+        if matches!(self.render_wait, RenderWaitState::Waiting { since, .. } if now - since >= ASSET_TIMEOUT)
         {
             return Err(io::Error::other(
                 "Le rendu des images ou des notes a dépassé le délai d’attente.",
@@ -302,28 +347,28 @@ impl TimelapseStudio {
         ui.set_width(area.x);
         ui.horizontal_wrapped(|ui| {
             ui.heading("Timelapse");
-            if self.crop_editor.is_some() {
+            if self.crop_editor.is_editing() {
                 ui.label("Glissez sur l’aperçu pour tracer le cadre.");
             }
         });
         ui.vertical_centered(|ui| {
             if let Some((_, texture)) = &self.preview {
                 let mut image = egui::Image::new((texture.id(), preview_size));
-                if self.crop_editor.is_some() {
+                if self.crop_editor.is_editing() {
                     image = image.sense(Sense::drag());
                 }
                 let response = ui.add(image);
-                if let Some(editor) = &mut self.crop_editor {
+                if let CropEditorState::Editing(editor) = &mut self.crop_editor {
                     editor.show(ui, &response);
                 }
             } else {
                 let (rect, _) = ui.allocate_exact_size(preview_size, egui::Sense::hover());
-                if self.error.is_none() {
+                if !matches!(self.outcome, StudioOutcome::Failed(_)) {
                     egui::Spinner::new().paint_at(ui, rect);
                 }
             }
         });
-        if let Some(export) = &self.export {
+        if let ExportState::Encoding(export) = &self.export {
             let done = export.next - self.start;
             let total = self.end - self.start + 1;
             let label = if done == total {
@@ -354,7 +399,7 @@ impl TimelapseStudio {
             {
                 ui.label(date.format("%d/%m/%Y · %H:%M:%S UTC").to_string());
             }
-            if self.error.is_none()
+            if !matches!(self.outcome, StudioOutcome::Failed(_))
                 && self
                     .preview
                     .as_ref()
@@ -365,11 +410,13 @@ impl TimelapseStudio {
             }
         });
         if self.cursor != previous {
-            self.error = None;
-            self.waiting = None;
+            if matches!(self.outcome, StudioOutcome::Failed(_)) {
+                self.outcome = StudioOutcome::Ready;
+            }
+            self.render_wait = RenderWaitState::Ready;
             ui.ctx().request_repaint();
         }
-        if let Some(editor) = &self.crop_editor {
+        if let CropEditorState::Editing(editor) = &self.crop_editor {
             let (apply, cancel) = ui
                 .horizontal(|ui| {
                     let apply = ui
@@ -385,7 +432,7 @@ impl TimelapseStudio {
                 self.crop = Some((area, self.view.cropped(area)));
             }
             if apply || cancel {
-                self.crop_editor = None;
+                self.crop_editor = CropEditorState::Closed;
                 self.invalidate_preview(ui.ctx());
             }
             return Action::None;
@@ -415,11 +462,14 @@ impl TimelapseStudio {
             let duration = (self.end - self.start + 1) as f32 / self.fps as f32;
             ui.label(format!("{duration:.2} s · {} × {}", size[0], size[1]));
         });
-        if let Some(error) = &self.error {
-            ui.colored_label(ui.visuals().error_fg_color, error);
-        }
-        if let Some(path) = &self.saved {
-            ui.label(format!("Vidéo enregistrée dans {}", path.display()));
+        match &self.outcome {
+            StudioOutcome::Ready => {}
+            StudioOutcome::Failed(error) => {
+                ui.colored_label(ui.visuals().error_fg_color, error);
+            }
+            StudioOutcome::Saved(path) => {
+                ui.label(format!("Vidéo enregistrée dans {}", path.display()));
+            }
         }
         ui.horizontal(|ui| {
             if ui
@@ -429,8 +479,9 @@ impl TimelapseStudio {
                 Action::Export
             } else {
                 if ui.button("Recadrer…").clicked() {
-                    self.crop_editor =
-                        Some(CropEditor::new(self.crop.as_ref().map(|(area, _)| *area)));
+                    self.crop_editor = CropEditorState::Editing(CropEditor::new(
+                        self.crop.as_ref().map(|(area, _)| *area),
+                    ));
                     self.invalidate_preview(ui.ctx());
                 }
                 if let Some(area) = self.selection_area

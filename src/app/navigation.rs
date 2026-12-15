@@ -299,9 +299,7 @@ impl NotesGraph {
     pub(super) fn refresh_canvas(&mut self, ctx: &egui::Context) {
         self.paste_job = None;
         self.menu_text_paste = false;
-        self.pan = None;
-        self.drawing = None;
-        self.eraser = None;
+        self.pointer_gesture = super::application::PointerGesture::Idle;
         self.bucket_notice = None;
         self.pen_anchor = None;
         self.selection.clear();

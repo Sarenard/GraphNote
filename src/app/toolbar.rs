@@ -10,6 +10,7 @@ use crate::board::{
 
 use super::{
     NotesGraph, Tool,
+    application::ZoomDragState,
     editing::EditAction,
     eraser::EraserMode,
     files::FileAction,
@@ -237,10 +238,13 @@ impl NotesGraph {
                         _ if self.inline_note.is_some() => {
                             "Entrée pour valider · Maj + Entrée pour aller à la ligne · Échap pour annuler".into()
                         }
-                        1.. if self.selection.transform_mode => {
+                        1.. if self.selection.is_transform_mode() => {
                             "Cercle pour tourner (Maj pour cranter) · Carré pour redimensionner".into()
                         }
-                        0 if self.ocr_job.is_some() => "Reconnaissance du texte…".to_owned(),
+                        0 if matches!(
+                            self.ocr_workflow,
+                            super::application::OcrWorkflow::Recognizing { .. }
+                        ) => "Reconnaissance du texte…".to_owned(),
                         0 if self.tool == Tool::Bucket => {
                             self.bucket_notice.unwrap_or(self.tool.hint()).to_owned()
                         }
@@ -337,7 +341,7 @@ impl NotesGraph {
                     }
                     ui.add_space(6.0);
                     ui.add_enabled_ui(
-                        self.controls_available() || self.zoom_drag.is_some(),
+                        self.controls_available() || self.zoom_drag.is_dragging(),
                         |ui| self.show_zoom_drag(ui, palette),
                     );
                 });
@@ -359,9 +363,11 @@ impl NotesGraph {
             )
         });
         if focused && response.drag_started_by(PointerButton::Primary) {
-            self.zoom_drag = origin.map(|point| point.y);
+            self.zoom_drag = origin.map_or(ZoomDragState::Idle, |point| ZoomDragState::Dragging {
+                last_y: point.y,
+            });
         }
-        if let Some(previous) = self.zoom_drag {
+        if let ZoomDragState::Dragging { last_y: previous } = self.zoom_drag {
             if focused {
                 let delta = motion.map_or_else(
                     || position.map_or(0.0, |position| position.y - previous),
@@ -371,16 +377,18 @@ impl NotesGraph {
                 if doublings != 0.0 {
                     self.zoom_at_center(doublings.exp2());
                 }
-                self.zoom_drag = Some(position.map_or(previous, |position| position.y));
+                self.zoom_drag = ZoomDragState::Dragging {
+                    last_y: position.map_or(previous, |position| position.y),
+                };
             }
             if !down || !focused {
-                self.zoom_drag = None;
+                self.zoom_drag = ZoomDragState::Idle;
             } else {
                 ui.ctx().set_cursor_icon(CursorIcon::ResizeVertical);
             }
         }
         if rect.height() >= 24.0 {
-            let color = if response.hovered() || self.zoom_drag.is_some() {
+            let color = if response.hovered() || self.zoom_drag.is_dragging() {
                 palette.ink
             } else {
                 palette.muted
@@ -490,6 +498,6 @@ mod tests {
                 < 0.001
         );
         assert!(camera.center == Camera::default().center);
-        assert!(app.zoom_drag.is_none());
+        assert!(!app.zoom_drag.is_dragging());
     }
 }
