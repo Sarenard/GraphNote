@@ -8,6 +8,7 @@ rust-version = "1.88"
 notesgraph-board = { path = "../notesgraph-board" }
 notesgraph-document = { path = "../notesgraph-document" }
 notesgraph-imports = { path = "../notesgraph-imports" }
+notesgraph-profiling = { path = "../notesgraph-profiling" }
 notesgraph-storage = { path = "../notesgraph-storage" }
 notesgraph-ui-components = { path = "../notesgraph-ui-components" }
 chrono = { version = "0.4", default-features = false, features = ["std"] }

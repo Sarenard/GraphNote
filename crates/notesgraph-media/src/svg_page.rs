@@ -133,6 +133,7 @@ impl SvgPage {
         viewport: Rect,
         bounds: Rect,
     ) -> bool {
+        let _timing = notesgraph_profiling::time_scope!("paint SVG page");
         let visible = bounds.intersect(viewport).intersect(painter.clip_rect());
         if !visible.is_positive() {
             return false;

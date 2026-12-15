@@ -332,6 +332,7 @@ impl Camera {
         dots: Color32,
         locked_level: Option<i32>,
     ) {
+        let _timing = notesgraph_profiling::time_scope!("paint dot grid");
         painter.rect_filled(viewport, 0.0, background);
         if let Some((first, spacing, opacity)) = self.dot_grid(viewport, locked_level)
             && viewport.contains(first)

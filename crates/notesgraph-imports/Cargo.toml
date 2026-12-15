@@ -6,6 +6,7 @@ rust-version = "1.88"
 
 [dependencies]
 notesgraph-board = { path = "../notesgraph-board" }
+notesgraph-profiling = { path = "../notesgraph-profiling" }
 egui = { version = "0.33.3", default-features = false, features = ["serde"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 dirs = "6.0"

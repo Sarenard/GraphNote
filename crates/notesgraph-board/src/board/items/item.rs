@@ -194,6 +194,7 @@ impl Item {
         viewport: Rect,
         palette: Palette,
     ) -> ItemGeometry {
+        let _timing = notesgraph_profiling::time_scope!("paint board item");
         match self {
             Self::Note(note) => ItemGeometry::card(note.paint(painter, camera, viewport, palette)),
             Self::Drawing(drawing) => drawing.paint(painter, camera, viewport, palette.ink),

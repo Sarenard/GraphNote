@@ -8,6 +8,7 @@ rust-version = "1.88"
 notesgraph-assets = { path = "../notesgraph-assets" }
 notesgraph-board = { path = "../notesgraph-board" }
 notesgraph-document = { path = "../notesgraph-document" }
+notesgraph-profiling = { path = "../notesgraph-profiling" }
 egui = { version = "0.33.3", default-features = false, features = ["serde"] }
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 dirs = "6.0"

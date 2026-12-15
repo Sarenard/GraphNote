@@ -116,6 +116,7 @@ pub struct PdfPage {
 }
 
 pub fn render(path: &Path, pages: usize, progress: &RenderProgress) -> io::Result<Vec<PdfPage>> {
+    let _timing = notesgraph_profiling::time_scope!("render PDF pages");
     let cores = thread::available_parallelism().map_or(1, |cores| cores.get());
     let workers = cores.min(4).min(pages.div_ceil(4)).max(1);
     let output = tempfile::tempdir()?;

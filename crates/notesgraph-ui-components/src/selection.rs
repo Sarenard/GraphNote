@@ -175,6 +175,7 @@ impl Selection {
         viewport: Rect,
         board: &mut Board,
     ) -> Option<SelectionEdit> {
+        let _timing = notesgraph_profiling::time_scope!("process selection input");
         ui.input(|input| {
             if input.key_pressed(Key::Escape) {
                 let resizing = matches!(self.drag, Some(Drag::Resize(_)));
@@ -433,6 +434,7 @@ impl Selection {
     }
 
     pub fn paint(&self, painter: &Painter, view: &SelectionView<'_>) {
+        let _timing = notesgraph_profiling::time_scope!("paint selection handles");
         let pixels_per_point = painter.pixels_per_point();
         let pixel = pixels_per_point.recip();
         let stroke = Stroke::new(pixel, ACCENT);

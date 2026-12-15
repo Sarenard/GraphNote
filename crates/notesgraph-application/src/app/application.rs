@@ -256,15 +256,8 @@ impl NotesGraph {
     }
 }
 
-impl eframe::App for NotesGraph {
-    fn raw_input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
-        self.host.append_platform_events(ctx.zoom_factor(), input);
-        if !self.storage.history_is_loading() && self.history_load_error.is_none() {
-            self.paste_keys.observe(input, self.menu_text_paste);
-        }
-    }
-
-    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+impl NotesGraph {
+    fn update_frame(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         let extra2_pressed = ctx.input(|input| input.pointer.button_pressed(PointerButton::Extra2));
         if extra2_pressed {
             let tool = self.pen_eraser_cycle.extra2_pressed();
@@ -370,6 +363,23 @@ impl eframe::App for NotesGraph {
         self.show_file_error(ctx);
         self.show_file_open(ctx);
         self.handle_close(ctx);
+    }
+}
+
+impl eframe::App for NotesGraph {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
+        self.host.append_platform_events(ctx.zoom_factor(), input);
+        if !self.storage.history_is_loading() && self.history_load_error.is_none() {
+            self.paste_keys.observe(input, self.menu_text_paste);
+        }
+    }
+
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        {
+            let _timing = notesgraph_profiling::time_scope!("application frame");
+            self.update_frame(ctx, frame);
+        }
+        notesgraph_profiling::report_if_due();
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {

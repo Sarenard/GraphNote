@@ -34,6 +34,7 @@ impl NotesGraph {
         ctx: &egui::Context,
         palette: Palette,
     ) -> (Option<FileAction>, Option<EditAction>) {
+        let _timing = notesgraph_profiling::time_scope!("toolbar frame");
         let available = self.controls_available();
         let mut file_action = None;
         let mut edit_action = None;

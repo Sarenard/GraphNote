@@ -14,6 +14,7 @@ members = [
     "crates/notesgraph-media",
     "crates/notesgraph-imports",
     "crates/notesgraph-platform",
+    "crates/notesgraph-profiling",
     "crates/notesgraph-storage",
     "crates/notesgraph-ui-components",
 ]
@@ -21,6 +22,7 @@ resolver = "3"
 
 [dependencies]
 notesgraph-application = { path = "crates/notesgraph-application" }
+notesgraph-profiling = { path = "crates/notesgraph-profiling" }
 notesgraph-platform = { path = "crates/notesgraph-platform" }
 arboard = { version = "3.7", features = ["wayland-data-control"] }
 dirs = "6.0"

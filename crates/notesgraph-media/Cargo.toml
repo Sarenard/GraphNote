@@ -7,6 +7,7 @@ rust-version = "1.88"
 [dependencies]
 notesgraph-assets = { path = "../notesgraph-assets" }
 notesgraph-geometry = { path = "../notesgraph-geometry" }
+notesgraph-profiling = { path = "../notesgraph-profiling" }
 base64 = "0.22"
 egui = { version = "0.33.3", default-features = false, features = ["serde"] }
 image = { version = "0.25", default-features = false, features = ["png"] }

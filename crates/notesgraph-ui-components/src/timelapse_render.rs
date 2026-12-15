@@ -90,6 +90,7 @@ impl Renderer {
         view: &View,
         mut board: Option<&mut Board>,
     ) -> io::Result<Option<Vec<u8>>> {
+        let _timing = notesgraph_profiling::time_scope!("render timelapse frame");
         if self.target.size != view.size {
             self.target = Target::new(self.painter.gl(), view.size)?;
         }

@@ -85,6 +85,7 @@ impl NotesGraph {
     }
 
     pub(super) fn show_canvas(&mut self, ui: &mut Ui, palette: Palette, menu_was_open: bool) {
+        let _timing = notesgraph_profiling::time_scope!("canvas frame");
         let (response, painter) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
         self.viewport = response.rect;
         self.start_inline_note(ui, &response, menu_was_open);

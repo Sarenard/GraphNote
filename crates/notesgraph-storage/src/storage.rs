@@ -83,10 +83,12 @@ impl FileRevision {
 
 impl Storage {
     pub fn open() -> io::Result<(Self, Document)> {
+        let _timing = notesgraph_profiling::time_scope!("open default document");
         Self::open_in(Self::data_directory()?)
     }
 
     pub fn open_import(source: &Path) -> io::Result<(Self, Document)> {
+        let _timing = notesgraph_profiling::time_scope!("prepare PDF import storage");
         let directory = Self::data_directory()?.join("Imports");
         fs::create_dir_all(&directory)?;
         let import_dir = tempfile::Builder::new()
@@ -170,6 +172,7 @@ impl Storage {
         path: PathBuf,
         cached: Option<CachedDocument>,
     ) -> io::Result<(Self, Document)> {
+        let _timing = notesgraph_profiling::time_scope!("open board file");
         if !path.is_file() {
             return Err(io::Error::other(format!(
                 "Fichier de tableau inaccessible ({})",
@@ -182,6 +185,7 @@ impl Storage {
     }
 
     fn load(&mut self, cached: Option<CachedDocument>) -> io::Result<Document> {
+        let _timing = notesgraph_profiling::time_scope!("read board document");
         let (file, metadata) = Self::open_board_file(&self.path)?;
         self.revision = FileRevision::from_metadata(&metadata);
         let mut document = if let Some(cached) = cached
@@ -441,6 +445,7 @@ impl Storage {
     }
 
     pub fn autosave(&mut self, ctx: &Context, document: &Document, history: Option<&EditHistory>) {
+        let _timing = notesgraph_profiling::time_scope!("autosave poll");
         if self.history_is_loading() {
             ctx.request_repaint_after(Duration::from_millis(40));
             return;
@@ -569,6 +574,7 @@ impl Storage {
         replace: bool,
         compress_saves: bool,
     ) -> io::Result<Option<FileRevision>> {
+        let _timing = notesgraph_profiling::time_scope!("serialize and write document");
         document.check()?;
         let assets = asset_store::directory_for_document(path);
         let _assets = asset_store::writing(&assets);

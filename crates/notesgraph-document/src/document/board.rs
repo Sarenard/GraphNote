@@ -161,6 +161,7 @@ impl Board {
         mode: PaintMode,
         erasing: Option<ErasePreview<'_>>,
     ) -> PaintedItems {
+        let _timing = notesgraph_profiling::time_scope!("paint board items and reuse cache");
         let pixels_per_point = painter.pixels_per_point();
         let view = PaintView {
             camera,

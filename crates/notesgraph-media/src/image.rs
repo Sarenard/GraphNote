@@ -520,6 +520,7 @@ impl ImageBlock {
     }
 
     pub fn paint(&self, painter: &Painter, camera: &Camera, viewport: Rect) -> ItemGeometry {
+        let _timing = notesgraph_profiling::time_scope!("paint raster image");
         let corners = self.corners();
         let polygon = projected_polygon(&corners, camera, viewport);
         let bounds = polygon.iter().fold(Rect::NOTHING, |bounds, vertex| {

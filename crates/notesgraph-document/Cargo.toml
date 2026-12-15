@@ -7,6 +7,7 @@ rust-version = "1.88"
 [dependencies]
 notesgraph-assets = { path = "../notesgraph-assets" }
 notesgraph-board = { path = "../notesgraph-board" }
+notesgraph-profiling = { path = "../notesgraph-profiling" }
 egui = { version = "0.33.3", default-features = false, features = ["serde"] }
 flate2 = "1.1"
 serde = { version = "1.0", features = ["derive", "rc"] }

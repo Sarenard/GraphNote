@@ -7,6 +7,7 @@ rust-version = "1.88"
 [dependencies]
 notesgraph-geometry = { path = "../notesgraph-geometry" }
 notesgraph-media = { path = "../notesgraph-media" }
+notesgraph-profiling = { path = "../notesgraph-profiling" }
 egui = { version = "0.33.3", default-features = false, features = ["serde"] }
 eframe = { version = "0.33.3", default-features = false, features = ["default_fonts", "glow"] }
 i_overlay = { version = "9.3", default-features = false }
