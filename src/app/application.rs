@@ -180,7 +180,7 @@ impl eframe::App for NotesGraph {
 
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         let toggle_pen_eraser =
-            ctx.input(|input| input.pointer.button_pressed(PointerButton::Extra1));
+            ctx.input(|input| input.pointer.button_pressed(PointerButton::Extra2));
         if toggle_pen_eraser {
             let tool = match self.tool {
                 Tool::Pen => Tool::Eraser,
