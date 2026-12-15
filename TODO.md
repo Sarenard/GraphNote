@@ -4,6 +4,8 @@ OPTIMISE OPTIMISE OPTIMISE. Laisse ce truc dans les TODO, mais ne le run qu'une 
 
 # Fait
 
+Ok je veux que le second bouton spécial de la souris soit un autre bind de ctrl+Z.
+
 Rendre explicites les états et transitions de fermeture, sauvegarde, gestes, OCR, chargement, collage, timelapse et rendu des images.
 
 Améliorer le système de sauvegarde : PNG latéraux et dédupliqués, historique gzip séparé et chargé après le tableau, compression gzip par défaut et déplacements de traits stockés comme translations compactes.

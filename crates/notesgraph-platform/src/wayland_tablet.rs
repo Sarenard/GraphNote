@@ -5,7 +5,7 @@ use std::{
     time::Duration,
 };
 
-use egui::{Event, PointerButton, Pos2, RawInput, pos2};
+use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, pos2};
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle};
 use wayland_backend::client::{Backend, ObjectId, WaylandError};
 use wayland_client::{
@@ -162,6 +162,13 @@ impl WaylandTablet {
                 let to_points = |pos: Pos2| (pos.to_vec2() / zoom_factor).to_pos2();
                 match event {
                     PenEvent::Move(pos) => Event::PointerMoved(to_points(pos)),
+                    PenEvent::Undo { pressed } => Event::Key {
+                        key: Key::Z,
+                        physical_key: Some(Key::Z),
+                        pressed,
+                        repeat: false,
+                        modifiers: Modifiers::COMMAND,
+                    },
                     PenEvent::Button {
                         pos,
                         button,
@@ -190,6 +197,9 @@ impl Drop for WaylandTablet {
 #[derive(Debug, PartialEq)]
 pub enum PenEvent {
     Move(Pos2),
+    Undo {
+        pressed: bool,
+    },
     Button {
         pos: Pos2,
         button: PointerButton,
@@ -270,11 +280,20 @@ impl PenFrame {
             BTN_RIGHT => 3,
             _ => return,
         };
+        let previous = self.side_buttons[index];
         self.side_buttons[index] = match state {
             WEnum::Value(ButtonState::Pressed) => PenButtonState::Pressed,
             WEnum::Value(ButtonState::Released) => PenButtonState::Released,
             _ => return,
         };
+        if index == 1 {
+            if previous != self.side_buttons[index] {
+                events.push(PenEvent::Undo {
+                    pressed: self.side_buttons[index].is_pressed(),
+                });
+            }
+            return;
+        }
         // KWin can send a side-button event without a terminating frame.
         self.emit_motion(events);
         self.emit_secondary_button(events);
@@ -288,7 +307,11 @@ impl PenFrame {
     }
 
     fn emit_secondary_button(&mut self, events: &mut Vec<PenEvent>) {
-        let pressed = self.side_buttons.iter().any(|button| button.is_pressed());
+        let pressed = self
+            .side_buttons
+            .iter()
+            .enumerate()
+            .any(|(index, button)| index != 1 && button.is_pressed());
         if let Some(pos) = self.pos
             && self.secondary_state.is_pressed() != pressed
         {
@@ -306,6 +329,9 @@ impl PenFrame {
     }
 
     fn release(&mut self, events: &mut Vec<PenEvent>) {
+        if self.side_buttons[1].is_pressed() {
+            events.push(PenEvent::Undo { pressed: false });
+        }
         if self.pos.is_some() {
             self.motion = None;
             self.contact_change = Some(ContactChange::Released);
@@ -555,7 +581,7 @@ mod tests {
     }
 
     #[test]
-    fn side_buttons_share_the_right_click_even_without_a_wayland_frame() {
+    fn first_side_button_right_clicks_and_second_undoes_without_a_wayland_frame() {
         let pos = pos2(20.0, 40.0);
         let mut frame = PenFrame {
             motion: Some(pos),
@@ -577,12 +603,33 @@ mod tests {
                     button: PointerButton::Secondary,
                     pressed: true
                 },
+                PenEvent::Undo { pressed: true },
                 PenEvent::Button {
                     pos,
                     button: PointerButton::Secondary,
                     pressed: false
                 },
+                PenEvent::Undo { pressed: false },
             ]
+        );
+    }
+
+    #[test]
+    fn undo_button_becomes_the_command_z_shortcut() {
+        let (send, receive) = std::sync::mpsc::channel();
+        let tablet = WaylandTablet::from_event_receiver(receive);
+        send.send(vec![PenEvent::Undo { pressed: true }]).unwrap();
+        let mut input = RawInput::default();
+        tablet.append_events(1.0, &mut input);
+        assert_eq!(
+            input.events,
+            [Event::Key {
+                key: Key::Z,
+                physical_key: Some(Key::Z),
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::COMMAND,
+            }]
         );
     }
 }
