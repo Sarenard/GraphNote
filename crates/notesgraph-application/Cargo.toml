@@ -1,0 +1,27 @@
+[package]
+name = "notesgraph-application"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+
+[dependencies]
+notesgraph-board = { path = "../notesgraph-board" }
+notesgraph-document = { path = "../notesgraph-document" }
+notesgraph-imports = { path = "../notesgraph-imports" }
+notesgraph-storage = { path = "../notesgraph-storage" }
+notesgraph-ui-components = { path = "../notesgraph-ui-components" }
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+eframe = { version = "0.33.3", default-features = false, features = ["default_fonts", "glow"] }
+egui = { version = "0.33.3", default-features = false, features = ["serde"] }
+fs2 = "0.4.3"
+resvg = { version = "0.47", default-features = false, features = ["raster-images"] }
+serde = { version = "1.0", features = ["derive", "rc"] }
+serde_json = { version = "1.0", features = ["float_roundtrip"] }
+tempfile = "3.27"
+
+[dev-dependencies]
+notesgraph-platform = { path = "../notesgraph-platform" }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }

@@ -1850,17 +1850,84 @@ name = "notesgraph"
 version = "0.1.0"
 dependencies = [
  "arboard",
- "ashpd",
- "base64",
- "chrono",
  "dirs",
  "eframe",
  "egui",
  "flate2",
- "fs2",
- "futures-lite",
- "i_overlay",
  "image",
+ "notesgraph-application",
+ "notesgraph-board",
+ "notesgraph-document",
+ "notesgraph-platform",
+ "notesgraph-storage",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "notesgraph-application"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "eframe",
+ "egui",
+ "fs2",
+ "notesgraph-board",
+ "notesgraph-document",
+ "notesgraph-imports",
+ "notesgraph-platform",
+ "notesgraph-storage",
+ "notesgraph-ui-components",
+ "resvg",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "wayland-client",
+ "wayland-protocols",
+]
+
+[[package]]
+name = "notesgraph-assets"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "tempfile",
+]
+
+[[package]]
+name = "notesgraph-board"
+version = "0.1.0"
+dependencies = [
+ "eframe",
+ "egui",
+ "i_overlay",
+ "notesgraph-geometry",
+ "notesgraph-media",
+ "num-traits",
+ "serde",
+ "serde_json",
+ "tiny-skia",
+]
+
+[[package]]
+name = "notesgraph-document"
+version = "0.1.0"
+dependencies = [
+ "egui",
+ "flate2",
+ "notesgraph-assets",
+ "notesgraph-board",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "notesgraph-geometry"
+version = "0.1.0"
+dependencies = [
+ "eframe",
+ "egui",
  "latex-rust",
  "num-bigint",
  "num-rational",
@@ -1869,17 +1936,93 @@ dependencies = [
  "ratex-parser",
  "ratex-svg",
  "ratex-types",
- "raw-window-handle",
  "resvg",
- "rfd",
+ "serde",
+ "ttf-parser",
+]
+
+[[package]]
+name = "notesgraph-imports"
+version = "0.1.0"
+dependencies = [
+ "dirs",
+ "egui",
+ "image",
+ "notesgraph-board",
  "roxmltree",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "notesgraph-media"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "egui",
+ "image",
+ "notesgraph-assets",
+ "notesgraph-geometry",
+ "num-rational",
+ "num-traits",
+ "resvg",
  "serde",
  "serde_json",
  "tempfile",
- "ttf-parser",
+]
+
+[[package]]
+name = "notesgraph-platform"
+version = "0.1.0"
+dependencies = [
+ "ashpd",
+ "dirs",
+ "eframe",
+ "egui",
+ "futures-lite",
+ "notesgraph-board",
+ "notesgraph-imports",
+ "notesgraph-storage",
+ "raw-window-handle",
+ "resvg",
+ "rfd",
+ "tempfile",
  "wayland-backend",
  "wayland-client",
  "wayland-protocols",
+]
+
+[[package]]
+name = "notesgraph-storage"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "dirs",
+ "egui",
+ "flate2",
+ "fs2",
+ "notesgraph-assets",
+ "notesgraph-board",
+ "notesgraph-document",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "notesgraph-ui-components"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "chrono",
+ "eframe",
+ "egui",
+ "flate2",
+ "image",
+ "notesgraph-board",
+ "notesgraph-document",
+ "notesgraph-imports",
+ "tempfile",
 ]
 
 [[package]]

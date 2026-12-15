@@ -1,0 +1,20 @@
+[package]
+name = "notesgraph-geometry"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+
+[dependencies]
+eframe = { version = "0.33.3", default-features = false, features = ["default_fonts", "glow"] }
+egui = { version = "0.33.3", default-features = false, features = ["serde"] }
+num-bigint = "0.4"
+num-rational = "0.4"
+num-traits = "0.2"
+latex-rust = "1.0.2"
+resvg = { version = "0.47", default-features = false, features = ["raster-images"] }
+serde = { version = "1.0", features = ["derive", "rc"] }
+ttf-parser = "0.25"
+ratex-layout = "0.1.16"
+ratex-parser = "0.1.16"
+ratex-svg = { version = "0.1.16", features = ["embed-fonts"] }
+ratex-types = "0.1.16"

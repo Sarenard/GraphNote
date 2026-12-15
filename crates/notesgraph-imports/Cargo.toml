@@ -1,0 +1,16 @@
+[package]
+name = "notesgraph-imports"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+
+[dependencies]
+notesgraph-board = { path = "../notesgraph-board" }
+egui = { version = "0.33.3", default-features = false, features = ["serde"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+dirs = "6.0"
+roxmltree = "0.21"
+tempfile = "3.27"
+
+[dev-dependencies]
+serde_json = { version = "1.0", features = ["float_roundtrip"] }

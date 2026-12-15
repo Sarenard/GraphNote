@@ -1,0 +1,18 @@
+[package]
+name = "notesgraph-storage"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+
+[dependencies]
+notesgraph-assets = { path = "../notesgraph-assets" }
+notesgraph-board = { path = "../notesgraph-board" }
+notesgraph-document = { path = "../notesgraph-document" }
+egui = { version = "0.33.3", default-features = false, features = ["serde"] }
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+dirs = "6.0"
+flate2 = "1.1"
+fs2 = "0.4.3"
+serde = { version = "1.0", features = ["derive", "rc"] }
+serde_json = { version = "1.0", features = ["float_roundtrip"] }
+tempfile = "3.27"
